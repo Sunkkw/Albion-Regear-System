@@ -1,0 +1,128 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * 视觉：Glassmorphism + Flat Design
+ *   - 结构层（侧边栏、卡片、弹窗、表头、提示）= 毛玻璃：半透明 + 背景模糊 + 1px 亮边 + 顶部一道反光
+ *   - 操作层（按钮、标签、输入框、分段按钮）= 扁平：纯色、无阴影无渐变、150ms 颜色过渡
+ *   - 背后是固定的彩色光斑（琥珀 = 野猪主色、紫、蓝），玻璃才看得出层次
+ */
+:root {
+  color-scheme: dark;
+  --bg: #05070f;
+  --glass: rgba(255, 255, 255, 0.045);
+  --glass-hover: rgba(255, 255, 255, 0.07);
+  --glass-strong: rgba(14, 19, 36, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.09);
+  --glass-highlight: rgba(255, 255, 255, 0.07);
+  --line: rgba(255, 255, 255, 0.06);
+  --blur: 18px;
+}
+
+html { background: var(--bg); }
+body { color: #dbe3f4; background: transparent; }
+body { font-family: theme('fontFamily.sans'); font-variant-numeric: tabular-nums; min-height: 100vh; }
+/* 韩文界面：韩文字形优先用 KR 版（SC 版只带极少韩文字） */
+:lang(ko) body { font-family: 'Noto Sans KR Variable', theme('fontFamily.sans'); }
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(42rem 32rem at 6% -8%, rgba(224, 163, 58, 0.30), transparent 62%),
+    radial-gradient(38rem 30rem at 102% 4%, rgba(139, 92, 246, 0.26), transparent 60%),
+    radial-gradient(44rem 34rem at 55% 112%, rgba(14, 165, 233, 0.22), transparent 62%),
+    radial-gradient(30rem 24rem at 0% 100%, rgba(236, 72, 153, 0.12), transparent 60%);
+}
+/* 数字列：同一套字体，只是数字等宽 + 稍微收紧 */
+.font-mono { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+input, select, textarea, button { font-family: inherit; }
+select option, select optgroup { background: #0e1426; color: #e2e8f0; }
+::selection { background: rgba(224, 163, 58, 0.35); }
+
+/* 键盘操作时一定看得到焦点 */
+:focus-visible { outline: 2px solid rgba(240, 185, 85, 0.85); outline-offset: 2px; border-radius: 8px; }
+
+@layer components {
+  /* ---------- 玻璃 ---------- */
+  .glass {
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    box-shadow: inset 0 1px 0 var(--glass-highlight);
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(140%);
+    backdrop-filter: blur(var(--blur)) saturate(140%);
+  }
+  .glass-strong {
+    background: var(--glass-strong);
+    border: 1px solid var(--glass-border);
+    box-shadow: inset 0 1px 0 var(--glass-highlight), 0 24px 60px -24px rgba(0, 0, 0, 0.7);
+    -webkit-backdrop-filter: blur(24px) saturate(150%);
+    backdrop-filter: blur(24px) saturate(150%);
+  }
+  .card { @apply glass rounded-2xl; }
+
+  /* ---------- 扁平按钮 ---------- */
+  .btn {
+    @apply inline-flex min-h-[36px] select-none items-center justify-center gap-1.5 rounded-[10px] px-3.5 py-1.5 text-sm font-medium
+      transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-45;
+  }
+  .btn-primary { @apply btn bg-boar-500 text-ink-950 hover:bg-boar-400 active:bg-boar-600; }
+  .btn-ghost { @apply btn border border-white/10 bg-white/[0.04] text-slate-200 hover:border-white/20 hover:bg-white/[0.09] hover:text-white; }
+  .btn-danger { @apply btn border border-rose-400/30 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20; }
+  .btn-success { @apply btn bg-emerald-500 text-ink-950 hover:bg-emerald-400 active:bg-emerald-600; }
+  .btn-sm { @apply min-h-[28px] rounded-lg px-2.5 py-1 text-xs; }
+
+  /* ---------- 表单 ---------- */
+  .input {
+    @apply w-full rounded-[10px] border border-white/10 bg-black/25 px-3 py-[7px] text-sm text-slate-100 placeholder:text-slate-500
+      transition-colors duration-150 hover:border-white/20 focus:border-boar-400/80 focus:bg-black/35 focus:outline-none focus:ring-2 focus:ring-boar-500/25;
+  }
+  .input:focus-visible { outline: none; }
+  input[type='checkbox'], input[type='radio'] { accent-color: #e0a33a; }
+  .label { @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400; }
+
+  /* ---------- 标签 / 分段按钮 / 头像 ---------- */
+  .chip { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold; }
+  .seg {
+    @apply inline-flex min-h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.03] px-3 text-xs font-medium text-slate-300
+      transition-colors duration-150 hover:bg-white/[0.08] hover:text-white;
+  }
+  .seg-on { @apply border-boar-500 bg-boar-500 text-ink-950 hover:bg-boar-400 hover:text-ink-950; }
+  .avatar { @apply flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-boar-500/20 text-xs font-semibold text-boar-200; }
+
+  /* ---------- 表格 ---------- */
+  .table { @apply w-full text-left text-sm; }
+  .table th {
+    @apply sticky top-0 z-10 whitespace-nowrap border-b border-white/[0.08] bg-[rgba(14,19,36,0.88)] px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 backdrop-blur-md;
+  }
+  .table td { @apply border-b border-white/[0.05] px-3 py-2.5; }
+  .table tbody tr { @apply transition-colors duration-150; }
+  .table tbody tr:hover { @apply bg-white/[0.035]; }
+  .table tbody tr:last-child td { @apply border-b-0; }
+}
+
+/* 手机：输入框 16px（iOS 小于 16px 会在点进输入框时自动放大页面）；表格横向滑动，不把整页撑宽 */
+@media (max-width: 639px) {
+  .input { font-size: 16px; }
+  /* 没包滚动容器的表格也在自己的框里横向滑动（display:block 后表格内容照常按表格排） */
+  .table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  /* 单列网格（没写 grid-cols 的 grid）会被最宽的子元素撑开；手机上让子元素能缩，宽内容各自换行 / 滚动 */
+  .grid > * { min-width: 0; }
+}
+
+/* CTA 报名表：有人报 / 取消的那一行闪一下 */
+@keyframes cta-flash {
+  0% { border-color: rgba(251, 113, 133, 0.9); background-color: rgba(244, 63, 94, 0.14); }
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.2); background-clip: padding-box; border: 2px solid transparent; }
+::-webkit-scrollbar-track { background: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+}

@@ -1,0 +1,186 @@
+import type { Member } from '@prisma/client';
+import { isLang } from '../lib/lang';
+import prisma from '../db';
+import { badRequest, notFound } from '../http';
+import { fetchPlayer, searchPlayers } from '../lib/albionApi';
+import { getSettings, ourGuilds } from './settings';
+import { audit, type Actor } from './audit';
+import { walletSerial } from '../lib/serial';
+
+export const REGION = 'east' as const;
+
+/**
+ * 把 from 合并进 into（同一个人的 DC 账号和 KOOK 账号）。
+ * 所有挂在成员上的东西都转过去（角色、补装、积分、饭票、反馈、出勤、CTA 报名、抽奖、Ticket、领取的任务、标签），
+ * 账号密码 into 没有就用 from 的，from 删除。两边都报了同一场 CTA → 留 into 的。
+ * 新加了挂在 Member 上的表，这里要跟着加（不然合并会撞外键，或者记录留在已删除的 id 上）。
+ */
+export async function mergeMembers(fromId: string, intoId: string): Promise<Member> {
+  if (fromId === intoId) return prisma.member.findUniqueOrThrow({ where: { id: intoId } });
+
+  // 钱包流水换主人：和扣款排在同一个队列里
+  return walletSerial(() => prisma.$transaction(async tx => {
+    const from = await tx.member.findUniqueOrThrow({ where: { id: fromId }, include: { tags: true } });
+    const into = await tx.member.findUniqueOrThrow({ where: { id: intoId } });
+    const move = { where: { memberId: fromId }, data: { memberId: intoId } };
+
+    await tx.character.updateMany(move);
+    await tx.claim.updateMany(move);
+    await tx.pointsLedger.updateMany(move);
+    await tx.mealTicket.updateMany(move);
+    await tx.feedback.updateMany(move);
+    await tx.attendanceClaim.updateMany(move);
+    await tx.ticket.updateMany(move);
+    await tx.ctaActivity.updateMany(move);
+    await tx.ctaActivity.updateMany({ where: { actorId: fromId }, data: { actorId: intoId } });
+    await tx.cutoff.updateMany({ where: { assigneeId: fromId }, data: { assigneeId: intoId } });
+    await tx.mealPack.updateMany({ where: { assigneeId: fromId }, data: { assigneeId: intoId } });
+
+    const intoEvents = new Set((await tx.ctaSignup.findMany({ where: { memberId: intoId }, select: { eventId: true } })).map(s => s.eventId));
+    for (const signup of await tx.ctaSignup.findMany({ where: { memberId: fromId } })) {
+      if (intoEvents.has(signup.eventId)) await tx.ctaSignup.delete({ where: { id: signup.id } });
+      else await tx.ctaSignup.update({ where: { id: signup.id }, data: { memberId: intoId } });
+    }
+
+    // 抽奖：去重身份 member:<from> 改成 member:<into>；同一个抽奖两边都参与了就保留原身份（抽中过的记录还连着它）
+    const intoGiveaways = new Set((await tx.giveawayEntry.findMany({ where: { identity: `member:${intoId}` }, select: { giveawayId: true } })).map(e => e.giveawayId));
+    for (const entry of await tx.giveawayEntry.findMany({ where: { OR: [{ memberId: fromId }, { identity: `member:${fromId}` }] } })) {
+      const identity = entry.identity === `member:${fromId}` && !intoGiveaways.has(entry.giveawayId) ? `member:${intoId}` : entry.identity;
+      await tx.giveawayEntry.update({ where: { id: entry.id }, data: { memberId: intoId, identity } });
+    }
+
+    for (const tag of from.tags) {
+      await tx.memberTag.upsert({
+        where: { memberId_tag: { memberId: intoId, tag: tag.tag } },
+        update: {},
+        create: { memberId: intoId, tag: tag.tag, createdBy: tag.createdBy },
+      });
+    }
+    await tx.session.deleteMany({ where: { memberId: fromId } });
+    await tx.member.delete({ where: { id: fromId } });
+
+    return tx.member.update({
+      where: { id: intoId },
+      data: {
+        discordId: into.discordId ?? from.discordId,
+        discordName: into.discordName ?? from.discordName,
+        kookId: into.kookId ?? from.kookId,
+        kookName: into.kookName ?? from.kookName,
+        lockerLabel: into.lockerLabel ?? from.lockerLabel,
+        isAdmin: into.isAdmin || from.isAdmin,
+        canRegear: into.canRegear || from.canRegear,
+        canAttendance: into.canAttendance || from.canAttendance,
+        canMealDispatch: into.canMealDispatch || from.canMealDispatch,
+        canMealPack: into.canMealPack || from.canMealPack,
+        mealHouse: into.mealHouse ?? from.mealHouse,
+        isMember: into.isMember || from.isMember,
+        language: into.language ?? from.language,
+        // 账号密码成对带过来（from 已经删了，用户名不会撞唯一约束）
+        ...(into.username ? {} : { username: from.username, passwordHash: from.passwordHash }),
+      },
+    });
+  }));
+}
+
+/* ------------------------------ 角色绑定 ------------------------------ */
+
+/**
+ * 绑定 Albion 角色：官方 API 查角色，必须**当前在自家公会**（主公会或二会都行）。
+ * 官方搜索是模糊匹配，所以要自己做一次精确匹配（不区分大小写）。
+ */
+export async function bindCharacter(member: Member, rawName: string) {
+  const name = rawName.trim();
+  if (!/^[A-Za-z0-9]{2,16}$/.test(name)) throw badRequest('角色名只能是 2-16 位字母或数字');
+
+  const settings = await getSettings();
+  const candidates = await searchPlayers(REGION, name);
+  const exact = candidates.filter(player => player.Name.toLowerCase() === name.toLowerCase());
+  if (exact.length === 0) throw badRequest(`亚服找不到角色「${name}」（新角色可能要等官方数据更新）`);
+
+  // 同名（不同大小写）多个时，优先在自家公会的那个
+  const guilds = ourGuilds(settings);
+  const isOurs = (guildId: string | undefined) => guilds.some(g => g.id === guildId);
+  const hit = exact.find(player => isOurs(player.GuildId)) ?? exact[0];
+  const player = (await fetchPlayer(REGION, hit.Id)) ?? hit;
+  if (!isOurs(player.GuildId)) {
+    throw badRequest(`「${player.Name}」当前不在 ${guilds.map(g => g.name).join(' / ')}（在：${player.GuildName || '无公会'}）`);
+  }
+
+  const taken = await prisma.character.findUnique({ where: { id: player.Id } });
+  if (taken && taken.memberId !== member.id) throw badRequest(`「${player.Name}」已经被别人绑定了，有问题找管理员`);
+
+  const character = await prisma.character.upsert({
+    where: { id: player.Id },
+    update: { name: player.Name, inGuild: true, leftAt: null, lastCheckedAt: new Date() },
+    create: { id: player.Id, name: player.Name, memberId: member.id },
+  });
+  await audit({ id: member.id, name: member.displayName }, 'character.bind', player.Id, { name: player.Name });
+  // 绑定后马上拉一次最近的死亡，成员刷新页面就能看到
+  const { syncDeaths } = await import('./sync');
+  await syncDeaths({ characterIds: [player.Id] }).catch(error => console.warn('[bind] 拉取死亡失败:', (error as Error).message));
+  return character;
+}
+
+export async function unbindCharacter(actor: Actor, memberId: string, characterId: string, asAdmin = false) {
+  const character = await prisma.character.findUnique({ where: { id: characterId } });
+  if (!character || (!asAdmin && character.memberId !== memberId)) throw notFound('没有这个角色');
+  await prisma.character.delete({ where: { id: characterId } });
+  await audit(actor, 'character.unbind', characterId, { name: character.name, memberId: character.memberId });
+}
+
+/* ------------------------------ 标签（箱子见 lockers.ts） ------------------------------ */
+
+export async function setTag(actor: Actor, memberId: string, tag: string, on: boolean) {
+  const clean = tag.trim().slice(0, 20);
+  if (!clean) throw badRequest('标签不能为空');
+  await prisma.member.findUniqueOrThrow({ where: { id: memberId } }).catch(() => {
+    throw notFound('没有这个成员');
+  });
+  if (on) {
+    await prisma.memberTag.upsert({
+      where: { memberId_tag: { memberId, tag: clean } },
+      update: {},
+      create: { memberId, tag: clean, createdBy: actor.id },
+    });
+  } else {
+    await prisma.memberTag.deleteMany({ where: { memberId, tag: clean } });
+  }
+  await audit(actor, on ? 'tag.add' : 'tag.remove', memberId, { tag: clean });
+  // 标签决定按哪套补装规则 → 待审核的申请跟着换
+  const { reapplyMemberRules } = await import('./claims');
+  await reapplyMemberRules(actor, memberId);
+}
+
+/** 界面上显示的名字：优先游戏角色名（还在公会的角色优先），没绑角色才用显示名（DC / KOOK 昵称） */
+export function gameName(member: { displayName: string; characters?: { name: string; inGuild: boolean }[] }) {
+  const chars = member.characters ?? [];
+  return (chars.find(c => c.inGuild) ?? chars[0])?.name ?? member.displayName;
+}
+
+/** 查成员时顺带查角色（给 gameName 用） */
+export const MEMBER_WITH_CHARACTERS = { include: { characters: { select: { name: true, inGuild: true } } } };
+
+/** 给前端用的成员概要 */
+export function memberSummary(member: Member & { tags?: { tag: string }[]; characters?: { id: string; name: string; inGuild: boolean }[] }) {
+  return {
+    id: member.id,
+    displayName: member.displayName,
+    avatarUrl: member.avatarUrl,
+    discordName: member.discordName,
+    kookName: member.kookName,
+    hasDiscord: Boolean(member.discordId),
+    hasKook: Boolean(member.kookId),
+    username: member.username,
+    hasPassword: Boolean(member.passwordHash),
+    isAdmin: member.isAdmin,
+    canRegear: member.isAdmin || member.canRegear,
+    canAttendance: member.isAdmin || member.canAttendance,
+    canMealDispatch: member.isAdmin || member.canMealDispatch,
+    canMealPack: member.isAdmin || member.canMealPack,
+    isMember: member.isMember,
+    lockerLabel: member.lockerLabel,
+    language: isLang(member.language) ? member.language : null,
+    tags: member.tags?.map(tag => tag.tag) ?? [],
+    characters: member.characters?.map(c => ({ id: c.id, name: c.name, inGuild: c.inGuild })) ?? [],
+  };
+}

@@ -1,0 +1,573 @@
+import prisma from '../db';
+import { badRequest } from '../http';
+
+/**
+ * 系统设置。全部在管理后台改，代码里只放默认值。
+ *
+ * 存法：每个顶层键一行（Setting.key），值是 JSON。读的时候和默认值合并，
+ * 所以以后加新设置项不需要迁移数据。
+ */
+
+export const SLOT_OPTIONS = ['MainHand', 'OffHand', 'Head', 'Armor', 'Shoes', 'Cape', 'Mount', 'Food', 'Potion'] as const;
+export type SlotName = (typeof SLOT_OPTIONS)[number];
+
+export interface PlatformSettings {
+  /** DC 服务器 ID / KOOK 服务器 ID */
+  guildId: string;
+  /** 成员身份组（空 = 在服务器里就算成员） */
+  memberRoleIds: string[];
+  /** 管理员身份组（全部权限） */
+  adminRoleIds: string[];
+  /** Regear 权限：审核补装、Cut-off、积分钱包、价格库、箱子 */
+  regearRoleIds: string[];
+  /** 出勤统计权限：出勤批准、出勤、出勤分数、成员统计 */
+  attendanceRoleIds: string[];
+  /** 饭票分发权限：把备好货的饭票批次分成打包单、指派给 Regear officer */
+  mealDispatchRoleIds: string[];
+  /** 饭票打包权限：只能进「饭票打包单」 */
+  mealPackRoleIds?: string[];
+  /** 成员标签对应的身份组（7.3 / 8.3 Regear）：配了就按身份组自动加 / 去标签 */
+  tagRoleIds: Record<string, string[]>;
+}
+
+/** 其他服务器（友会自己的 DC / KOOK）：和主服务器一样按身份组判成员 / 权限，任一服务器命中即可 */
+export interface ExtraServer extends PlatformSettings {
+  platform: 'discord' | 'kook';
+  /** 备注名（如友会名），只在后台显示 */
+  name: string;
+}
+
+/** 可以绑定身份组的成员标签 */
+export const ROLE_TAGS = ['7.3', '8.3'] as const;
+
+/** BS（Bomb Squad）分组：名字 + 哪个服务器的哪个身份组。只用来打标签，不给任何权限；同一个分组在 DC / KOOK 都有身份组就写两行、用同一个名字 */
+export interface BsGroup {
+  name: string;
+  platform: 'discord' | 'kook';
+  guildId: string;
+  roleId: string;
+}
+
+export const BS_TAG_PREFIX = 'BS:';
+/** 自动开的队名是「名字 pt1」，队名限 20 字；MemberTag.tag 也限 20 字 */
+export const BS_NAME_MAX = 16;
+export const bsTag = (name: string) => `${BS_TAG_PREFIX}${name}`;
+
+export interface AttendanceType {
+  name: string;
+  score: number;
+  /** 可以填数量（分数 × 数量）；没设过 = 名字里有「球」或「风」 */
+  countable?: boolean;
+  /** 不乘位置倍率（固定 1 倍），只影响这一个类型 */
+  fixedMultiplier?: boolean;
+}
+
+/** 这个类型能不能填数量 */
+export function typeCountable(type: AttendanceType): boolean {
+  return type.countable ?? /[球风]/.test(type.name);
+}
+
+export interface AlbionGuildRef {
+  id: string;
+  name: string;
+}
+
+export interface Settings {
+  /** 主公会 */
+  albionGuildId: string;
+  albionGuildName: string;
+  /** 其他自家公会（二会 …）；和主公会当成一个整体统计 */
+  extraGuilds: AlbionGuildRef[];
+  /** 不能提交出勤申请（也看不到出勤分数）的自家公会 ID；空 = 所有自家公会都可以 */
+  attendanceExcludedGuildIds: string[];
+  discord: PlatformSettings;
+  kook: PlatformSettings;
+  /** 其他 DC / KOOK 服务器（友会） */
+  extraServers: ExtraServer[];
+  /** BS 分组（身份组 → BS:名字 标签） */
+  bsGroups: BsGroup[];
+  /** 成员能不能选「补装备」（关掉 = 只能补 BA币） */
+  itemsModeEnabled: boolean;
+  /** 成员能不能提交新的饭票申请（关掉不影响已经提交的审批 / 发放） */
+  mealTicketsEnabled: boolean;
+  /** 拍卖开关（关掉 = 成员看不到也参与不了，管理员不能开拍，到点不结算；管理员还能查看、处理已成交的） */
+  auctionsEnabled: boolean;
+  /** 饭票菜单里有东西时，成员只能选菜单里的（关掉 = 菜单只是快捷选择，还能搜整个物品目录） */
+  mealMenuOnly: boolean;
+  /** 「补装备」比例（%） */
+  regearRate: number;
+  /** 「发积分」比例（%）：积分 = 估价 × 比例 */
+  pointsRate: number;
+  /** 觉醒武器（4.4 觉醒）统一估价，不看市场价 */
+  awakenedWeaponPrice: number;
+  /** 补哪些部位 */
+  slots: SlotName[];
+  /** 死亡后多少小时内可以申请 */
+  claimWindowHours: number;
+  /** 职责列表 */
+  roles: string[];
+  /** 出勤分数的职责倍率 */
+  roleMultipliers: Record<string, number>;
+  /** 职责的中文名（中文界面显示；没填就显示原名） */
+  roleNamesZh: Record<string, string>;
+  /** 出勤类型与分数（出勤申请 / 场次类型的下拉选单） */
+  attendanceTypes: AttendanceType[];
+  /** 出勤门槛：本公会人数 > X 且 整场人数 > Y */
+  attendance: { minGuildPlayers: number; minTotalPlayers: number };
+  /** 战报页（成员能看，管理员调） */
+  battleReport: BattleReportSettings;
+  /** Ticket（Discord） */
+  tickets: TicketSettings;
+  /** DC ↔ KOOK 消息互通 */
+  bridge: { pairs: BridgePair[] };
+}
+
+export interface TicketSettings {
+  /** 新 Ticket 建在哪个分类下（Discord 分类 ID） */
+  categoryId: string;
+  /** 归档后移到哪个分类（只读保留） */
+  archiveCategoryId: string;
+  /** 能看所有 Ticket 的身份组；空 = 用 Discord 管理员身份组 */
+  staffRoleIds: string[];
+  /** 开 Ticket 时 @ 管理员身份组 */
+  pingStaff: boolean;
+  /** 归档时把记录发到这个频道（可选） */
+  logChannelId: string;
+  /** 面板上的按钮（每个按钮一种 Ticket） */
+  buttons: string[];
+  panelTitle: string;
+  panelText: string;
+  /** 开单后频道里的第一条消息 */
+  welcomeText: string;
+}
+
+export type BridgeDirection = 'both' | 'dc2kook' | 'kook2dc';
+
+export interface BridgePair {
+  id: string;
+  name: string;
+  discordChannelId: string;
+  kookChannelId: string;
+  direction: BridgeDirection;
+  enabled: boolean;
+}
+
+export interface BattleReportSettings {
+  /** 一周从星期几开始（0 = 周日，1 = 周一 …） */
+  weekStartDay: number;
+  /** 一周从几点开始（UTC 小时） */
+  weekStartHour: number;
+  /** 排行榜默认显示前几名 */
+  topN: number;
+  /** K/D 榜至少参加几场 */
+  kdMinBattles: number;
+  /** 「只看大团战」：自家人数 > X 且 整场人数 > Y */
+  minGuildPlayers: number;
+  minTotalPlayers: number;
+  /** 默认只看大团战 */
+  bigOnlyDefault: boolean;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  albionGuildId: process.env.ALBION_GUILD_ID?.trim() || '3yzeVgC0RsiYcsZJ8iF2hg',
+  albionGuildName: 'Boar Army',
+  extraGuilds: [],
+  attendanceExcludedGuildIds: [],
+  discord: { guildId: '', memberRoleIds: [], adminRoleIds: [], regearRoleIds: [], attendanceRoleIds: [], mealDispatchRoleIds: [], mealPackRoleIds: [], tagRoleIds: { '7.3': [], '8.3': [] } },
+  kook: { guildId: '', memberRoleIds: [], adminRoleIds: [], regearRoleIds: [], attendanceRoleIds: [], mealDispatchRoleIds: [], mealPackRoleIds: [], tagRoleIds: { '7.3': [], '8.3': [] } },
+  extraServers: [],
+  bsGroups: [],
+  itemsModeEnabled: false,
+  mealTicketsEnabled: true,
+  auctionsEnabled: false,
+  mealMenuOnly: true,
+  regearRate: 100,
+  pointsRate: 100,
+  awakenedWeaponPrice: 3_000_000,
+  slots: ['MainHand', 'OffHand', 'Head', 'Armor', 'Shoes'],
+  claimWindowHours: 72,
+  roles: ['Tank', 'DPS', 'Support', 'Healer', 'BM', 'Looter'],
+  roleMultipliers: { DPS: 1.0, Healer: 1.2, Support: 1.3, Tank: 1.2, BM: 1.1, Looter: 1.0 },
+  roleNamesZh: {},
+  attendanceTypes: [
+    { name: 'ZVZ', score: 10 },
+    { name: '约架', score: 5 },
+    { name: '城堡', score: 3 },
+    { name: '金风', score: 2 },
+    { name: '紫风', score: 1.5 },
+    { name: '蓝/绿风', score: 1 },
+    { name: '金球', score: 1.5 },
+    { name: '紫球', score: 1 },
+    { name: '绿/蓝球', score: 0.5 },
+  ],
+  attendance: { minGuildPlayers: 20, minTotalPlayers: 40 },
+  battleReport: { weekStartDay: 1, weekStartHour: 0, topN: 10, kdMinBattles: 3, minGuildPlayers: 10, minTotalPlayers: 20, bigOnlyDefault: false },
+  tickets: {
+    categoryId: '',
+    archiveCategoryId: '',
+    staffRoleIds: [],
+    pingStaff: true,
+    logChannelId: '',
+    buttons: ['补装问题', '入会申请', '其他'],
+    panelTitle: '📩 联系管理',
+    panelText: '有问题点下面的按钮开一个 Ticket，只有你和管理能看到。',
+    welcomeText: '管理员会尽快回复。问题解决后点下面的「🔒 归档」。',
+  },
+  bridge: { pairs: [] },
+};
+
+/** 所有自家公会（主公会在第一个） */
+export function ourGuilds(settings: Settings): AlbionGuildRef[] {
+  const main = { id: settings.albionGuildId, name: settings.albionGuildName || 'Boar Army' };
+  return [main, ...settings.extraGuilds.filter(g => g.id && g.id !== main.id)];
+}
+
+/** 能提交出勤申请的自家公会 */
+export function attendanceGuildIds(settings: Settings): Set<string> {
+  const excluded = new Set(settings.attendanceExcludedGuildIds ?? []);
+  return new Set(ourGuilds(settings).map(g => g.id).filter(id => !excluded.has(id)));
+}
+
+export function ourGuildIds(settings: Settings): Set<string> {
+  return new Set(ourGuilds(settings).map(g => g.id));
+}
+
+/** 公会 ID → 名字（旧数据没记公会的按主公会） */
+export function guildNameOf(settings: Settings, guildId: string | null | undefined): string {
+  const guilds = ourGuilds(settings);
+  return guilds.find(g => g.id === guildId)?.name ?? (guildId ? guildId : guilds[0].name);
+}
+
+/** 某个平台上配了服务器 ID 的所有服务器（主服务器在第一个） */
+export function platformServers(settings: Settings, platform: 'discord' | 'kook'): PlatformSettings[] {
+  return [settings[platform], ...(settings.extraServers ?? []).filter(s => s.platform === platform)].filter(s => s.guildId);
+}
+
+/** 有没有配任何服务器 */
+export function anyServerConfigured(settings: Settings): boolean {
+  return platformServers(settings, 'discord').length > 0 || platformServers(settings, 'kook').length > 0;
+}
+
+const KEYS = Object.keys(DEFAULT_SETTINGS) as Array<keyof Settings>;
+
+let cache: { at: number; value: Settings } | null = null;
+const CACHE_MS = 5_000;
+
+export async function getSettings(): Promise<Settings> {
+  if (cache && Date.now() - cache.at < CACHE_MS) return cache.value;
+
+  const rows = await prisma.setting.findMany();
+  const stored = new Map(rows.map(row => [row.key, row.value]));
+  const value = structuredClone(DEFAULT_SETTINGS);
+
+  for (const key of KEYS) {
+    const raw = stored.get(key);
+    if (raw === undefined) continue;
+    try {
+      const parsed = JSON.parse(raw);
+      const fallback = DEFAULT_SETTINGS[key];
+      (value as unknown as Record<string, unknown>)[key] =
+        fallback && typeof fallback === 'object' && !Array.isArray(fallback) && parsed && typeof parsed === 'object'
+          ? { ...(fallback as object), ...parsed }
+          : parsed;
+    } catch {
+      /* 坏值忽略，用默认 */
+    }
+  }
+  // 老设置里没有「可填数量」→ 名字里有球 / 风的默认可以填
+  value.attendanceTypes = value.attendanceTypes.map(type => ({ ...type, countable: typeCountable(type) }));
+
+  cache = { at: Date.now(), value };
+  return value;
+}
+
+export function invalidateSettingsCache(): void {
+  cache = null;
+}
+
+/* ------------------------------ 校验 ------------------------------ */
+
+function ids(value: unknown, name: string): string[] {
+  if (value === undefined) return [];
+  const list = Array.isArray(value) ? value : String(value).split(/[,\s]+/);
+  const out = list.map(item => String(item).trim()).filter(Boolean);
+  for (const id of out) {
+    if (!/^\d{1,25}$/.test(id)) throw badRequest(`${name} 里有无效的 ID：${id}`);
+  }
+  return [...new Set(out)];
+}
+
+function platform(value: unknown, name: string): PlatformSettings {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  const guildId = String(raw.guildId ?? '').trim();
+  if (guildId && !/^\d{1,25}$/.test(guildId)) throw badRequest(`${name} 服务器 ID 格式不对`);
+  return {
+    guildId,
+    memberRoleIds: ids(raw.memberRoleIds, `${name} 成员身份组`),
+    adminRoleIds: ids(raw.adminRoleIds, `${name} 管理员身份组`),
+    regearRoleIds: ids(raw.regearRoleIds, `${name} Regear 身份组`),
+    attendanceRoleIds: ids(raw.attendanceRoleIds, `${name} 出勤统计身份组`),
+    mealDispatchRoleIds: ids(raw.mealDispatchRoleIds, `${name} 饭票分发身份组`),
+    mealPackRoleIds: ids(raw.mealPackRoleIds, `${name} 饭票打包身份组`),
+    tagRoleIds: Object.fromEntries(
+      ROLE_TAGS.map(tag => [tag, ids(((raw.tagRoleIds ?? {}) as Record<string, unknown>)[tag], `${name} ${tag} Regear 身份组`)])
+    ),
+  };
+}
+
+/** 这个标签有没有在任何平台上绑定身份组（绑了就由身份组决定，手动加的会在下次同步时被覆盖） */
+export function tagRoleConfigured(settings: Settings, tag: string): boolean {
+  return (['discord', 'kook'] as const).some(p => platformServers(settings, p).some(s => (s.tagRoleIds?.[tag]?.length ?? 0) > 0));
+}
+
+function rate(value: unknown, name: string): number {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 1000) throw badRequest(`${name} 必须是 0-1000 的整数`);
+  return parsed;
+}
+
+/** 校验并保存（只改传进来的键）。返回保存后的完整设置。 */
+export async function updateSettings(patch: Record<string, unknown>, actorId: string): Promise<Settings> {
+  const current = await getSettings();
+  const next: Partial<Settings> = {};
+
+  if ('discord' in patch) next.discord = platform(patch.discord, 'Discord');
+  if ('kook' in patch) next.kook = platform(patch.kook, 'KOOK');
+  if ('extraServers' in patch) {
+    if (!Array.isArray(patch.extraServers)) throw badRequest('其他服务器格式不对');
+    const main = { discord: next.discord ?? current.discord, kook: next.kook ?? current.kook };
+    const seen = new Set<string>((['discord', 'kook'] as const).filter(p => main[p].guildId).map(p => `${p}:${main[p].guildId}`));
+    const servers: ExtraServer[] = [];
+    for (const raw of patch.extraServers as Array<Record<string, unknown>>) {
+      const kind = raw?.platform === 'kook' ? 'kook' : raw?.platform === 'discord' ? 'discord' : null;
+      if (!kind) throw badRequest('其他服务器的平台只能是 Discord 或 KOOK');
+      const name = String(raw?.name ?? '').trim().slice(0, 40);
+      const label = `${name || (kind === 'discord' ? 'Discord' : 'KOOK')}`;
+      const server = platform(raw, label);
+      if (!server.guildId) {
+        // 整行空着 = 不用；填了身份组却没填服务器 ID 要报错，不然保存后整行悄悄没了
+        const filled = name || [server.memberRoleIds, server.adminRoleIds, server.regearRoleIds, server.attendanceRoleIds, server.mealDispatchRoleIds ?? [], server.mealPackRoleIds ?? [], ...Object.values(server.tagRoleIds)].some(list => list.length > 0);
+        if (filled) throw badRequest(`${label}：没填服务器 ID`);
+        continue;
+      }
+      const key = `${kind}:${server.guildId}`;
+      if (seen.has(key)) throw badRequest(`服务器重复：${server.guildId}`);
+      seen.add(key);
+      servers.push({ platform: kind, name, ...server });
+    }
+    if (servers.length > 10) throw badRequest('其他服务器最多 10 个');
+    next.extraServers = servers;
+  }
+  if ('bsGroups' in patch) {
+    if (!Array.isArray(patch.bsGroups)) throw badRequest('BS 分组格式不对');
+    const groups: BsGroup[] = [];
+    const seen = new Set<string>();
+    for (const raw of patch.bsGroups as Array<Record<string, unknown>>) {
+      const name = String(raw?.name ?? '').trim();
+      const guildId = String(raw?.guildId ?? '').trim();
+      const roleId = String(raw?.roleId ?? '').trim();
+      if (!name && !guildId && !roleId) continue; // 整行空着 = 不用
+      if (!name) throw badRequest('BS 分组要填名字');
+      if (name.length > BS_NAME_MAX || name === '*') throw badRequest(`BS 分组名字不对（最多 ${BS_NAME_MAX} 字）：${name}`);
+      if (raw.platform !== 'discord' && raw.platform !== 'kook') throw badRequest('BS 分组的平台只能是 Discord 或 KOOK');
+      if (!/^\d{1,25}$/.test(guildId)) throw badRequest(`BS 分组「${name}」的服务器 ID 格式不对`);
+      if (!/^\d{1,25}$/.test(roleId)) throw badRequest(`BS 分组「${name}」的身份组 ID 格式不对`);
+      const key = `${raw.platform}:${guildId}:${roleId}`;
+      if (seen.has(key)) throw badRequest(`BS 分组重复：${name}`);
+      seen.add(key);
+      groups.push({ name, platform: raw.platform, guildId, roleId });
+    }
+    if (groups.length > 30) throw badRequest('BS 分组最多 30 行');
+    next.bsGroups = groups;
+  }
+  if ('itemsModeEnabled' in patch) next.itemsModeEnabled = Boolean(patch.itemsModeEnabled);
+  if ('mealTicketsEnabled' in patch) next.mealTicketsEnabled = Boolean(patch.mealTicketsEnabled);
+  if ('auctionsEnabled' in patch) next.auctionsEnabled = Boolean(patch.auctionsEnabled);
+  if ('mealMenuOnly' in patch) next.mealMenuOnly = Boolean(patch.mealMenuOnly);
+  if ('regearRate' in patch) next.regearRate = rate(patch.regearRate, '补装备比例');
+  if ('pointsRate' in patch) next.pointsRate = rate(patch.pointsRate, 'BA币比例');
+  if ('awakenedWeaponPrice' in patch) {
+    const price = Number(patch.awakenedWeaponPrice);
+    if (!Number.isInteger(price) || price < 0 || price > 2_000_000_000) throw badRequest('觉醒武器价格必须是非负整数');
+    next.awakenedWeaponPrice = price;
+  }
+
+  if ('slots' in patch) {
+    if (!Array.isArray(patch.slots)) throw badRequest('补装部位格式不对');
+    const slots = patch.slots.filter((slot): slot is SlotName => SLOT_OPTIONS.includes(slot as SlotName));
+    if (slots.length === 0) throw badRequest('至少要补一个部位');
+    next.slots = SLOT_OPTIONS.filter(slot => slots.includes(slot));
+  }
+
+  if ('claimWindowHours' in patch) {
+    const hours = Number(patch.claimWindowHours);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 24 * 60) throw badRequest('申请时限必须是 1-1440 小时');
+    next.claimWindowHours = hours;
+  }
+
+  if ('roles' in patch) {
+    if (!Array.isArray(patch.roles)) throw badRequest('职责列表格式不对');
+    const roles = [...new Set(patch.roles.map(role => String(role).trim()).filter(Boolean))];
+    if (roles.length === 0 || roles.length > 20) throw badRequest('职责数量必须是 1-20 个');
+    if (roles.some(role => role.length > 20)) throw badRequest('职责名太长');
+    next.roles = roles;
+  }
+
+  if ('roleMultipliers' in patch) {
+    const raw = (patch.roleMultipliers ?? {}) as Record<string, unknown>;
+    const out: Record<string, number> = {};
+    for (const [role, value] of Object.entries(raw)) {
+      const parsed = Number(value);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 10) throw badRequest(`${role} 的倍率必须在 0-10 之间`);
+      out[role] = Math.round(parsed * 100) / 100;
+    }
+    next.roleMultipliers = out;
+  }
+
+  if ('roleNamesZh' in patch) {
+    const raw = (patch.roleNamesZh ?? {}) as Record<string, unknown>;
+    const out: Record<string, string> = {};
+    for (const [role, value] of Object.entries(raw)) {
+      const name = String(value ?? '').trim();
+      if (!name) continue;
+      if (name.length > 20) throw badRequest(`${role} 的中文名太长`);
+      out[role] = name;
+    }
+    next.roleNamesZh = out;
+  }
+
+  if ('attendanceTypes' in patch) {
+    if (!Array.isArray(patch.attendanceTypes)) throw badRequest('出勤类型格式不对');
+    const seen = new Set<string>();
+    const types: AttendanceType[] = [];
+    for (const raw of patch.attendanceTypes as Array<Record<string, unknown>>) {
+      const name = String(raw?.name ?? '').trim();
+      const score = Number(raw?.score);
+      if (!name) continue;
+      if (name.length > 20) throw badRequest(`出勤类型名太长：${name}`);
+      if (seen.has(name)) throw badRequest(`出勤类型重复：${name}`);
+      if (!Number.isFinite(score) || score < 0 || score > 1000) throw badRequest(`${name} 的分数必须在 0-1000 之间`);
+      seen.add(name);
+      types.push({ name, score: Math.round(score * 100) / 100, countable: raw?.countable === true, ...(raw?.fixedMultiplier === true ? { fixedMultiplier: true } : {}) });
+    }
+    if (types.length === 0 || types.length > 30) throw badRequest('出勤类型数量必须是 1-30 个');
+    next.attendanceTypes = types;
+  }
+
+  if ('attendance' in patch) {
+    const raw = (patch.attendance ?? {}) as Record<string, unknown>;
+    const minGuildPlayers = Number(raw.minGuildPlayers ?? current.attendance.minGuildPlayers);
+    const minTotalPlayers = Number(raw.minTotalPlayers ?? current.attendance.minTotalPlayers);
+    if (![minGuildPlayers, minTotalPlayers].every(value => Number.isInteger(value) && value >= 0 && value <= 1000)) {
+      throw badRequest('出勤门槛必须是 0-1000 的整数');
+    }
+    next.attendance = { minGuildPlayers, minTotalPlayers };
+  }
+
+  if ('battleReport' in patch) {
+    const raw = { ...current.battleReport, ...((patch.battleReport ?? {}) as Record<string, unknown>) };
+    const n = (key: keyof BattleReportSettings, min: number, max: number, label: string) => {
+      const value = Number(raw[key]);
+      if (!Number.isInteger(value) || value < min || value > max) throw badRequest(`${label}必须是 ${min}-${max} 的整数`);
+      return value;
+    };
+    next.battleReport = {
+      weekStartDay: n('weekStartDay', 0, 6, '每周开始的星期'),
+      weekStartHour: n('weekStartHour', 0, 23, '每周开始的小时'),
+      topN: n('topN', 3, 50, '排行榜人数'),
+      kdMinBattles: n('kdMinBattles', 1, 100, 'K/D 榜最少场数'),
+      minGuildPlayers: n('minGuildPlayers', 0, 1000, '大团战自家人数'),
+      minTotalPlayers: n('minTotalPlayers', 0, 1000, '大团战总人数'),
+      bigOnlyDefault: Boolean(raw.bigOnlyDefault),
+    };
+  }
+
+  if ('tickets' in patch) {
+    const raw = { ...current.tickets, ...((patch.tickets ?? {}) as Record<string, unknown>) };
+    const snowflake = (value: unknown, label: string) => {
+      const id = String(value ?? '').trim();
+      if (id && !/^\d{15,25}$/.test(id)) throw badRequest(`${label} 格式不对`);
+      return id;
+    };
+    const text = (value: unknown, max: number) => String(value ?? '').trim().slice(0, max);
+    const buttons = (Array.isArray(raw.buttons) ? raw.buttons : []).map(b => text(b, 40)).filter(Boolean);
+    if (buttons.length === 0 || buttons.length > 5) throw badRequest('Ticket 按钮必须是 1-5 个');
+    next.tickets = {
+      categoryId: snowflake(raw.categoryId, 'Ticket 分类'),
+      archiveCategoryId: snowflake(raw.archiveCategoryId, '归档分类'),
+      staffRoleIds: ids(raw.staffRoleIds, 'Ticket 管理身份组'),
+      pingStaff: Boolean(raw.pingStaff),
+      logChannelId: snowflake(raw.logChannelId, '记录频道'),
+      buttons: [...new Set(buttons)],
+      panelTitle: text(raw.panelTitle, 100) || DEFAULT_SETTINGS.tickets.panelTitle,
+      panelText: text(raw.panelText, 1000),
+      welcomeText: text(raw.welcomeText, 1000),
+    };
+  }
+
+  if ('bridge' in patch) {
+    const raw = (patch.bridge ?? {}) as Record<string, unknown>;
+    if (!Array.isArray(raw.pairs)) throw badRequest('消息互通格式不对');
+    if (raw.pairs.length > 20) throw badRequest('消息互通最多 20 组');
+    const pairs: BridgePair[] = [];
+    for (const p of raw.pairs as Array<Record<string, unknown>>) {
+      const discordChannelId = String(p?.discordChannelId ?? '').trim();
+      const kookChannelId = String(p?.kookChannelId ?? '').trim();
+      if (!discordChannelId && !kookChannelId) continue;
+      if (!/^\d{15,25}$/.test(discordChannelId)) throw badRequest(`DC 频道 ID 格式不对：${discordChannelId || '（空）'}`);
+      if (!/^\d{5,25}$/.test(kookChannelId)) throw badRequest(`KOOK 频道 ID 格式不对：${kookChannelId || '（空）'}`);
+      const direction = (['both', 'dc2kook', 'kook2dc'] as const).find(d => d === p?.direction) ?? 'both';
+      pairs.push({
+        id: String(p?.id ?? '').trim().slice(0, 40) || `${discordChannelId}-${kookChannelId}`,
+        name: String(p?.name ?? '').trim().slice(0, 40),
+        discordChannelId,
+        kookChannelId,
+        direction,
+        enabled: p?.enabled !== false,
+      });
+    }
+    next.bridge = { pairs };
+  }
+
+  if ('albionGuildId' in patch) {
+    const id = String(patch.albionGuildId ?? '').trim();
+    if (!/^[A-Za-z0-9_-]{10,32}$/.test(id)) throw badRequest('Albion 公会 ID 格式不对');
+    next.albionGuildId = id;
+  }
+  if ('albionGuildName' in patch) next.albionGuildName = String(patch.albionGuildName ?? '').trim().slice(0, 60);
+
+  if ('extraGuilds' in patch) {
+    if (!Array.isArray(patch.extraGuilds)) throw badRequest('其他公会格式不对');
+    const mainId = next.albionGuildId ?? current.albionGuildId;
+    const seen = new Set<string>([mainId]);
+    const guilds: AlbionGuildRef[] = [];
+    for (const raw of patch.extraGuilds as Array<Record<string, unknown>>) {
+      const id = String(raw?.id ?? '').trim();
+      const name = String(raw?.name ?? '').trim().slice(0, 60);
+      if (!id) continue; // 留空 = 不用
+      if (!/^[A-Za-z0-9_-]{10,32}$/.test(id)) throw badRequest(`公会 ID 格式不对：${id}`);
+      if (seen.has(id)) throw badRequest(`公会重复：${id}`);
+      seen.add(id);
+      guilds.push({ id, name: name || id });
+    }
+    if (guilds.length > 4) throw badRequest('其他公会最多 4 个');
+    next.extraGuilds = guilds;
+  }
+  if ('attendanceExcludedGuildIds' in patch) {
+    if (!Array.isArray(patch.attendanceExcludedGuildIds)) throw badRequest('出勤公会格式不对');
+    next.attendanceExcludedGuildIds = [...new Set(patch.attendanceExcludedGuildIds.map(id => String(id).trim()).filter(id => /^[A-Za-z0-9_-]{10,32}$/.test(id)))];
+  }
+
+  await prisma.$transaction(
+    Object.entries(next).map(([key, value]) =>
+      prisma.setting.upsert({
+        where: { key },
+        update: { value: JSON.stringify(value), updatedBy: actorId },
+        create: { key, value: JSON.stringify(value), updatedBy: actorId },
+      })
+    )
+  );
+
+  invalidateSettingsCache();
+  return getSettings();
+}

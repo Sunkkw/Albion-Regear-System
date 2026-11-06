@@ -1,0 +1,946 @@
+// Boar Army Regear 系统
+//
+// 约定：
+//   - 只服务一个公会（Boar Army，亚服），所以表里不带 guildId（旧 bot 是多服务器的）。
+//   - 金额/积分一律 Int（银币）。
+//   - *Json 字段是快照：提交/审核时的口径冻结下来，以后改设置不影响历史记录。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================== 设置==============================
+// 自家公会可以有多个（主公会 + 二会 …，见 settings.extraGuilds）；下面带 guildId 的字段记的是「这条数据属于哪个自家公会」，
+// 旧数据为空 = 主公会。
+
+// 补装规则（后台「补装规则」页维护）。一套规则 = 一个成员标签（默认那套 tag 为空）；规则内容见 lib/regearLevel.ts 的 RegearRuleSet。
+model RegearRuleSet {
+  key        String   @id // 6.3 / 7.3 / 8.3
+  tag        String?  @unique // 有这个成员标签就按这套；空 = 默认（没有标签的人）
+  priority   Int      @default(0) // 多个标签都有时按大的
+  configJson String
+  updatedAt  DateTime @updatedAt
+  updatedBy  String?
+}
+
+// 系统设置（键值对，值是 JSON）。默认值在代码里（services/settings.ts）。
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+  updatedBy String?
+}
+
+// ============================== 成员与登录==============================
+
+// 一个「人」。Discord 和 KOOK 两个账号可以合并到同一个 Member。
+model Member {
+  id              String    @id @default(cuid())
+  displayName     String
+  avatarUrl       String?
+  discordId       String?   @unique
+  discordName     String?
+  kookId          String?   @unique
+  kookName        String?
+  username        String?   @unique // 账号密码登录（没有 KOOK OAuth 时用）
+  passwordHash    String?
+  isAdmin         Boolean   @default(false) // 管理员（全部权限）；最近一次登录时按身份组算出来的
+  canRegear       Boolean   @default(false) // Regear 权限：审核补装、Cut-off、积分钱包、价格库、箱子
+  canAttendance   Boolean   @default(false) // 出勤统计权限：出勤批准、出勤、出勤分数、成员统计
+  canMealDispatch Boolean   @default(false) // 饭票分发权限：把备好货的批次分成打包单、指派给 Regear officer
+  canMealPack     Boolean   @default(false) // 饭票打包权限：只能进「饭票打包单」（领包、逐人发放）
+  mealHouse       String? // 已停用（以前 officer 放饭票的房子，现在饭票放成员自己的箱子）；保留旧数据
+  isMember        Boolean   @default(true) // 是否还在 DC/KOOK 服务器、有成员身份组
+  lockerLabel     String? // 固定箱子编号，如 "Boar Army A-01"（布局见 services/lockers.ts）
+  language        String? // 界面语言：zh | en | ko（成员自己在「账号与角色」里切换）；null = 还没选过（用浏览器里记住的）
+  lastLoginAt     DateTime?
+  lastRoleSync    DateTime?
+  createdAt       DateTime  @default(now())
+
+  characters       Character[]
+  sessions         Session[]
+  claims           Claim[]
+  ledger           PointsLedger[]
+  tags             MemberTag[]
+  attendanceClaims AttendanceClaim[]
+  mealTickets      MealTicket[]
+  feedbacks        Feedback[]
+  auctionsSold     Auction[]         @relation("AuctionSeller")
+  auctionsWon      Auction[]         @relation("AuctionWinner")
+  auctionBids      AuctionBid[]
+}
+
+// KOOK Bot 私信验证码（注册 / 找回密码 / 连接 KOOK）
+model VerifyCode {
+  id          String   @id @default(cuid())
+  purpose     String // register | reset | link
+  kookId      String
+  codeHash    String
+  payloadJson String   @default("{}") // register: { username, passwordHash, kookName }; link: { memberId }; reset: { memberId }
+  attempts    Int      @default(0)
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([kookId, createdAt])
+}
+
+model Session {
+  id         String   @id // 随机 token（cookie 里存的就是它）
+  memberId   String
+  platform   String // discord | kook | dev
+  remember   Boolean  @default(true) // 记住我：90 天、用着就自动续期；否则关掉浏览器就退出
+  createdAt  DateTime @default(now())
+  expiresAt  DateTime
+  verifiedAt DateTime @default(now()) // 上次核对身份组的时间
+  member     Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([memberId])
+}
+
+// 已绑定的 Albion 角色。一个角色只能被一个人绑。
+model Character {
+  id            String    @id // Albion 角色 ID
+  name          String
+  memberId      String
+  inGuild       Boolean   @default(true)
+  leftAt        DateTime?
+  boundAt       DateTime  @default(now())
+  lastCheckedAt DateTime  @default(now())
+  deathsAt      DateTime? // 上次成功拉死亡的时间（死亡同步按这个轮转，最久没拉的先拉）
+  member        Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([memberId])
+  @@index([name])
+}
+
+model MemberTag {
+  memberId  String
+  tag       String // 如 "7.3"
+  createdAt DateTime @default(now())
+  createdBy String?
+  member    Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@id([memberId, tag])
+  @@index([tag])
+}
+
+// ============================== 死亡与补装==============================
+
+// 本公会成员的死亡（后台自动同步，与是否绑定无关）
+model Death {
+  eventId         Int      @id
+  timestamp       DateTime
+  victimId        String
+  victimName      String
+  victimGuildId   String? // 死者所在的自家公会
+  victimIp        Int      @default(0)
+  killerId        String
+  killerName      String
+  killerGuild     String?
+  killerAlliance  String?
+  killerIp        Int      @default(0)
+  battleId        Int?
+  killArea        String?
+  fame            Int      @default(0)
+  participants    Int      @default(0)
+  victimEquipJson String
+  killerEquipJson String
+  archived        Boolean  @default(false) // 成员自己归档（不想申请）
+  syncedAt        DateTime @default(now())
+
+  @@index([victimId, timestamp])
+  @@index([timestamp])
+  @@index([battleId])
+}
+
+// 补装申请。source=death 关联一场死亡；source=ocb 是超载破损手动申报。
+model Claim {
+  id              String    @id @default(cuid())
+  memberId        String
+  characterId     String
+  characterName   String
+  source          String    @default("death") // death | ocb
+  deathEventId    Int?      @unique // ★ 一场死亡只能申请一次（数据库级兜底）
+  mode            String // items | points
+  role            String // Tank | DPS | Support | Healer | BM | Looter
+  note            String?
+  status          String    @default("pending") // pending | approved | packed | delivered | points_credited | rejected
+  // 逐件明细 [{slot,itemId,quality,count,unitPrice,subtotal,excluded,manual,...}]
+  itemsJson       String
+  flagsJson       String    @default("[]")
+  slotsJson       String    @default("[]") // 提交时的补装部位快照
+  estValue        Int // 系统估价（补装部位合计，永不修改）
+  approvedValue   Int? // 审核后的价值（去掉「不补」、改价之后）
+  regearRate      Int       @default(100) // 提交时「补装备」比例快照（%）
+  pointsRate      Int       @default(100) // 提交时「发积分」比例快照（%）
+  regearTier      String? // 提交时按哪套补装规则（6.3 / 7.3 / 8.3，看成员标签）；旧申请没有 → 按当前标签
+  regearRulesJson String? // 提交时那套补装规则的完整快照（以后改规则不影响这条）；没有 → 按当前规则
+  points          Int? // 实际入账积分
+  evidencePath    String? // OCB 截图（相对 uploads 目录）
+  videoPath       String? // OCB 录像（选填，成员浏览器里压成的 WebM）
+  eventTime       DateTime // 死亡/破损时间
+  reviewedBy      String?
+  reviewedAt      DateTime?
+  rejectReason    String?
+  noResubmit      Boolean   @default(false) // 驳回时勾了「不允许重新申请」
+  resubmits       Int       @default(0) // 驳回后重新申请了几次（同一条记录改回待审核）
+  lastRejectJson  String? // 上一次驳回 {reason,by,at}：审核时给管理员看；重新申请后撤回 → 恢复成这次驳回
+  cutoffId        String?
+  deliveredAt     DateTime?
+  deliveredBy     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  member          Member    @relation(fields: [memberId], references: [id])
+  cutoff          Cutoff?   @relation(fields: [cutoffId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([memberId])
+  @@index([cutoffId])
+}
+
+// ============================== 发放==============================
+
+model Cutoff {
+  id           String    @id @default(cuid())
+  name         String
+  status       String    @default("open") // open | done | cancelled
+  createdBy    String
+  assigneeId   String? // 领取任务的管理员 memberId
+  assigneeName String?
+  takenAt      DateTime?
+  note         String?
+  createdAt    DateTime  @default(now())
+  completedAt  DateTime?
+  claims       Claim[]
+}
+
+model PointsLedger {
+  id           String   @id @default(cuid())
+  memberId     String
+  delta        Int // 正数=入账，负数=扣减/兑现
+  kind         String // claim | manual | redeem | reversal
+  claimId      String?
+  reversalOf   String? // 冲正：被冲掉的那条流水 ID（一条只能冲一次）
+  mealTicketId String? // 饭票申请批准时扣的那条
+  auctionId    String? // 拍卖成交：买家扣 / 卖家入账（kind=auction）
+  note         String?
+  evidencePath String? // 兑现 / 手动加减的截图留档（相对 uploads 目录，可选）
+  createdBy    String?
+  createdAt    DateTime @default(now())
+  member       Member   @relation(fields: [memberId], references: [id])
+
+  @@index([memberId, createdAt])
+  @@index([createdAt])
+  @@index([reversalOf])
+}
+
+// 饭票申请：成员用 BA币 换东西。成员发截图 + 写要什么、要多少；管理员批准时填金额，从钱包扣（写一条 redeem 流水）。
+// 撤回 / 驳回都只改状态，申请记录两边都一直留着。
+model MealTicket {
+  id              String     @id @default(cuid())
+  memberId        String
+  request         String     @default("") // 成员写的备注（找不到的东西写这里）；旧申请：要什么、要多少
+  // 成员选的东西 [{itemId,quality,count,unitPrice,unpriced?,missing?}]；missing = 发放时缺货没发
+  itemsJson       String     @default("[]")
+  // 管理员改过的行 [{itemId,quality,from,to}]：from = 成员原来要的数量，to = 现在给的（0 = 不给）；发放时私信告诉成员
+  changesJson     String     @default("[]")
+  estValue        Int        @default(0) // 系统估价（按价格库，仅供参考）
+  evidencePath    String? // 截图（相对 uploads 目录，可以不传）
+  // pending → approved（大管理批准）→ packed（进打包单）→ delivered（已发放并扣款）| rejected | withdrawn
+  status          String     @default("pending")
+  amount          Int? // 发放时扣的 BA币
+  ledgerId        String? // 扣款流水
+  adminNote       String? // 管理员的备注（成员能看到）
+  rejectReason    String?
+  reviewedBy      String?
+  reviewedAt      DateTime?
+  packId          String?
+  batchId         String? // 截止时进了哪个批次
+  // 下面三个已停用（以前 officer 房子的箱子号 / 24 小时回收）；保留旧数据
+  chestNo         Int?
+  chestExpiresAt  DateTime?
+  chestReleasedAt DateTime?
+  deliveredAt     DateTime?
+  deliveredBy     String?
+  createdAt       DateTime   @default(now())
+  member          Member     @relation(fields: [memberId], references: [id])
+  pack            MealPack?  @relation(fields: [packId], references: [id])
+  batch           MealBatch? @relation(fields: [batchId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([memberId])
+  @@index([packId])
+  @@index([batchId])
+  @@index([chestExpiresAt])
+}
+
+// 饭票批次：大管理手动截止 → 看总量、备货（缺货的驳回）→ 已入箱 → 中间管理分包
+model MealBatch {
+  id        String       @id @default(cuid())
+  name      String
+  status    String       @default("stocking") // stocking（备货中）| ready（已入箱，等分包）| done（已全部分包）
+  createdBy String
+  createdAt DateTime     @default(now())
+  readyAt   DateTime?
+  readyBy   String?
+  tickets   MealTicket[]
+  packs     MealPack[]
+}
+
+// 饭票打包单：大管理把已批准的饭票打成一张单，Regear officer 领取后逐人发放、填价格扣 BA币
+model MealPack {
+  id           String       @id @default(cuid())
+  name         String
+  status       String       @default("open") // open | done | cancelled
+  createdBy    String
+  assigneeId   String?
+  assigneeName String?
+  house        String? // 已停用（以前负责人的房子）；保留旧数据
+  batchId      String?
+  takenAt      DateTime?
+  createdAt    DateTime     @default(now())
+  completedAt  DateTime?
+  tickets      MealTicket[]
+  batch        MealBatch?   @relation(fields: [batchId], references: [id])
+}
+
+// ============================== 战斗 / 出勤==============================
+
+model Battle {
+  id                 Int                       @id
+  startTime          DateTime
+  endTime            DateTime
+  totalFame          Int
+  totalKills         Int
+  totalPlayers       Int
+  guildPlayers       Int
+  guildKills         Int                       @default(0)
+  guildDeaths        Int                       @default(0)
+  guildFame          Int                       @default(0) // ↑ 四个 guild* 是所有自家公会合计
+  guildBreakdownJson String? // 每个自家公会各自的 { [guildId]: { players, kills, deaths, fame } }
+  detailSynced       Boolean                   @default(false) // 已拉过战斗内事件（武器/职责）
+  syncedAt           DateTime                  @default(now())
+  players            BattlePlayer[]
+  sessions           AttendanceSessionBattle[]
+
+  @@index([startTime])
+}
+
+// 本公会成员在一场战斗里的表现
+model BattlePlayer {
+  battleId Int
+  playerId String
+  name     String
+  guildId  String? // 这场战斗时在哪个自家公会
+  kills    Int     @default(0)
+  deaths   Int     @default(0)
+  killFame Int     @default(0)
+  weapon   String? // 主手（从战斗事件里取）
+  battle   Battle  @relation(fields: [battleId], references: [id], onDelete: Cascade)
+
+  @@id([battleId, playerId])
+  @@index([playerId])
+}
+
+// 出勤场次（管理员确认，可以合并同一时段的几场战斗）
+model AttendanceSession {
+  id              String                    @id @default(cuid())
+  name            String
+  startTime       DateTime
+  kind            String? // 类型（ZVZ / 约架 / 城堡 …，见系统设置 attendanceTypes）；只做标记，不给分
+  baseScore       Int                       @default(0) // 旧字段：分数现在只来自成员的出勤申请
+  multipliersJson String? // 这一场单独的职责倍率；null = 用系统设置
+  note            String?
+  createdBy       String
+  createdAt       DateTime                  @default(now())
+  battles         AttendanceSessionBattle[]
+  records         AttendanceRecord[]
+
+  @@index([startTime])
+}
+
+model AttendanceSessionBattle {
+  sessionId String
+  battleId  Int
+  session   AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  battle    Battle            @relation(fields: [battleId], references: [id])
+
+  @@id([sessionId, battleId])
+}
+
+model AttendanceRecord {
+  sessionId  String
+  playerId   String // Albion 角色 ID（手动补的人没有 ID 时用 "name:<名字>"）
+  name       String
+  role       String? // 职责（算分倍率用）
+  source     String            @default("battle") // battle | manual
+  adjust     Int               @default(0) // 额外加减分
+  adjustNote String?
+  session    AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, playerId])
+  @@index([playerId])
+}
+
+// 出勤申请：分数全部由成员自己申请、管理员批准。
+model AttendanceClaim {
+  id            String    @id @default(cuid())
+  memberId      String? // 手动加分可以加给没绑定网站的角色（null）
+  characterId   String
+  characterName String
+  kind          String // 类型名（ZVZ / 约架 / 城堡 …）
+  role          String? // 位置（DPS / Healer …）；旧申请没有
+  multiplier    Float     @default(1) // 位置倍率（快照；类型勾了「固定 1 倍」就是 1）
+  count         Int       @default(1) // 数量（球 / 风可以填几个，分数乘上去）
+  captainName   String? // 队长（游戏角色名）；旧申请没有
+  score         Float // 类型分数 × 数量 × 位置倍率（快照；批准时可以改类型 / 位置 / 数量）
+  eventTime     DateTime // 截图右下角的时间（UTC，精确到分钟）
+  evidencePath  String? // 截图（选填）：右下角时间 + 小地图 + 队伍，同一张图
+  note          String?
+  status        String    @default("pending") // pending | approved | rejected
+  reviewedBy    String?
+  reviewedAt    DateTime?
+  rejectReason  String?
+  ctaEventId    String? // CTA 一键发分写的记录（撤销时按它删）
+  ctaConflict   String? // 提交时报了某场 CTA、超过 24 小时还没发分（场次标题快照）：审批列表里单独一类，排在最后
+  createdAt     DateTime  @default(now())
+  member        Member?   @relation(fields: [memberId], references: [id])
+
+  @@index([status, eventTime])
+  @@index([characterId, eventTime])
+  @@index([memberId])
+  @@index([captainName])
+  @@index([ctaEventId])
+}
+
+// 公会成员名单快照（成员统计 / 当前成员与历史成员）
+model GuildRoster {
+  playerId  String    @id
+  name      String
+  guildId   String? // 在哪个自家公会（旧数据为空 = 主公会）
+  inGuild   Boolean   @default(true)
+  killFame  Float     @default(0) // 终身 fame 会超过 21 亿（INT 上限），用 Float（2^53 内精确）
+  deathFame Float     @default(0)
+  firstSeen DateTime  @default(now())
+  lastSeen  DateTime  @default(now())
+  leftAt    DateTime?
+
+  @@index([name])
+}
+
+// 进出公会记录（同步名单时对比出来的）：join 进会 | leave 离会 | move 在自家公会之间转会
+// guildId：join / move = 进了哪个公会，leave = 离开哪个公会；fromGuildId 只有 move 有
+model GuildEvent {
+  id          String   @id @default(cuid())
+  playerId    String
+  name        String
+  kind        String
+  guildId     String
+  fromGuildId String?
+  at          DateTime @default(now())
+
+  @@index([at])
+  @@index([playerId])
+}
+
+// ============================== 配装 / 虹吸==============================
+
+model BuildTemplate {
+  id         String   @id @default(cuid())
+  name       String
+  role       String
+  slotsJson  String // { MainHand: [itemId...], OffHand: [...], Head, Armor, Shoes, Cape, Food, Potion, Mount }
+  note       String?
+  ctaDefault Boolean  @default(false) // CTA 报名表：主手里这些武器的默认配装（同一把武器有多个模板时优先它）
+  createdBy  String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([role])
+}
+
+model SiphonEntry {
+  id        String   @id @default(cuid())
+  at        DateTime
+  player    String
+  reason    String // Deposit | Withdrawal | Adjust（管理员手动调整）
+  amount    Int // 存入 / 取出是绝对值；Adjust 带正负号
+  dupIndex  Int // 同一 (时间,玩家,类型,数量) 的第几条：按次数去重
+  importId  String // 手动调整 = "manual"
+  note      String? // 手动调整的原因
+  createdBy String? // 手动调整的管理员
+  createdAt DateTime @default(now())
+
+  @@unique([at, player, reason, amount, dupIndex])
+  @@index([player, at])
+}
+
+model SiphonImport {
+  id        String   @id @default(cuid())
+  createdBy String
+  lines     Int
+  inserted  Int
+  createdAt DateTime @default(now())
+}
+
+// ============================== 审计==============================
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  actorName String?
+  action    String
+  target    String?
+  detail    String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([action])
+}
+
+// ============================== 物品 / 价格（复用旧 bot）==============================
+
+// 物品目录（ao-bin-dumps 的 items.json；OCB 和配装模板选装备用）
+model ItemCatalog {
+  itemId String  @id // 不带 @ 附魔
+  nameEn String
+  nameZh String?
+  nameKo String?
+  slot   String? // MainHand | OffHand | Head | Armor | Shoes | Cape | Mount | Food | Potion
+  tier   Int?
+
+  @@index([slot])
+}
+
+model AlbionItemName {
+  itemId       String   @id
+  namesJson    String
+  tier         Int?
+  categoryId   String?
+  categoryName String?
+  revision     Int?
+  fetchedAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+// 管理员手工定价（优先级高于行情）。guildId 固定 "main"，保留是为了直接复用旧估价代码。
+model RegearManualPrice {
+  guildId   String   @default("main")
+  itemId    String
+  quality   Int // 0 = 整件价
+  unitPrice Int
+  setBy     String
+  setAt     DateTime @updatedAt
+  note      String?
+
+  @@id([guildId, itemId, quality])
+}
+
+// ★ 同阶共价（2026-10 起装备 / 武器 / 副手 / 披风**默认开启**；这张表记的是管理员手动开 / 关过的，enabled=false = 关掉）
+//   开启后，这件装备同一「等效阶」（阶 + 附魔：5.3 / 6.2 / 7.1 / 8.0 都是 8）共用一个价，
+//   补装估价也按这个价算。没开启的装备照旧每个阶/附魔单独取价。
+model PriceGroup {
+  baseId  String   @id // 去掉阶前缀和附魔的物品 ID，如 MAIN_SWORD、HEAD_CLOTH_SET1
+  enabled Boolean  @default(true)
+  setBy   String
+  setAt   DateTime @updatedAt
+}
+
+// 同阶共价的管理员手工价（优先于行情；不设就按同阶里最便宜的行情）
+model PriceGroupPrice {
+  baseId    String
+  level     Int // 等效阶 = 阶 + 附魔（4–12）
+  unitPrice Int
+  setBy     String
+  setAt     DateTime @updatedAt
+
+  @@id([baseId, level])
+}
+
+model PriceCache {
+  region     String
+  generation Int
+  itemId     String
+  quality    Int
+  city       String
+  unitPrice  Int
+  priceAt    DateTime
+  fetchedAt  DateTime
+
+  @@id([region, generation, itemId, quality, city])
+  @@index([region, generation, itemId])
+}
+
+model PriceSnapshotState {
+  region             String    @id
+  enabled            Boolean   @default(false)
+  activeGeneration   Int       @default(0)
+  buildingGeneration Int?
+  cursor             Int       @default(0)
+  totalItems         Int       @default(0)
+  itemsJson          String?
+  status             String    @default("idle")
+  lastError          String?
+  lastStartedAt      DateTime?
+  lastFinishedAt     DateTime?
+  lastThrottledAt    DateTime?
+  updatedAt          DateTime  @updatedAt
+}
+
+// 后台任务的上次运行状态（同步死亡/战斗/名单等，给管理端看）
+model JobState {
+  name      String    @id
+  lastRunAt DateTime?
+  lastOkAt  DateTime?
+  lastError String?
+  cursor    String? // 任务自己的游标（如最新已同步的 EventId）
+  updatedAt DateTime  @updatedAt
+}
+
+// ============================== 机器人：抽奖 / Ticket / 消息互通==============================
+
+// 抽奖：同一个抽奖同时发到 DC 和 KOOK，两边点按钮参与，共用一份名单
+model Giveaway {
+  id          String           @id @default(cuid())
+  prize       String
+  description String?
+  winnerCount Int              @default(1)
+  endTime     DateTime
+  status      String           @default("active") // active | ended | cancelled
+  createdBy   String
+  createdAt   DateTime         @default(now())
+  endedAt     DateTime?
+  posts       GiveawayPost[]
+  entries     GiveawayEntry[]
+  winners     GiveawayWinner[]
+
+  @@index([status, endTime])
+}
+
+// 抽奖卡片发到了哪里（每个平台一条）
+model GiveawayPost {
+  id         String   @id @default(cuid())
+  giveawayId String
+  platform   String // discord | kook
+  channelId  String
+  messageId  String
+  giveaway   Giveaway @relation(fields: [giveawayId], references: [id], onDelete: Cascade)
+
+  @@unique([platform, messageId])
+  @@index([giveawayId])
+}
+
+model GiveawayEntry {
+  id             String           @id @default(cuid())
+  giveawayId     String
+  // 去重用的身份：账号已经登录过网站（合并到 Member）= "member:<id>"，DC 和 KOOK 算同一个人；否则 "discord:<id>" / "kook:<id>"
+  identity       String
+  platform       String
+  platformUserId String
+  platformName   String
+  memberId       String?
+  gameName       String? // 绑定的游戏角色名（参与时的快照）
+  joinedAt       DateTime         @default(now())
+  giveaway       Giveaway         @relation(fields: [giveawayId], references: [id], onDelete: Cascade)
+  winners        GiveawayWinner[]
+
+  @@unique([giveawayId, identity])
+  @@index([giveawayId, joinedAt])
+}
+
+model GiveawayWinner {
+  id         String        @id @default(cuid())
+  giveawayId String
+  entryId    String
+  round      Int           @default(1) // 1 = 第一次开奖，2+ = 重抽
+  wonAt      DateTime      @default(now())
+  giveaway   Giveaway      @relation(fields: [giveawayId], references: [id], onDelete: Cascade)
+  entry      GiveawayEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@unique([giveawayId, entryId])
+}
+
+// Ticket（Discord）：点面板按钮开一个私密频道，归档后只读保留在「已归档」分类
+model Ticket {
+  id             String    @id @default(cuid())
+  number         Int       @unique
+  category       String // 面板上的按钮（补装问题 / 入会 / 其他 …）
+  channelId      String    @unique
+  openerId       String // Discord 用户 ID
+  openerName     String
+  memberId       String?
+  status         String    @default("open") // open | archived
+  openedAt       DateTime  @default(now())
+  archivedAt     DateTime?
+  archivedBy     String?
+  transcriptPath String? // 聊天记录（HTML，相对 uploads 目录）
+  messageCount   Int       @default(0)
+
+  @@index([openerId, status])
+  @@index([status, openedAt])
+}
+
+// 消息互通：DC 频道的 Webhook（用来以 KOOK 发言人的名字/头像发消息）
+model BridgeWebhook {
+  channelId String   @id
+  webhookId String
+  token     String
+  createdAt DateTime @default(now())
+}
+
+// 饭票菜单：管理员挑出来能申请的东西（菜单是空的 = 整个物品目录都能选）
+// 自定义物品（物品目录里没有的）：itemId = CUSTOM_xxx，名字 / 图片 / 价格都是管理员填的
+model MealMenuItem {
+  id            String   @id @default(cuid())
+  itemId        String   @unique // 含附魔，如 T8_MEAL_STEW@1；自定义物品是 CUSTOM_xxx
+  name          String? // 自定义物品的名字（游戏物品为 null，名字按语言从物品目录取）
+  imagePath     String? // 自定义物品的图片（相对 uploads 目录，mealmenu/ 下不会搬到 COS）
+  price         Int? // 手动单价（BA币）：设了就不用价格库；自定义物品没设 = 无报价
+  hidden        Boolean  @default(false) // 删掉的自定义物品：留着行，旧饭票还要显示名字和图片
+  group         String   @default("") // 分组（食物 / 药水 …），成员页按分组显示
+  stock         Int? // 上限（还剩几个能申请）；null = 没上限。成员申请就扣，撤回退回，管理员手动补货
+  maxPerRequest Int? // 单次上限：一张饭票里最多要几个；null = 不限。只在管理页显示，成员提交超了才提示
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+}
+
+// 需求反馈：大分类（管理员可以改）
+model FeedbackCategory {
+  id        String     @id @default(cuid())
+  name      String // 中文名
+  nameEn    String     @default("")
+  nameKo    String     @default("")
+  hint      String     @default("") // 选中后显示的提示（要写清楚什么）
+  enabled   Boolean    @default(true) // 关掉 = 成员选不到，旧反馈照常显示
+  sortOrder Int        @default(0)
+  createdAt DateTime   @default(now())
+  feedbacks Feedback[]
+}
+
+// 需求反馈：成员选大分类 + 写具体问题 + 截图
+model Feedback {
+  id         String           @id @default(cuid())
+  memberId   String
+  categoryId String
+  content    String // 具体问题
+  imagesJson String           @default("[]") // 截图（相对 uploads 目录）
+  // open（待处理）→ doing（处理中）→ done（已解决）| declined（不处理）
+  status     String           @default("open")
+  reply      String? // 管理员回复（成员能看到）
+  handledBy  String?
+  handledAt  DateTime?
+  createdAt  DateTime         @default(now())
+  member     Member           @relation(fields: [memberId], references: [id])
+  category   FeedbackCategory @relation(fields: [categoryId], references: [id])
+
+  @@index([status, createdAt])
+  @@index([memberId])
+}
+
+// ============================== CTA / Mass 报名（PLAN-20261026-CTA报名.md）==============================
+
+// 阵容模板：建场次时复制一份。布局整块编辑，存 JSON：
+// [{ name?: string, slots: [{ role, weaponId?, label?, note?, fixed?: { characterId, name, weaponId? } }] }]，最多 8 队、每队 ≤ 20 个位置
+// fixed = 带 ID 保存的人：用这个模板建场次时直接排到这个位置
+model CtaTemplate {
+  id         String    @id @default(cuid())
+  name       String
+  teamsJson  String    @default("[]")
+  note       String?
+  createdBy  String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  archivedAt DateTime?
+}
+
+// 一场 Mass / CTA
+model CtaEvent {
+  id           String      @id @default(cuid())
+  code         String      @unique // 分享链接里的短码（8 位 base62）；重新生成后旧链接失效
+  title        String
+  startTime    DateTime // 开打时间
+  closeAt      DateTime? // 报名截止，到点自动锁定；空 = 手动锁
+  status       String      @default("draft") // draft | open | locked | ended | cancelled
+  teamsJson    String      @default("[]") // 自定义队名 string[]；空字符串 / 缺 = 按语言显示「一队 / Party 1」
+  note         String? // 全员说明
+  version      Int         @default(0) // 每次报名 / 调整 +1：前端判断要不要重拉
+  templateId   String?
+  createdBy    String
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  lockedAt     DateTime?
+  endedAt      DateTime?
+  caller       String? // 表头信息：指挥
+  massLocation String? // 表头信息：集合点 / Mass
+  sets         String? // 表头信息：套数（自由文本，如 1+3）
+  awardedAt    DateTime? // 一键发出勤分的时间（一场只发一次，撤销后清空）
+  awardedBy    String?
+  awardJson    String? // 发了哪些类型、谁到谁没到 { types: [{ name, count }], present, absent }
+  slots        CtaSlot[]
+  signups      CtaSignup[]
+  posts        CtaPost[]
+  bsLinks      CtaBsLink[]
+
+  @@index([status, startTime])
+}
+
+// 一场里某个 BS 分组的专用报名链接（和主链接同样走 /cta/<code>）
+model CtaBsLink {
+  id        String   @id @default(cuid())
+  eventId   String
+  bsGroup   String // settings.bsGroups 的名字
+  code      String   @unique
+  createdAt DateTime @default(now())
+  event     CtaEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, bsGroup])
+}
+
+// 这一场的位置（从模板复制，之后可以单独改）
+model CtaSlot {
+  id             String     @id @default(cuid())
+  eventId        String
+  team           Int // 0 起
+  position       Int // 表里的 No（全场从 1 连续编号）
+  role           String // settings.roles 里的值
+  weaponId       String? // 武器基础 ID（不带阶级附魔）：2H_AXE_AVALON；空 = 不限（战座 / Looter）
+  label          String     @default("") // 小标签：Caller、战座种类等
+  note           String     @default("") // 管理员备注
+  altWeaponsJson String? // 这个位置也可以用的其他武器（基础 ID 数组，最多 2 把）；成员报名时选带哪把
+  buildJson      String? // 旧字段（单独微调部位），已不用
+  buildRef       String? // 这个位置用哪套配装：空 = 武器默认（勾了 CTA 的 / 最近改的）、none = 不显示、其他 = 配装模板 id
+  bsGroup        String? // BS 的位置：分组名字，* = 所有 BS 都能选；空 = 普通位置
+  selfAdded      Boolean    @default(false) // BS 成员自己加的位置：人走了就删掉
+  bsParty        Int? // BS 自己选的队：1 / 2 / 3（pt1 ~ pt3）；管理员建的 BS 队是空
+  event          CtaEvent   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  signup         CtaSignup?
+
+  @@unique([eventId, position])
+  @@index([eventId, team])
+}
+
+// 报名：每人每场一份。slotId 唯一 = 一个位置只有一个人（数据库兜底防抢位）；slotId 空 = 在「待安排」
+// 成员取消 = 删除这一行（流水里留记录）
+model CtaSignup {
+  id            String   @id @default(cuid())
+  eventId       String
+  memberId      String
+  characterId   String
+  characterName String
+  slotId        String?  @unique
+  awardMark     String? // 管理员右键标记：absent = 缺勤（发分时扣分）、skip = 不发分；空 = 正常
+  weaponId      String? // 位置可以用好几把武器时，这个人选了哪把；空 = 第一把
+  tentative     Boolean  @default(false) // slotId 空时：true = 成员自己报的「待定」，false = 管理员移出的「待安排」
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  event         CtaEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  slot          CtaSlot? @relation(fields: [slotId], references: [id], onDelete: SetNull)
+
+  @@unique([eventId, memberId])
+  @@index([eventId])
+}
+
+// 报名流水：join | move | leave | admin_assign | admin_unassign | admin_remove | admin_add
+model CtaActivity {
+  id       String   @id @default(cuid())
+  eventId  String
+  actorId  String
+  memberId String
+  name     String // 角色名快照
+  action   String
+  fromPos  Int?
+  toPos    Int?
+  via      String   @default("web") // web | discord | kook | admin
+  at       DateTime @default(now())
+
+  @@index([eventId, at])
+}
+
+// 管理员自己的「固定 ID」：报名表右边面板里常用的人，每个管理员各存各的
+model CtaPin {
+  ownerId     String
+  characterId String
+  createdAt   DateTime @default(now())
+
+  @@id([ownerId, characterId])
+}
+
+// 导入用的武器叫法记忆（破界斧 → 2H_AXE_AVALON）：只帮「从表格导入」识别，页面一律显示官方名
+model CtaWeaponAlias {
+  alias     String   @id // 小写、去掉空白
+  weaponId  String
+  createdBy String
+  createdAt DateTime @default(now())
+}
+
+// 公告卡片发到了哪（每个平台一条）
+model CtaPost {
+  id        String   @id @default(cuid())
+  eventId   String
+  platform  String // discord | kook
+  channelId String
+  messageId String
+  event     CtaEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([platform, messageId])
+  @@index([eventId])
+}
+
+// 拍卖：管理员或成员开拍，用 BA币 出价（方案见 PLAN-20261101-拍卖.md）。
+// 到点自动结算：从赢家钱包扣 min(余额, 成交价)，差的补银币（1:1，线下给）；BA币 按 proceedsTo 转给开拍的人或交给公会。
+model Auction {
+  id               String       @id @default(cuid())
+  title            String
+  description      String       @default("")
+  itemsJson        String       @default("[]") // 拍的东西 [{itemId,quality,count}]，可以不选（写在说明里）
+  imagesJson       String       @default("[]") // 图片（相对 uploads 目录，可以不传，最多 6 张）
+  mode             String // open = 公开加价 | sealed = 暗标
+  startPrice       Int
+  minIncrement     Int          @default(1) // 公开加价每次至少加多少
+  endTime          DateTime // 公开加价最后 5 分钟有人出价会顺延
+  sellerId         String // 开拍的人
+  currency         String       @default("ba") // ba = 收 BA币（先扣钱包，差的补银币）| silver = 收银币（不动钱包，线下付）
+  baOnly           Boolean      @default(false) // 收 BA币 时不许补银币：出价不能超过余额，结算时余额不够的跳过
+  proceedsTo       String // seller = BA币 / 银币给开拍的人 | guild = 交给公会
+  // active → sold（有人出价）| unsold（没人出价）| cancelled（下架 / 作废成交）
+  status           String       @default("active")
+  winnerId         String?
+  price            Int? // 成交价
+  paidPoints       Int? // 结算时从赢家钱包扣的 BA币
+  silverDue        Int? // 要补的银币 = 成交价 - paidPoints
+  silverReceivedAt DateTime?
+  silverReceivedBy String?
+  deliveredAt      DateTime?
+  deliveredBy      String?
+  cancelReason     String?
+  cancelledBy      String?
+  endedAt          DateTime?
+  createdAt        DateTime     @default(now())
+  seller           Member       @relation("AuctionSeller", fields: [sellerId], references: [id])
+  winner           Member?      @relation("AuctionWinner", fields: [winnerId], references: [id])
+  bids             AuctionBid[]
+
+  @@index([status, endTime])
+  @@index([sellerId])
+  @@index([winnerId])
+}
+
+// 出价：暗标一人一条（改价改这条）；公开加价每次新加一条
+model AuctionBid {
+  id        String   @id @default(cuid())
+  auctionId String
+  memberId  String
+  amount    Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt // 暗标同价按这个先后
+  auction   Auction  @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+  member    Member   @relation(fields: [memberId], references: [id])
+
+  @@index([auctionId, amount])
+  @@index([memberId])
+}

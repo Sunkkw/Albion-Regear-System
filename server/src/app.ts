@@ -1,0 +1,138 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import { config } from './config';
+import { errorHandler, route } from './http';
+import { loadSession } from './auth/session';
+import { langMiddleware, langOf } from './lib/lang';
+import { translateError } from './lib/i18nErrors';
+import authRoutes from './routes/auth';
+import memberRoutes from './routes/member';
+import adminRoutes from './routes/admin';
+import { getIcon } from './services/catalog';
+import { cleanupUploads } from './lib/uploads';
+import { objectStore, uploadKey } from './lib/objectStore';
+import { customItemImage, isCustomItem } from './services/mealMenu';
+
+export function createApp() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '6mb' }));
+
+  app.get('/api/health', (_req, res) => res.json({ ok: true }));
+
+  // 图标：不需要登录（<img> 直接引用），有磁盘缓存
+  app.get(
+    '/api/icon/:itemId',
+    route(async (req, res) => {
+      // 饭票菜单的自定义物品：图片是管理员传的（可能会换，每次都重新验证）
+      if (isCustomItem(req.params.itemId)) {
+        const file = await customItemImage(req.params.itemId);
+        if (!file) {
+          res.status(404).end();
+          return;
+        }
+        res.setHeader('Cache-Control', 'no-cache');
+        res.sendFile(file, err => {
+          if (err && !res.headersSent) res.status(404).end();
+        });
+        return;
+      }
+      const icon = await getIcon(req.params.itemId, Number(req.query.q) || 1);
+      if (!icon) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+      res.send(icon);
+    })
+  );
+
+  // 会话 / 语言只给接口用；静态页面和 JS/CSS 不查数据库
+  app.use('/api', loadSession);
+  app.use('/api', langMiddleware);
+  app.use('/api', cleanupUploads);
+  app.use('/api/auth', authRoutes);
+
+  // OCB / 出勤 / 积分兑现截图：需要登录；只允许本人或管理员看
+  app.get(
+    '/api/uploads/*',
+    route(async (req, res) => {
+      if (!req.member) {
+        res.status(401).end();
+        return;
+      }
+      const rel = String((req.params as Record<string, string>)[0] ?? '');
+      const file = path.resolve(config.uploadsDir, rel);
+      if (!file.startsWith(path.resolve(config.uploadsDir) + path.sep)) {
+        res.status(400).end();
+        return;
+      }
+      // 管理员 / Regear / 出勤统计都要看截图（审核用）；普通成员只能看自己的
+      if (!req.member.isAdmin && !req.member.canRegear && !req.member.canAttendance && !req.member.canMealDispatch && !req.member.canMealPack) {
+        const { default: prisma } = await import('./db');
+        const owns =
+          (await prisma.claim.findFirst({ where: { OR: [{ evidencePath: rel }, { videoPath: rel }], memberId: req.member.id } })) ??
+          (await prisma.attendanceClaim.findFirst({ where: { evidencePath: rel, memberId: req.member.id } })) ??
+          (await prisma.pointsLedger.findFirst({ where: { evidencePath: rel, memberId: req.member.id } })) ??
+          (await prisma.mealTicket.findFirst({ where: { evidencePath: rel, memberId: req.member.id } })) ??
+          // 反馈的图片存在 imagesJson（JSON 数组）里
+          (await prisma.feedback.findFirst({ where: { memberId: req.member.id, imagesJson: { contains: JSON.stringify(rel) } } }));
+        if (!owns) {
+          res.status(403).end();
+          return;
+        }
+      }
+      // 超过 N 天的已经搬到 COS（本地删了）：跳到存储桶的临时链接（几分钟有效，存储桶本身是私有的）
+      if (objectStore && !(await fs.promises.access(file).then(() => true, () => false))) {
+        res.set('Cache-Control', 'private, no-store');
+        res.redirect(302, await objectStore.signedUrl(uploadKey(rel)));
+        return;
+      }
+      res.sendFile(file, err => {
+        if (err && !res.headersSent) res.status(404).end();
+      });
+    })
+  );
+
+  // CTA 分享链接 /cta/<短码> → 报名表页面。静态导出没有动态路由，跳到 /cta-event?c=<短码>（开发环境也一样能用）
+  app.get(/^\/cta\/([A-Za-z0-9]{6,12})\/?$/, (req, res) => res.redirect(302, `/cta-event?c=${(req.params as Record<string, string>)[0]}`));
+
+  app.use('/api/admin', adminRoutes);
+  app.use('/api', memberRoutes);
+  app.use('/api', (req, res) => res.status(404).json({ error: translateError('接口不存在', langOf(req)) }));
+  app.use(errorHandler);
+
+  // 生产环境：托管 Next.js 静态导出
+  if (fs.existsSync(config.webDir)) {
+    const webRoot = path.resolve(config.webDir);
+    // /admin/stats 既有 admin/stats.html 又有 admin/stats/ 目录：优先页面文件（static 会去找目录）
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' || path.extname(req.path) || req.path === '/') return next();
+      const page = path.resolve(webRoot, `.${req.path.replace(/\/+$/, '')}.html`);
+      if (!page.startsWith(webRoot + path.sep) || !fs.existsSync(page)) return next();
+      res.sendFile(page);
+    });
+    app.use(
+      express.static(webRoot, {
+        extensions: ['html'],
+        redirect: false,
+        // /_next/static/ 的文件名带内容哈希，可以一直缓存；页面本身每次都要重新验证
+        setHeaders: (res, file) => {
+          if (file.includes(`${path.sep}_next${path.sep}static${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          else if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+        },
+      })
+    );
+    app.use((req, res, next) => {
+      if (req.method !== 'GET') return next();
+      // /admin/review → admin/review.html 已由 extensions 处理；其余回首页
+      const notFoundPage = path.join(config.webDir, '404.html');
+      res.status(404).sendFile(fs.existsSync(notFoundPage) ? notFoundPage : path.join(config.webDir, 'index.html'));
+    });
+  }
+
+  return app;
+}

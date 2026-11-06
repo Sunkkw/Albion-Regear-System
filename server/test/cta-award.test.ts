@@ -1,0 +1,253 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+
+// 独立测试库：CTA 待定 / 配装弹层数据 / 一键发出勤分 / 报了 CTA 不能自己申请
+const dbFile = path.join(__dirname, 'cta-award.db');
+const dataDir = path.join(__dirname, 'cta-award-data');
+process.env.DATABASE_URL = `file:${dbFile}`;
+process.env.DATA_DIR = dataDir;
+
+before(() => {
+  fs.rmSync(dbFile, { force: true });
+  execSync('npx prisma db push --skip-generate', { cwd: path.join(__dirname, '..'), env: { ...process.env }, stdio: 'ignore' });
+});
+
+after(async () => {
+  const { default: prisma } = await import('../src/db');
+  await prisma.$disconnect();
+  fs.rmSync(dbFile, { force: true });
+  fs.rmSync(`${dbFile}-journal`, { force: true });
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+const admin = { id: 'admin-1', name: 'Boss' };
+
+test('CTA：待定、配装（武器默认 / 指定模板 / 不显示）、一键发出勤分 / 撤销、报了 CTA 不能自己申请', async () => {
+  const { default: prisma } = await import('../src/db');
+  const cta = await import('../src/services/cta');
+  const builds = await import('../src/services/builds');
+  const claims = await import('../src/services/attendanceClaims');
+
+  const members = [];
+  for (let i = 0; i < 5; i += 1) {
+    const m = await prisma.member.create({ data: { displayName: `M${i}` } });
+    await prisma.character.create({ data: { id: `char-${i}`, name: `Player${i}`, memberId: m.id } });
+    members.push(m);
+  }
+
+  // 配装：同一把武器两个模板，「CTA 默认」优先；头可以两件
+  const oldHammer = await builds.saveBuild(admin, null, { name: '旧锤子', role: 'Tank', slots: { MainHand: ['T8_MAIN_HAMMER'], Head: ['T8_HEAD_PLATE_SET1'] } });
+  await builds.saveBuild(admin, null, {
+    name: '锤子',
+    role: 'Tank',
+    ctaDefault: true,
+    slots: { MainHand: ['T8_MAIN_HAMMER@3'], Head: ['T8_HEAD_PLATE_SET2', 'T8_HEAD_PLATE_SET3'], Mount: ['T8_MOUNT_ARMORED_HORSE'] },
+  });
+
+  const start = new Date(Date.now() - 60 * 60_000);
+  const { id, code } = await cta.createEvent(admin, {
+    title: '周六 Mass',
+    startTime: start.toISOString(),
+    caller: 'KingTrixel',
+    massLocation: 'Parchsand Drought',
+    sets: '1+3',
+    teams: [
+      {
+        slots: [
+          { role: 'Tank', weaponId: 'MAIN_HAMMER' },
+          { role: 'Healer', weaponId: '2H_HOLYSTAFF_CRYSTAL' },
+          { role: 'Tank', weaponId: 'MAIN_HAMMER', buildRef: oldHammer.id },
+          { role: 'Tank', weaponId: 'MAIN_HAMMER', buildRef: 'none' },
+        ],
+      },
+    ],
+  });
+  await cta.setEventStatus(admin, id, 'publish');
+  const event = await cta.eventByCode(code);
+  let board = await cta.getBoard(event);
+  assert.equal(board.event.caller, 'KingTrixel');
+  assert.equal(board.event.sets, '1+3');
+  assert.deepEqual(board.slots[0].build?.Head, ['T8_HEAD_PLATE_SET2', 'T8_HEAD_PLATE_SET3'], 'CTA 默认的模板优先');
+  assert.deepEqual(board.slots[0].build?.Mount, ['T8_MOUNT_ARMORED_HORSE']);
+  assert.equal(board.slots[1].build, null, '没有配装的武器');
+  assert.deepEqual(board.slots[2].build?.Head, ['T8_HEAD_PLATE_SET1'], '指定了模板就用那个模板');
+  assert.equal(board.slots[3].build, null, '选了不显示');
+  await assert.rejects(cta.updateEventSlots(admin, id, [{ slots: [{ role: 'Tank', buildRef: 'bad id!' }] }]), /配装选择不对/);
+
+  // 报名 + 待定
+  const [s1, s2, s3] = board.slots;
+  await cta.joinSlot({ eventId: id, memberId: members[0].id, slotId: s1.id, via: 'web' });
+  await cta.joinSlot({ eventId: id, memberId: members[1].id, slotId: s2.id, via: 'web' });
+  await cta.joinSlot({ eventId: id, memberId: members[2].id, slotId: s3.id, via: 'web' });
+  await cta.joinTentative({ eventId: id, memberId: members[2].id, via: 'web' });
+  await cta.joinTentative({ eventId: id, memberId: members[3].id, via: 'web' });
+  board = await cta.getBoard(event, { viewerId: members[2].id });
+  assert.equal(board.slots[2].taken, null, '报待定会让出位置');
+  assert.deepEqual(board.tentative.map(p => p.name), ['Player2', 'Player3']);
+  assert.equal(board.pending.length, 0);
+  assert.equal(board.mine?.tentative, true);
+  // 待定的人自己点空位转正
+  await cta.joinSlot({ eventId: id, memberId: members[2].id, slotId: s3.id, via: 'web' });
+  // 管理员：拖到待安排 / 拖回待定
+  await cta.adminAssign(admin, id, { memberId: members[3].id, slotId: null });
+  board = await cta.getBoard(event);
+  assert.deepEqual(board.pending.map(p => p.name), ['Player3']);
+  assert.equal(board.tentative.length, 0);
+  await cta.adminAssign(admin, id, { memberId: members[3].id, slotId: null, tentative: true });
+  assert.deepEqual((await cta.getBoard(event)).tentative.map(p => p.name), ['Player3']);
+  // 待定的人拖到有人的位置 = 交换，对方进待定
+  await cta.adminAssign(admin, id, { memberId: members[3].id, slotId: s3.id });
+  board = await cta.getBoard(event);
+  assert.equal(board.slots[2].taken?.name, 'Player3');
+  assert.deepEqual(board.tentative.map(p => p.name), ['Player2']);
+
+  // 报了 CTA：开打之后的申请拦下；开打前的照常
+  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), ['周六 Mass'], '开打后交的申请标上这场（进 CTA 拦截）');
+  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date(start.getTime() - 3600_000).toISOString(), note: null, evidencePath: null }]), [null], '开打前的照常');
+  assert.deepEqual(await claims.checkCtaAward(members[4].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), [null], '没报 CTA 的照常');
+
+  // 发分：报名中不能发；多类型 + 次数 × 职责倍率；没来的扣同样的分
+  await assert.rejects(cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ', count: 1 }], people: [{ memberId: members[0].id }] }), /锁定或结束后/);
+  await cta.setEventStatus(admin, id, 'lock');
+  await assert.rejects(cta.awardAttendance(admin, id, { types: [{ name: '不存在' }], people: [{ memberId: members[0].id }] }), /没有这个出勤类型/);
+  await assert.rejects(cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ' }], people: [{ memberId: members[2].id }] }), /选职责/, '待定的人要选职责');
+  await assert.rejects(cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ' }], people: [{ memberId: members[4].id }] }), /没报这场/);
+  const result = await cta.awardAttendance(admin, id, {
+    types: [{ name: 'ZVZ', count: 1 }, { name: '约架', count: 2 }],
+    people: [
+      { memberId: members[0].id, present: true }, // Tank 1.2
+      { memberId: members[1].id, present: false }, // Healer 1.2，没来
+      { memberId: members[3].id, present: true }, // Tank（s3）
+      { memberId: members[2].id, present: true, role: 'DPS' }, // 待定，管理员选了 DPS
+    ],
+  });
+  assert.equal(result.claims, 8);
+  assert.equal(result.absent, 1);
+  const rows = await prisma.attendanceClaim.findMany({ where: { ctaEventId: id } });
+  const scoreOf = (characterId: string) => rows.filter(r => r.characterId === characterId).reduce((n, r) => n + r.score, 0);
+  assert.equal(scoreOf('char-0'), 10 * 1.2 + 5 * 2 * 1.2);
+  assert.equal(scoreOf('char-1'), -(10 * 1.2 + 5 * 2 * 1.2), '没来扣同样的分');
+  assert.equal(scoreOf('char-2'), 10 + 5 * 2, 'DPS 1 倍');
+  assert.ok(rows.every(r => r.status === 'approved' && r.eventTime.getTime() <= start.getTime()));
+  await assert.rejects(cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ' }], people: [{ memberId: members[0].id }] }), /已经发过/);
+  assert.ok((await cta.getBoard(await cta.eventByCode(code), { admin: true })).event.awardedAt);
+
+  // 发完分 30 分钟内还拦着
+  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), ['周六 Mass']);
+  await prisma.ctaEvent.update({ where: { id }, data: { awardedAt: new Date(Date.now() - 31 * 60_000) } });
+  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), [null], '发完分 30 分钟后照常');
+
+  // 超过 24 小时还没发分：不会自己放行，照样标上这场
+  await cta.undoAward(admin, id);
+  await prisma.ctaEvent.update({ where: { id }, data: { startTime: new Date(Date.now() - 25 * 3600_000) } });
+  const flagged = await claims.checkCtaAward(members[0].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]);
+  assert.deepEqual(flagged, ['周六 Mass']);
+  await prisma.ctaEvent.update({ where: { id }, data: { startTime: start } });
+  await cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ', count: 1 }, { name: '约架', count: 2 }], people: [{ memberId: members[0].id }, { memberId: members[1].id }, { memberId: members[3].id }, { memberId: members[2].id, role: 'DPS' }] });
+
+  // 撤销 → 记录删掉，可以重发
+  const undo = await cta.undoAward(admin, id);
+  assert.equal(undo.removed, 8);
+  assert.equal(await prisma.attendanceClaim.count({ where: { ctaEventId: id } }), 0);
+  await cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ' }], people: [{ memberId: members[0].id }] });
+  assert.equal(await prisma.attendanceClaim.count({ where: { ctaEventId: id } }), 1);
+});
+
+test('CTA：一个位置两把武器都行 —— 报名选带哪把、配装跟着选的武器、管理员改位置 / 改武器', async () => {
+  const { default: prisma } = await import('../src/db');
+  const cta = await import('../src/services/cta');
+  const builds = await import('../src/services/builds');
+  await builds.saveBuild(admin, null, { name: '暗咒', role: 'Healer', slots: { MainHand: ['T8_2H_HOLYSTAFF_HELL'], Head: ['T8_HEAD_CLOTH_SET3'] } });
+  await assert.rejects(cta.validateTeams([{ slots: [{ role: 'Healer', altWeapons: ['2H_HOLYSTAFF_HELL'] }] }]), /先选主武器/);
+  await assert.rejects(cta.validateTeams([{ slots: [{ role: 'Healer', weaponId: 'A1', altWeapons: ['B1', 'C1', 'D1'] }] }]), /最多再加 2 把/);
+  const { id, code } = await cta.createEvent(admin, {
+    title: '双武器',
+    startTime: new Date(Date.now() + 3600_000).toISOString(),
+    teams: [{ slots: [{ role: 'Healer', weaponId: 'MAIN_HOLYSTAFF', altWeapons: ['T8_2H_HOLYSTAFF_HELL@2', 'MAIN_HOLYSTAFF'] }, { role: 'DPS', weaponId: '2H_LONGBOW' }] }],
+  });
+  await cta.setEventStatus(admin, id, 'publish');
+  const event = await cta.eventByCode(code);
+  let board = await cta.getBoard(event);
+  assert.deepEqual(board.slots[0].altWeapons.map(w => w.id), ['2H_HOLYSTAFF_HELL'], '去掉阶级附魔、去掉和主武器重复的');
+  assert.deepEqual(board.slots[0].altBuilds['2H_HOLYSTAFF_HELL']?.Head, ['T8_HEAD_CLOTH_SET3']);
+
+  const m = await prisma.member.create({ data: { displayName: 'Dual' } });
+  await prisma.character.create({ data: { id: 'char-dual', name: 'DualOne', memberId: m.id } });
+  await assert.rejects(cta.joinSlot({ eventId: id, memberId: m.id, slotId: board.slots[0].id, weaponId: '2H_LONGBOW', via: 'web' }), /不能用这把武器/);
+  await cta.joinSlot({ eventId: id, memberId: m.id, slotId: board.slots[0].id, weaponId: '2H_HOLYSTAFF_HELL', via: 'web' });
+  board = await cta.getBoard(event, { viewerId: m.id });
+  assert.equal(board.slots[0].taken?.weaponId, '2H_HOLYSTAFF_HELL');
+  // 同一个位置换回第一把
+  await cta.joinSlot({ eventId: id, memberId: m.id, slotId: board.slots[0].id, weaponId: 'MAIN_HOLYSTAFF', via: 'web' });
+  assert.equal((await cta.getBoard(event)).slots[0].taken?.weaponId, null);
+  // 管理员给他改武器
+  await cta.adminAssign(admin, id, { memberId: m.id, slotId: board.slots[0].id, weaponId: '2H_HOLYSTAFF_HELL' });
+  assert.equal((await cta.getBoard(event)).slots[0].taken?.weaponId, '2H_HOLYSTAFF_HELL');
+  // 管理员改位置：去掉备选 → 他选的武器回到第一把；配装微调
+  await cta.updateSlot(admin, id, board.slots[0].id, { altWeapons: [], buildRef: 'none' });
+  board = await cta.getBoard(event, { admin: true });
+  assert.equal(board.slots[0].taken?.weaponId, null);
+  assert.equal(board.slots[0].buildRef, 'none');
+  assert.equal(board.slots[0].build, null);
+  await cta.updateSlot(admin, id, board.slots[1].id, { weaponId: 'T8_2H_BOW', altWeapons: ['2H_LONGBOW'] });
+  board = await cta.getBoard(event);
+  assert.equal(board.slots[1].weaponId, '2H_BOW');
+  assert.deepEqual(board.slots[1].altWeapons.map(w => w.id), ['2H_LONGBOW']);
+});
+
+test('CTA：战座进武器库（每种最高级）、卡片报 BM 按战座种类分组；标签并进备注', async () => {
+  const { default: prisma } = await import('../src/db');
+  const cta = await import('../src/services/cta');
+  const { handleCtaButton } = await import('../src/services/ctaBot');
+
+  const lib = await cta.weaponLibrary();
+  const mounts = lib.weapons.filter(w => w.family === 'mount');
+  assert.ok(mounts.some(w => w.id === 'UNIQUE_MOUNT_BEHEMOTH_CRYSTAL' && w.name === '巨兽'), '赛季战座只放水晶级，名字去掉「水晶」');
+  assert.ok(mounts.some(w => w.id === 'T8_MOUNT_MAMMOTH_BATTLE@1'));
+  assert.ok(lib.families.includes('mount'));
+
+  // 标签：Caller 留着，其他并进备注
+  assert.deepEqual(cta.mergeLabel('藍車', '前排'), { label: '', note: '藍車 · 前排' });
+  assert.deepEqual(cta.mergeLabel('Caller', 'x'), { label: 'Caller', note: 'x' });
+
+  const { id } = await cta.createEvent(admin, {
+    title: 'BM',
+    startTime: new Date(Date.now() + 3600_000).toISOString(),
+    teams: [
+      {
+        slots: [
+          { role: 'BM', weaponId: 'T6_MOUNT_SIEGE_BALLISTA' },
+          { role: 'BM', weaponId: 'UNIQUE_MOUNT_BEHEMOTH_CRYSTAL' },
+          { role: 'BM', label: '蜥蝪' },
+          { role: 'BM', label: '藍車' },
+          { role: 'BM', label: '藍車' },
+        ],
+      },
+    ],
+  });
+  const slots = await prisma.ctaSlot.findMany({ where: { eventId: id }, orderBy: { position: 'asc' } });
+  assert.equal(slots[0].weaponId, 'T6_MOUNT_SIEGE_BALLISTA', '战座存完整 ID（不去掉阶）');
+  assert.deepEqual(slots.slice(2).map(s => [s.label, s.note]), [['', '蜥蝪'], ['', '藍車'], ['', '藍車']]);
+
+  // 旧数据迁移：直接写进去的标签启动时并进备注
+  await prisma.ctaSlot.update({ where: { id: slots[2].id }, data: { label: '蜥蝪', note: '' } });
+  assert.equal((await cta.migrateCtaLabels()).slots, 1);
+  assert.equal((await prisma.ctaSlot.findUniqueOrThrow({ where: { id: slots[2].id } })).note, '蜥蝪');
+
+  await cta.setEventStatus(admin, id, 'publish');
+  const m = await prisma.member.create({ data: { displayName: 'Rider', discordId: 'dc-rider', isMember: true } });
+  await prisma.character.create({ data: { id: 'c-rider', name: 'Rider', memberId: m.id } });
+  const replies: Array<{ text: string; buttons: Array<{ value: string; label: string; url?: string }> }> = [];
+  const click = (value: string) =>
+    handleCtaButton({ platform: 'discord', value, userId: 'dc-rider', userName: 'x', avatarUrl: null, guildId: null, channelId: 'c', messageId: 'm', roleIds: [], reply: async (text, buttons) => void replies.push({ text, buttons: (buttons ?? []) as never }) });
+  await click(`cta:r:${id}:BM`);
+  const buttons = replies[replies.length - 1].buttons.filter(b => b.value.startsWith('cta:w:'));
+  assert.deepEqual(buttons.map(b => b.label), ['攻城弩炮 ×1', '巨兽 ×1', '蜥蝪 ×1', '藍車 ×2']);
+  // 选「藍車」→ 报到第一个藍車（#4），不是编号最小的战座
+  await click(buttons[3].value);
+  const mine = await prisma.ctaSignup.findFirstOrThrow({ where: { eventId: id, memberId: m.id }, include: { slot: true } });
+  assert.equal(mine.slot?.position, 4);
+});

@@ -1,0 +1,228 @@
+import prisma from '../db';
+import { config } from '../config';
+import { kookSendDirectMessage } from '../auth/platforms';
+import { discordApi } from '../bot/discordRest';
+import { getSettings } from './settings';
+import { LANGS, withLang, type Lang } from '../lib/lang';
+import { mealItemLabels } from './mealMenu';
+
+/**
+ * 给成员发私信（补装发货 / 积分入账、出勤批准、饭票批准）。
+ *
+ * 发哪边：最近一次用哪个平台登录就先发哪边（账号密码登录 = KOOK），发不出去（关了私信 / 不在同一个服务器）再试另一边。
+ * 一条消息只发一边，不会两边都收到。
+ * 不阻塞业务：调用方用 inBackground() 丢到后台，排队发，失败只记日志。BOT_ENABLED=0（本地开发默认）时不发。
+ */
+
+/** 后台跑通知，不让通知出错影响审批本身 */
+export function inBackground(task: () => Promise<unknown>) {
+  void task().catch(error => console.warn('[notify] 出错:', (error as Error).message));
+}
+
+export interface Notice {
+  zh: string;
+  en: string;
+  ko: string;
+}
+
+type Platform = 'discord' | 'kook';
+
+/** 测试用：拿到最后一批发送结果 */
+export const notifyLog: Array<{ memberId: string; platform: Platform | null; text: string; error?: string }> = [];
+
+let queue: Promise<void> = Promise.resolve();
+
+export function notifyMember(memberId: string, notice: Notice): Promise<void> {
+  if (!config.botEnabled) return Promise.resolve();
+  queue = queue.then(() => send(memberId, notice)).catch(error => console.warn('[notify] 出错:', (error as Error).message));
+  return queue;
+}
+
+async function discordDm(userId: string, content: string) {
+  const channel = await discordApi<{ id: string }>('POST', '/users/@me/channels', { recipient_id: userId });
+  await discordApi('POST', `/channels/${channel.id}/messages`, { content, allowed_mentions: { parse: [] } });
+}
+
+async function send(memberId: string, notice: Notice) {
+  const member = await prisma.member.findUnique({ where: { id: memberId } });
+  if (!member) return;
+  const text = `${member.language === 'en' || member.language === 'ko' ? notice[member.language] : notice.zh}\n${config.publicUrl}`;
+
+  const last = await prisma.session.findFirst({ where: { memberId, platform: { in: ['discord', 'kook', 'password'] } }, orderBy: { createdAt: 'desc' } });
+  const order: Platform[] = last?.platform === 'discord' ? ['discord', 'kook'] : last ? ['kook', 'discord'] : ['discord', 'kook'];
+  const targets = order.filter(p => (p === 'discord' ? member.discordId : member.kookId) && config[p].botToken);
+
+  const errors: string[] = [];
+  for (const platform of targets) {
+    try {
+      if (platform === 'discord') await discordDm(member.discordId!, text);
+      else await kookSendDirectMessage(member.kookId!, text);
+      notifyLog.push({ memberId, platform, text });
+      // 发成功也记一行（第一行就是消息类型），查「为什么没收到」时能看到发去了哪边
+      console.log(`[notify] 私信 ${member.displayName} → ${platform}${errors.length ? `（先试的失败：${errors.join('；')}）` : ''}: ${text.split('\n')[0]}`);
+      return;
+    } catch (error) {
+      errors.push(`${platform}: ${(error as Error).message}`);
+    }
+  }
+  const error = errors.join('；') || '没有绑定 DC / KOOK';
+  notifyLog.push({ memberId, platform: null, text, error });
+  console.warn(`[notify] 私信 ${member.displayName} 失败:`, error);
+}
+
+/* ------------------------------ 消息内容 ------------------------------ */
+
+const NO_LOCKER = { zh: '（还没分配箱子，请联系管理）', en: '(no locker assigned yet — ask an officer)', ko: '(아직 배정된 상자가 없습니다 — 관리자에게 문의하세요)' };
+const locker = (label: string | null, lang: keyof typeof NO_LOCKER) => label ?? NO_LOCKER[lang];
+const utc = (date: Date) => `${date.toISOString().slice(5, 16).replace('T', ' ')} UTC`;
+
+/** Cut-off 里标记「已发货」 */
+export async function noticeRegearDelivered(cutoffId: string, memberId: string) {
+  const [member, claims] = await Promise.all([
+    prisma.member.findUnique({ where: { id: memberId }, select: { lockerLabel: true } }),
+    prisma.claim.findMany({ where: { cutoffId, memberId, status: 'delivered' }, select: { characterName: true } }),
+  ]);
+  if (!claims.length) return;
+  const chars = [...new Set(claims.map(c => c.characterName))].join('、');
+  const label = member?.lockerLabel ?? null;
+  return notifyMember(memberId, {
+    zh: `📦 你的补装已经放进箱子了\n箱子：${locker(label, 'zh')}\n角色：${chars}（${claims.length} 条补装）`,
+    en: `📦 Your regear is in your locker\nLocker: ${locker(label, 'en')}\nCharacter: ${chars.replace(/、/g, ', ')} (${claims.length} claim${claims.length > 1 ? 's' : ''})`,
+    ko: `📦 리기어가 상자에 들어갔습니다\n상자: ${locker(label, 'ko')}\n캐릭터: ${chars.replace(/、/g, ', ')} (리기어 ${claims.length}건)`,
+  });
+}
+
+/** 补装选了「发积分」，批准即入账 */
+export function noticePointsCredited(memberId: string, characterName: string, points: number) {
+  return notifyMember(memberId, {
+    zh: `💰 补装已批准（${characterName}），${points.toLocaleString('en-US')} BA币 已入账`,
+    en: `💰 Regear approved (${characterName}): ${points.toLocaleString('en-US')} BA coins credited`,
+    ko: `💰 리기어 승인됨 (${characterName}): ${points.toLocaleString('en-US')} BA 코인 지급 완료`,
+  });
+}
+
+/** 出勤申请批准（同一个人一批里的合成一条） */
+export async function noticeAttendanceApproved(ids: string[]) {
+  if (!ids.length) return;
+  const claims = await prisma.attendanceClaim.findMany({ where: { id: { in: ids }, status: 'approved', memberId: { not: null } }, orderBy: { eventTime: 'asc' } });
+  const byMember = new Map<string, typeof claims>();
+  for (const c of claims) byMember.set(c.memberId!, [...(byMember.get(c.memberId!) ?? []), c]);
+  for (const [memberId, list] of byMember) {
+    const line = (c: (typeof list)[number]) => `· ${c.kind}${c.role ? `（${c.role}）` : ''} ${utc(c.eventTime)} ${c.characterName}  +${c.score}`;
+    await notifyMember(memberId, {
+      zh: `✅ 出勤申请已通过（${list.length} 条）\n${list.map(line).join('\n')}`,
+      en: `✅ Attendance approved (${list.length})\n${list.map(c => line(c).replace(/（(.*?)）/, ' ($1)')).join('\n')}`,
+      ko: `✅ 출석 신청 승인됨 (${list.length}건)\n${list.map(c => line(c).replace(/（(.*?)）/, ' ($1)')).join('\n')}`,
+    });
+  }
+}
+
+/** 饭票发放：告诉他东西放在他自己的箱子、扣了多少 */
+export async function noticeMealDelivered(
+  memberId: string,
+  info: {
+    packName: string;
+    amount: number;
+    changes?: Array<{ itemId: string; from: number; to: number }>;
+    missing?: Array<{ itemId: string; count: number }>;
+    notes?: string[];
+  }
+) {
+  const coins = info.amount.toLocaleString('en-US');
+  const member = await prisma.member.findUnique({ where: { id: memberId }, select: { lockerLabel: true } });
+  const label = member?.lockerLabel ?? null;
+  const changes = info.changes ?? [];
+  const missing = info.missing ?? [];
+  const ids = [...changes, ...missing].map(i => i.itemId);
+  // 物品名按每种语言各取一次
+  const names = Object.fromEntries(await Promise.all(LANGS.map(async lang => [lang, ids.length ? await withLang(lang, () => mealItemLabels(ids)) : {}] as const))) as Record<Lang, Record<string, string>>;
+  const words = {
+    zh: { head: '管理员改动：', denied: '不给', missing: '缺货没发：', note: '备注：' },
+    en: { head: 'Changes by admin:', denied: 'not given', missing: 'Out of stock, not delivered:', note: 'Note: ' },
+    ko: { head: '관리자 변경:', denied: '지급 안 함', missing: '재고 부족으로 미지급:', note: '메모: ' },
+  };
+  const extra = (lang: Lang) => {
+    const w = words[lang];
+    const name = (id: string) => names[lang][id] ?? id;
+    const lines: string[] = [];
+    if (changes.length) {
+      lines.push(w.head, ...changes.map(c => (c.to === 0 ? `· ${name(c.itemId)} ×${c.from} → ${w.denied}` : `· ${name(c.itemId)} ×${c.from} → ×${c.to}`)));
+    }
+    if (missing.length) lines.push(w.missing, ...missing.map(m => `· ${name(m.itemId)} ×${m.count}`));
+    for (const note of info.notes ?? []) lines.push(`${w.note}${note}`);
+    return lines.length ? `\n${lines.join('\n')}` : '';
+  };
+  return notifyMember(memberId, {
+    zh: `🍱 饭票已发放（${info.packName}）\n东西放在你的箱子：${locker(label, 'zh')}\n扣 ${coins} BA币${extra('zh')}`,
+    en: `🍱 Meal ticket delivered (${info.packName})\nYour items are in locker: ${locker(label, 'en')}\n${coins} BA coins deducted${extra('en')}`,
+    ko: `🍱 식권 지급 완료 (${info.packName})\n물품은 내 상자에 있습니다: ${locker(label, 'ko')}\n${coins} BA 코인 차감${extra('ko')}`,
+  });
+}
+
+/* ------------------------------ 驳回 ------------------------------ */
+
+const groupBy = <T extends { memberId: string }>(rows: T[]) => {
+  const map = new Map<string, T[]>();
+  for (const row of rows) map.set(row.memberId, [...(map.get(row.memberId) ?? []), row]);
+  return map;
+};
+
+/** 补装驳回（同一个人一批里的合成一条） */
+export async function noticeClaimsRejected(ids: string[], reason: string) {
+  if (!ids.length) return;
+  const claims = await prisma.claim.findMany({ where: { id: { in: ids }, status: 'rejected' }, orderBy: { createdAt: 'asc' } });
+  for (const [memberId, list] of groupBy(claims)) {
+    const chars = [...new Set(list.map(c => c.characterName))];
+    // 死亡补装驳回后可以重新申请（管理员勾了「不允许重新申请」的除外）
+    const deaths = list.filter(c => c.source === 'death');
+    const hours = (await getSettings()).claimWindowHours;
+    const hint = !deaths.length
+      ? { zh: '', en: '', ko: '' }
+      : deaths.every(c => c.noResubmit)
+        ? { zh: '\n不能重新申请', en: '\nIt cannot be resubmitted', ko: '\n다시 신청할 수 없습니다' }
+        : { zh: `\n改好后可以在 ${hours} 小时内到「我的死亡」重新申请`, en: `\nYou can fix it and resubmit from My Deaths within ${hours} hours`, ko: `\n수정한 뒤 ${hours}시간 안에 「내 사망」에서 다시 신청할 수 있습니다` };
+    await notifyMember(memberId, {
+      zh: `❌ 补装被驳回（${chars.join('、')}，${list.length} 条）\n原因：${reason}${hint.zh}`,
+      en: `❌ Regear rejected (${chars.join(', ')}, ${list.length} claim${list.length > 1 ? 's' : ''})\nReason: ${reason}${hint.en}`,
+      ko: `❌ 리기어 반려됨 (${chars.join(', ')}, ${list.length}건)\n사유: ${reason}${hint.ko}`,
+    });
+  }
+}
+
+/** 被驳回的补装退回了审批池（同一个人一批里的合成一条）：告诉成员不用再申请一次 */
+export async function noticeClaimsReturned(ids: string[]) {
+  if (!ids.length) return;
+  const claims = await prisma.claim.findMany({ where: { id: { in: ids }, status: 'pending' }, orderBy: { createdAt: 'asc' } });
+  for (const [memberId, list] of groupBy(claims)) {
+    const chars = [...new Set(list.map(c => c.characterName))];
+    await notifyMember(memberId, {
+      zh: `↩️ 被驳回的补装已退回待审核（${chars.join('、')}，${list.length} 条）\n不用重新申请，等审核就好`,
+      en: `↩️ Rejected regear is back to pending (${chars.join(', ')}, ${list.length} claim${list.length > 1 ? 's' : ''})\nNo need to resubmit, just wait for review`,
+      ko: `↩️ 반려된 리기어가 심사 대기로 돌아갔습니다 (${chars.join(', ')}, ${list.length}건)\n다시 신청할 필요 없이 심사를 기다려 주세요`,
+    });
+  }
+}
+
+/** 出勤申请驳回（同一个人一批里的合成一条） */
+export async function noticeAttendanceRejected(ids: string[], reason: string) {
+  if (!ids.length) return;
+  const claims = await prisma.attendanceClaim.findMany({ where: { id: { in: ids }, status: 'rejected', memberId: { not: null } }, orderBy: { eventTime: 'asc' } });
+  for (const [memberId, list] of groupBy(claims.map(c => ({ ...c, memberId: c.memberId! })))) {
+    const line = (c: (typeof list)[number]) => `· ${c.kind} ${utc(c.eventTime)} ${c.characterName}`;
+    await notifyMember(memberId, {
+      zh: `❌ 出勤申请被驳回（${list.length} 条）\n${list.map(line).join('\n')}\n原因：${reason}`,
+      en: `❌ Attendance rejected (${list.length})\n${list.map(line).join('\n')}\nReason: ${reason}`,
+      ko: `❌ 출석 신청 반려됨 (${list.length}건)\n${list.map(line).join('\n')}\n사유: ${reason}`,
+    });
+  }
+}
+
+/** 饭票驳回 */
+export function noticeMealRejected(ticket: { memberId: string; request: string }, reason: string) {
+  const request = ticket.request.length > 200 ? `${ticket.request.slice(0, 200)}…` : ticket.request;
+  return notifyMember(ticket.memberId, {
+    zh: `❌ 饭票被驳回${request ? `：${request}` : ''}\n原因：${reason}`,
+    en: `❌ Meal ticket rejected${request ? `: ${request}` : ''}\nReason: ${reason}`,
+    ko: `❌ 식권 반려됨${request ? `: ${request}` : ''}\n사유: ${reason}`,
+  });
+}

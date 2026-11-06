@@ -1,0 +1,15 @@
+services:
+  regear:
+    build: .
+    container_name: boar-regear
+    restart: unless-stopped
+    env_file: .env
+    # 机器 2G 内存：给网站最多 1G（平时 ~300MB），超了只重启这个容器，不把整台机器拖进 swap
+    mem_limit: 1g
+    memswap_limit: 1g
+    environment:
+      - NODE_OPTIONS=--max-old-space-size=640
+    ports:
+      - "127.0.0.1:4000:4000"   # 只给本机反代（Caddy）访问，对外走 HTTPS
+    volumes:
+      - ./data:/data   # 数据库、OCB 截图、图标缓存都在这里，备份这个目录即可
