@@ -76,10 +76,27 @@ function signupClosedReason(event: Pick<CtaEvent, 'status' | 'closeAt'>, leaving
   return null;
 }
 
-/** 在写入事务里再查一次（排队期间管理员可能刚锁定 / 取消了） */
-async function assertSignupOpen(tx: Prisma.TransactionClient, eventId: string, leaving = false) {
-  const fresh = await tx.ctaEvent.findUnique({ where: { id: eventId }, select: { status: true, closeAt: true } });
-  const reason = fresh ? signupClosedReason(fresh, leaving) : '场次不存在';
+/** BS 的位置（只从 BS 链接报）：大团锁定、打完都还能报 / 改，到发出勤分为止（BS 通常开打后才填） */
+function bsClosedReason(event: Pick<CtaEvent, 'status' | 'awardedAt'>, leaving = false): string | null {
+  if (event.status !== 'open' && event.status !== 'locked' && event.status !== 'ended') return leaving ? '现在不能取消' : '现在不能报名';
+  if (event.awardedAt) return '这场已经发了出勤分，BS 的位置不能再改，要调整请找管理';
+  return null;
+}
+
+/**
+ * 这次写入能不能做。bs = 从 BS 链接操作：大团还开着就照常；大团锁了就按 BS 的时间，
+ * 但人原来坐在大团的位置上（锁定后不能自己让出来）就还是按大团。
+ */
+function writeClosedReason(event: Pick<CtaEvent, 'status' | 'closeAt' | 'awardedAt'>, opts: { leaving?: boolean; bs?: boolean; fromMainSlot?: boolean } = {}): string | null {
+  const main = signupClosedReason(event, opts.leaving);
+  if (!main || !opts.bs || opts.fromMainSlot) return main;
+  return bsClosedReason(event, opts.leaving);
+}
+
+/** 在写入事务里再查一次（排队期间管理员可能刚锁定 / 取消 / 发了分） */
+async function assertSignupOpen(tx: Prisma.TransactionClient, eventId: string, opts: { leaving?: boolean; bs?: boolean; fromMainSlot?: boolean } = {}) {
+  const fresh = await tx.ctaEvent.findUnique({ where: { id: eventId }, select: { status: true, closeAt: true, awardedAt: true } });
+  const reason = fresh ? writeClosedReason(fresh, opts) : '场次不存在';
   if (reason) throw new HttpError(409, reason);
 }
 
@@ -933,6 +950,8 @@ export async function getBoard(event: CtaEvent, options: BoardOptions = {}) {
       massLocation: event.massLocation,
       sets: event.sets,
       awardedAt: event.awardedAt,
+      /** BS 位置还能不能自己报 / 改（大团锁了也行，发分后不行） */
+      bsOpen: bsClosedReason(event) === null,
       ...(options.admin ? { awardedBy: event.awardedBy, award: event.awardJson ? (JSON.parse(event.awardJson) as AwardRecord) : null } : {}),
     },
     slots: slots.map((s: SlotWithSignup, i) => ({
@@ -1045,15 +1064,16 @@ function chosenWeapon(slot: Pick<CtaSlot, 'weaponId' | 'altWeaponsJson'>, raw: s
 /** 报名 / 换到某个位置（网页和卡片共用）。返回报到的位置 */
 export async function joinSlot(input: JoinInput): Promise<{ slot: CtaSlot; moved: boolean; fromPos: number | null }> {
   const event = await loadEvent(input.eventId);
-  const closed = signupClosedReason(event);
+  const bs = Boolean(input.bsGroup);
+  const closed = writeClosedReason(event, { bs });
   if (closed) throw new HttpError(409, closed);
   const character = await pickCharacter(input.memberId, event.id, input.characterId);
   try {
     const result = await serial(() => prisma.$transaction(async tx => {
-      await assertSignupOpen(tx, event.id);
       const slot = await tx.ctaSlot.findUnique({ where: { id: input.slotId }, include: { signup: true } });
       if (!slot || slot.eventId !== event.id) throw notFound('位置不存在');
       const current = await tx.ctaSignup.findUnique({ where: { eventId_memberId: { eventId: event.id, memberId: input.memberId } }, include: { slot: true } });
+      await assertSignupOpen(tx, event.id, { bs, fromMainSlot: Boolean(current?.slot && !current.slot.bsGroup) });
       const weaponId = chosenWeapon(slot, input.weaponId);
       if (slot.signup && slot.signup.memberId === input.memberId) {
         // 同一个位置：只是换武器 / 角色
@@ -1088,7 +1108,7 @@ export async function joinSlot(input: JoinInput): Promise<{ slot: CtaSlot; moved
  */
 export async function addBsSlot(input: { eventId: string; memberId: string; bsGroup: string; party?: unknown; role?: unknown; weaponId?: unknown; characterId?: string | null; via: CtaVia }) {
   const event = await loadEvent(input.eventId);
-  const closed = signupClosedReason(event);
+  const closed = writeClosedReason(event, { bs: true });
   if (closed) throw new HttpError(409, closed);
   const party = Number(input.party);
   if (!Number.isInteger(party) || party < 1 || party > CTA_BS_PARTIES) throw badRequest('请选队伍');
@@ -1099,8 +1119,8 @@ export async function addBsSlot(input: { eventId: string; memberId: string; bsGr
   if (!isCombatWeapon(weaponId) && !isBattleMount(weaponId)) throw badRequest(`武器 ID 不对：${weaponId}`);
   const character = await pickCharacter(input.memberId, event.id, input.characterId);
   const result = await serial(() => prisma.$transaction(async tx => {
-    await assertSignupOpen(tx, event.id);
     const current = await tx.ctaSignup.findUnique({ where: { eventId_memberId: { eventId: event.id, memberId: input.memberId } }, include: { slot: true } });
+    await assertSignupOpen(tx, event.id, { bs: true, fromMainSlot: Boolean(current?.slot && !current.slot.bsGroup) });
     const fromPos = current?.slot?.position ?? null;
     if (current) {
       await tx.ctaSignup.update({ where: { id: current.id }, data: { slotId: null } });
@@ -1138,15 +1158,16 @@ export async function addBsSlot(input: { eventId: string; memberId: string; bsGr
   return { ok: true, position: result.slot.position };
 }
 
-/** 成员取消报名（删除报名，流水留记录） */
-export async function leaveEvent(eventId: string, memberId: string, via: CtaVia) {
+/** 成员取消报名（删除报名，流水留记录）。bsGroup = 从 BS 链接取消：坐在 BS 位置上的人发分前都能取消 */
+export async function leaveEvent(eventId: string, memberId: string, via: CtaVia, bsGroup?: string | null) {
   const event = await loadEvent(eventId);
-  const closed = signupClosedReason(event, true);
-  if (closed) throw new HttpError(409, closed);
   const current = await prisma.ctaSignup.findUnique({ where: { eventId_memberId: { eventId, memberId } }, include: { slot: true } });
+  const opts = { leaving: true, bs: Boolean(bsGroup), fromMainSlot: !current?.slot?.bsGroup };
+  const closed = writeClosedReason(event, opts);
+  if (closed) throw new HttpError(409, closed);
   if (!current) throw badRequest('你还没报名');
   const version = await serial(() => prisma.$transaction(async tx => {
-    await assertSignupOpen(tx, eventId, true);
+    await assertSignupOpen(tx, eventId, opts);
     await tx.ctaSignup.delete({ where: { id: current.id } });
     await dropSelfSlot(tx, eventId, current.slot);
     await tx.ctaActivity.create({ data: { eventId, actorId: memberId, memberId, name: current.characterName, action: 'leave', fromPos: current.slot?.position ?? null, via } });
@@ -1238,6 +1259,28 @@ export async function adminAssign(actor: Actor, eventId: string, input: { member
     emitChange({ eventId, version: result.version, ...(last ? { activity: { name: last.name, action: last.action, fromPos: last.fromPos, toPos: last.toPos } } : {}) });
     await audit(actor, 'cta.assign', eventId, { memberId, slotId, tentative });
   }
+  return { ok: true };
+}
+
+/**
+ * 战报核对：把参战但没报名的人加进「待安排」，用他在战斗里的那个角色。
+ * 和 adminAssign 不同，结束了的场次也能加（发分在结束后），只是不能已经报过名。
+ */
+export async function addSeenToPending(actor: Actor, eventId: string, input: { memberId?: unknown; characterId?: unknown }) {
+  const event = await loadEvent(eventId);
+  if (event.status === 'cancelled' || event.status === 'draft') throw badRequest('这场还没开始或已取消');
+  const memberId = String(input.memberId ?? '');
+  const characterId = String(input.characterId ?? '');
+  const character = await prisma.character.findUnique({ where: { id: characterId } });
+  if (!character || character.memberId !== memberId) throw badRequest('这个角色不属于这个人');
+  const version = await serial(() => prisma.$transaction(async tx => {
+    if (await tx.ctaSignup.findUnique({ where: { eventId_memberId: { eventId, memberId } } })) throw badRequest('这个人已经报名了');
+    await tx.ctaSignup.create({ data: { eventId, memberId, characterId: character.id, characterName: character.name } });
+    await tx.ctaActivity.create({ data: { eventId, actorId: actor.id, memberId, name: character.name, action: 'admin_add', via: 'admin' } });
+    return (await tx.ctaEvent.update({ where: { id: eventId }, data: { version: { increment: 1 } } })).version;
+  }));
+  await audit(actor, 'cta.add_seen', eventId, { memberId, name: character.name });
+  emitChange({ eventId, version, activity: { name: character.name, action: 'admin_add', fromPos: null, toPos: null } });
   return { ok: true };
 }
 

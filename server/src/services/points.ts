@@ -3,7 +3,7 @@ import prisma from '../db';
 import { badRequest, notFound } from '../http';
 import { uploadUrl } from '../lib/uploads';
 import { walletSerial } from '../lib/serial';
-import { audit, type Actor } from './audit';
+import { assertNotSelfCredit, audit, type Actor } from './audit';
 import { getSettings, ourGuilds } from './settings';
 import { gameName, MEMBER_WITH_CHARACTERS } from './members';
 
@@ -174,6 +174,9 @@ export async function reverseEntry(actor: Actor, entryId: string, note: string) 
   const entry = await prisma.pointsLedger.findUnique({ where: { id: entryId } });
   if (!entry) throw notFound('没有这条流水');
   if (entry.kind === 'reversal') throw badRequest('冲正记录不能再冲正');
+  // 拍卖流水由「作废成交」统一退：单独冲正后再作废会退两次
+  if (entry.kind === 'auction') throw badRequest('拍卖流水不能单独冲正，请在拍卖里「作废成交」');
+  if (entry.delta < 0) assertNotSelfCredit(actor, entry.memberId);
   // 查过没冲正 + 查余额 + 写入在钱包队列里做：同时点两次只会冲一次
   const reversal = await walletSerial(async () => {
     const existing = await prisma.pointsLedger.findFirst({ where: { reversalOf: entry.id } });
@@ -206,6 +209,7 @@ export async function adjustPoints(actor: Actor, input: { memberId: string; delt
   if (!member) throw notFound('没有这个成员');
 
   const delta = input.kind === 'redeem' ? -Math.abs(input.delta) : input.delta;
+  if (delta > 0) assertNotSelfCredit(actor, member.id);
   // 扣减（兑现 / 手动扣）都不能把余额扣成负数；只有「补装退回审批池」扣回BA币时允许。查余额和写入在钱包队列里做（同时兑现两次不会透支）
   const entry = await walletSerial(async () => {
     if (delta < 0) {
@@ -247,6 +251,7 @@ export async function batchAdjustPoints(actor: Actor, input: { memberIds?: strin
     else missing.push(name);
   }
   if (missing.length) throw badRequest(`找不到这些人（没绑定网站的角色没有钱包）：${missing.join('、')}`);
+  if (input.delta > 0 && ids.has(actor.id)) assertNotSelfCredit(actor, actor.id);
 
   const members = await prisma.member.findMany({ where: { id: { in: [...ids] } }, include: { characters: { select: { name: true, inGuild: true } } } });
   if (members.length !== ids.size) throw notFound('没有这个成员');

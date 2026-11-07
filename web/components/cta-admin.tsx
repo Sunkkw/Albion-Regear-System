@@ -1,12 +1,12 @@
 'use client';
 
 import clsx from 'clsx';
-import { ArrowDown, ArrowUp, ClipboardPaste, EyeOff, Plus, Search, Shirt, Trash2, UserRound, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ClipboardPaste, Copy, EyeOff, Plus, Search, Shirt, Trash2, UserRound, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type DragEvent } from 'react';
 import { api, post, put } from '@/lib/api';
 import { tr } from '@/lib/i18n';
 import { roleLabel } from '@/lib/roles';
-import { BS_FILL, bsLabel, isMountId, teamLabel, type CtaSlotView } from '@/lib/cta';
+import { BS_FILL, bsLabel, CTA_ROLE_DOT, isMountId, teamLabel, type CtaSlotView } from '@/lib/cta';
 import { BuildDesigner } from './build-designer';
 import type { Build } from './builds';
 import { BuildGrid, SlotIcon, WEAPON_DRAG } from './cta';
@@ -320,6 +320,15 @@ function DropCell({ children, onWeapon, className, ...rest }: { children: React.
 export function TeamsEditor({ teams, onChange, roles }: { teams: EditTeam[]; onChange: (teams: EditTeam[]) => void; roles: string[] }) {
   const [target, setTarget] = useState<WeaponTarget | null>(null);
   const [buildFor, setBuildFor] = useState<{ team: number; slot: number } | null>(null);
+  /** 展开详细设置的位置（一次只展开一个） */
+  const [open, setOpen] = useState<string | null>(null);
+  // Esc：停掉「点武器库」的目标（连续加位置也是 Esc 停）
+  useEffect(() => {
+    if (!target) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setTarget(null);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [target]);
   const configuredBs = useMe().settings.bsGroupNames ?? [];
   const update = (t: number, fn: (team: EditTeam) => EditTeam) => onChange(teams.map((team, i) => (i === t ? fn(team) : team)));
   const setSlot = (t: number, s: number, patch: Partial<EditSlot>) => update(t, team => ({ ...team, slots: team.slots.map((slot, i) => (i === s ? { ...slot, ...patch } : slot)) }));
@@ -351,14 +360,15 @@ export function TeamsEditor({ teams, onChange, roles }: { teams: EditTeam[]; onC
   let position = 0;
   const buildSlot = buildFor ? teams[buildFor.team]?.slots[buildFor.slot] : null;
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
-      <div className="grid gap-4 2xl:grid-cols-2">
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
+      {/* 跟报名表一样：每队至少 290px，放得下就并排（一般 3~4 列） */}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(290px,1fr))] items-start gap-3">
         {teams.map((team, t) => (
-          <section key={t} className="card p-3">
-            <div className="mb-2 flex items-center gap-2">
-              <input className="input max-w-[180px]" placeholder={teamLabel(t)} value={team.name} onChange={e => update(t, x => ({ ...x, name: e.target.value }))} />
+          <section key={t} className="card min-w-0 p-2.5">
+            <div className="mb-2 flex items-center gap-1.5">
+              <input className="input min-w-0 flex-1 py-1.5 text-sm" placeholder={teamLabel(t)} value={team.name} onChange={e => update(t, x => ({ ...x, name: e.target.value }))} />
               {(configuredBs.length > 0 || team.bsGroup) && (
-                <select className="input w-auto" aria-label={tr('这一队给谁')} value={team.bsGroup ?? ''} onChange={e => update(t, x => ({ ...x, bsGroup: e.target.value || null }))}>
+                <select className="input w-auto max-w-[96px] py-1.5 text-xs" aria-label={tr('这一队给谁')} value={team.bsGroup ?? ''} onChange={e => update(t, x => ({ ...x, bsGroup: e.target.value || null }))}>
                   <option value="">{tr('普通队')}</option>
                   {[...new Set([...configuredBs, ...(team.bsGroup && team.bsGroup !== BS_FILL ? [team.bsGroup] : [])])].map(name => (
                     <option key={name} value={name}>{bsLabel(name)}</option>
@@ -369,81 +379,106 @@ export function TeamsEditor({ teams, onChange, roles }: { teams: EditTeam[]; onC
               <span className={clsx('text-xs', team.slots.length > MAX_SLOTS ? 'text-rose-300' : 'text-slate-400')}>
                 {team.slots.length}/{MAX_SLOTS}
               </span>
-              <button className="btn-ghost btn-sm ml-auto" onClick={() => onChange(teams.filter((_, i) => i !== t))} disabled={teams.length <= 1} title={tr('删除这一队')}>
+              <button
+                className="btn-ghost btn-sm !px-1.5"
+                disabled={teams.length >= MAX_TEAMS}
+                title={tr('复制这一队')}
+                onClick={() => onChange([...teams.slice(0, t + 1), { ...team, name: '', slots: team.slots.map(x => ({ ...x, id: undefined, key: newKey(), fixed: null })) }, ...teams.slice(t + 1)])}
+              >
+                <Copy className="h-3.5 w-3.5" />
+              </button>
+              <button className="btn-ghost btn-sm !px-1.5" onClick={() => onChange(teams.filter((_, i) => i !== t))} disabled={teams.length <= 1} title={tr('删除这一队')}>
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
-            <div className="grid gap-1.5">
+            <div className="grid gap-1">
               {team.slots.map((slot, s) => {
                 position += 1;
                 const main = isTarget(t, s, 'main');
+                const expanded = open === slot.key;
+                const alts = slot.altWeapons ?? [];
+                const extra = [alts.length ? tr('或 {0}', alts.map(a => a.name).join(' / ')) : '', slot.note].filter(Boolean).join(' · ');
                 return (
-                  // 第一行：编号 / 武器 / 操作；第二行：职责 + 指挥 + 备注（队并排时也放得下）
-                  <div key={slot.key} className="grid grid-cols-[22px_40px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 rounded-xl border border-white/[0.06] bg-white/[0.02] p-1.5">
-                    <span className="text-right text-xs text-slate-500">{position}</span>
-                    <DropCell onWeapon={w => applyWeapon({ team: t, slot: s, mode: 'main' }, w)} onClick={() => setTarget(main ? null : { team: t, slot: s, mode: 'main' })} title={tr('点一下选中，再点武器库里的武器；或者直接把武器拖到这里')} className={clsx('rounded-md', main && 'ring-2 ring-boar-400')}>
-                      <SlotIcon slot={slot} size={40} />
-                    </DropCell>
-                    <span className="grid min-w-0 gap-0.5">
-                      <DropCell onWeapon={w => applyWeapon({ team: t, slot: s, mode: 'main' }, w)} onClick={() => setTarget(main ? null : { team: t, slot: s, mode: 'main' })} className={clsx('min-w-0 truncate rounded text-left text-sm font-medium hover:text-boar-200', main ? 'text-boar-200' : 'text-white')}>
-                        {slot.weaponName ?? (slot.weaponId ? slot.weaponId : <span className="text-slate-500">{tr('不限武器（点这里选）')}</span>)}
+                  // 平时一行：编号 / 武器 / 职责 / 展开；展开后才有备选、指挥、备注、配装、排序、删除
+                  <div key={slot.key} className={clsx('rounded-lg border bg-white/[0.02] px-1 py-0.5', expanded ? 'border-white/[0.16] bg-white/[0.04]' : 'border-white/[0.06]')}>
+                    <div className="grid grid-cols-[18px_32px_minmax(0,1fr)_auto_auto] items-center gap-x-1.5">
+                      <span className="text-right text-[11px] text-slate-500">{position}</span>
+                      <DropCell onWeapon={w => applyWeapon({ team: t, slot: s, mode: 'main' }, w)} onClick={() => setTarget(main ? null : { team: t, slot: s, mode: 'main' })} title={tr('点一下选中，再点武器库里的武器；或者直接把武器拖到这里')} className={clsx('rounded-md', main && 'ring-2 ring-boar-400')}>
+                        <SlotIcon slot={slot} size={32} />
                       </DropCell>
-                      <AltWeaponChips
-                        slot={slot}
-                        active={isTarget(t, s, 'alt')}
-                        onRemove={id => setSlot(t, s, { altWeapons: (slot.altWeapons ?? []).filter(w => w.id !== id) })}
-                        onAdd={() => setTarget(isTarget(t, s, 'alt') ? null : { team: t, slot: s, mode: 'alt' })}
-                        onDropWeapon={w => applyWeapon({ team: t, slot: s, mode: 'alt' }, w)}
-                      />
-                    </span>
-                    <div className="col-start-4 row-start-1 flex items-center gap-0.5">
-                      <button
-                        className={clsx('flex h-7 w-7 items-center justify-center rounded-md hover:bg-white/10 disabled:opacity-30', slot.buildRef === 'none' ? 'text-slate-600' : slot.buildRef ? 'text-boar-300' : 'text-slate-400')}
-                        disabled={!slot.weaponId || isMountId(slot.weaponId)}
-                        title={slot.buildRef === 'none' ? tr('配装：不显示') : slot.buildRef ? tr('配装：指定了模板') : tr('配装：跟武器默认')}
-                        onClick={() => setBuildFor({ team: t, slot: s })}
-                      >
-                        {slot.buildRef === 'none' ? <EyeOff className="h-3.5 w-3.5" /> : <Shirt className="h-3.5 w-3.5" />}
-                      </button>
-                      {slot.weaponId && (
-                        <button className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-white/10" title={tr('改成不限武器')} onClick={() => setSlot(t, s, { weaponId: null, weaponName: null, altWeapons: [], buildRef: null })}>
-                          ×
-                        </button>
-                      )}
-                      <button className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 disabled:opacity-30" disabled={s === 0} onClick={() => move(t, s, -1)} aria-label={tr('上移')}>
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 disabled:opacity-30" disabled={s === team.slots.length - 1} onClick={() => move(t, s, 1)} aria-label={tr('下移')}>
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                      <button className="flex h-7 w-7 items-center justify-center rounded-md text-rose-300 hover:bg-rose-500/15" onClick={() => update(t, x => ({ ...x, slots: x.slots.filter((_, i) => i !== s) }))} aria-label={tr('删除')}>
-                        <Trash2 className="h-3.5 w-3.5" />
+                      <DropCell onWeapon={w => applyWeapon({ team: t, slot: s, mode: 'main' }, w)} onClick={() => setTarget(main ? null : { team: t, slot: s, mode: 'main' })} className="grid min-w-0 text-left">
+                        <span className={clsx('flex min-w-0 items-center gap-1 text-[13px] font-medium hover:text-boar-200', main ? 'text-boar-200' : 'text-white')}>
+                          <span className="truncate">{slot.weaponName ?? (slot.weaponId ? slot.weaponId : <span className="text-slate-500">{slot.note || tr('不限武器')}</span>)}</span>
+                          {slot.label === 'Caller' && <span className="shrink-0 rounded bg-boar-500/20 px-1 text-[10px] text-boar-200">{tr('指挥')}</span>}
+                          {slot.fixed && <UserRound className="h-3 w-3 shrink-0 text-boar-300" />}
+                        </span>
+                        {extra && slot.weaponId && <span className="truncate text-[11px] text-slate-500">{extra}</span>}
+                      </DropCell>
+                      <span className="flex items-center gap-1">
+                        <span className={clsx('h-2 w-2 shrink-0 rounded-[3px]', CTA_ROLE_DOT[slot.role] ?? 'bg-slate-400')} />
+                        <Select className="input w-[86px] py-1 pl-1.5 text-xs" value={slot.role} onChange={e => setSlot(t, s, { role: e.target.value })}>
+                          {roles.map(r => (
+                            <option key={r} value={r}>{roleLabel(r)}</option>
+                          ))}
+                        </Select>
+                      </span>
+                      <button className="flex h-7 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white" onClick={() => setOpen(expanded ? null : slot.key)} aria-expanded={expanded} title={tr('备选 / 指挥 / 备注 / 配装 / 排序')}>
+                        <ChevronDown className={clsx('h-3.5 w-3.5 transition-transform', expanded && 'rotate-180')} />
                       </button>
                     </div>
-                    <div className="col-span-2 col-start-3 flex min-w-0 items-center gap-1.5">
-                      <Select className="input w-28 shrink-0 py-1.5 text-sm" value={slot.role} onChange={e => setSlot(t, s, { role: e.target.value })}>
-                        {roles.map(r => (
-                          <option key={r} value={r}>{roleLabel(r)}</option>
-                        ))}
-                      </Select>
-                      <button
-                        type="button"
-                        aria-pressed={slot.label === 'Caller'}
-                        onClick={() => setSlot(t, s, { label: slot.label === 'Caller' ? '' : 'Caller' })}
-                        className={clsx('shrink-0 rounded-lg border px-2 py-1.5 text-xs font-medium', slot.label === 'Caller' ? 'border-boar-400/70 bg-boar-500/20 text-boar-200' : 'border-white/[0.1] text-slate-400 hover:text-white')}
-                        title={tr('这个位置是指挥')}
-                      >
-                        {tr('指挥')}
-                      </button>
-                      <input className="input min-w-0 flex-1 py-1.5 text-sm" maxLength={60} placeholder={slot.weaponId ? tr('备注') : tr('备注（没武器时当名字，如 藍車）')} value={slot.note} onChange={e => setSlot(t, s, { note: e.target.value })} />
-                    </div>
-                    {slot.fixed && (
-                      <div className="col-span-2 col-start-3 flex min-w-0 items-center gap-1.5 text-xs text-boar-200">
-                        <UserRound className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate" title={tr('建场次时直接排到这个位置')}>{slot.fixed.name}</span>
-                        <button className="shrink-0 text-slate-500 hover:text-rose-300" onClick={() => setSlot(t, s, { fixed: null })} aria-label={tr('移除')}>
-                          <X className="h-3 w-3" />
-                        </button>
+                    {expanded && (
+                      <div className="mt-1 grid gap-1.5 border-t border-white/[0.06] pb-1 pl-[56px] pt-1.5">
+                        <AltWeaponChips
+                          slot={slot}
+                          active={isTarget(t, s, 'alt')}
+                          onRemove={id => setSlot(t, s, { altWeapons: (slot.altWeapons ?? []).filter(w => w.id !== id) })}
+                          onAdd={() => setTarget(isTarget(t, s, 'alt') ? null : { team: t, slot: s, mode: 'alt' })}
+                          onDropWeapon={w => applyWeapon({ team: t, slot: s, mode: 'alt' }, w)}
+                        />
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            aria-pressed={slot.label === 'Caller'}
+                            onClick={() => setSlot(t, s, { label: slot.label === 'Caller' ? '' : 'Caller' })}
+                            className={clsx('shrink-0 rounded-lg border px-2 py-1 text-xs font-medium', slot.label === 'Caller' ? 'border-boar-400/70 bg-boar-500/20 text-boar-200' : 'border-white/[0.1] text-slate-400 hover:text-white')}
+                            title={tr('这个位置是指挥')}
+                          >
+                            {tr('指挥')}
+                          </button>
+                          <input className="input min-w-0 flex-1 py-1 text-xs" maxLength={60} placeholder={slot.weaponId ? tr('备注') : tr('备注（没武器时当名字，如 藍車）')} value={slot.note} onChange={e => setSlot(t, s, { note: e.target.value })} />
+                        </div>
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            className={clsx('flex h-7 w-7 items-center justify-center rounded-md hover:bg-white/10 disabled:opacity-30', slot.buildRef === 'none' ? 'text-slate-600' : slot.buildRef ? 'text-boar-300' : 'text-slate-400')}
+                            disabled={!slot.weaponId || isMountId(slot.weaponId)}
+                            title={slot.buildRef === 'none' ? tr('配装：不显示') : slot.buildRef ? tr('配装：指定了模板') : tr('配装：跟武器默认')}
+                            onClick={() => setBuildFor({ team: t, slot: s })}
+                          >
+                            {slot.buildRef === 'none' ? <EyeOff className="h-3.5 w-3.5" /> : <Shirt className="h-3.5 w-3.5" />}
+                          </button>
+                          {slot.weaponId && (
+                            <button className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-white/10" title={tr('改成不限武器')} onClick={() => setSlot(t, s, { weaponId: null, weaponName: null, altWeapons: [], buildRef: null })}>
+                              ×
+                            </button>
+                          )}
+                          <button className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 disabled:opacity-30" disabled={s === 0} onClick={() => move(t, s, -1)} aria-label={tr('上移')}>
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button className="flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 disabled:opacity-30" disabled={s === team.slots.length - 1} onClick={() => move(t, s, 1)} aria-label={tr('下移')}>
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                          {slot.fixed && (
+                            <span className="ml-1 flex min-w-0 items-center gap-1 text-xs text-boar-200">
+                              <span className="truncate" title={tr('建场次时直接排到这个位置')}>{slot.fixed.name}</span>
+                              <button className="shrink-0 text-slate-500 hover:text-rose-300" onClick={() => setSlot(t, s, { fixed: null })} aria-label={tr('移除')}>
+                                <X className="h-3 w-3" />
+                              </button>
+                            </span>
+                          )}
+                          <button className="ml-auto flex h-7 w-7 items-center justify-center rounded-md text-rose-300 hover:bg-rose-500/15" onClick={() => update(t, x => ({ ...x, slots: x.slots.filter((_, i) => i !== s) }))} aria-label={tr('删除')}>
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -475,14 +510,17 @@ export function TeamsEditor({ teams, onChange, roles }: { teams: EditTeam[]; onC
 
       <WeaponLibrary
         className="lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]"
-        hint={target ? (target.mode === 'alt' ? tr('点一把武器加成备选') : target.mode === 'new' ? tr('点一把武器加一个新位置') : tr('点一把武器换上去')) : tr('先点左边位置上的武器（或「+ 备选」），再点这里的武器；也可以直接拖过去。拖到「加位置」= 新位置。')}
+        hint={target ? (target.mode === 'alt' ? tr('点一把武器加成备选') : target.mode === 'new' ? tr('连着点武器 = 一直往这队加位置；点空白的「加位置」或 Esc 停') : tr('点一把武器换上去')) : tr('先点左边位置上的武器（或「+ 备选」），再点这里的武器；也可以直接拖过去。拖到「加位置」= 新位置。')}
         onPick={w => {
           if (!target) return;
           applyWeapon(target, w);
           // 换主武器后自动跳到下一个位置，连着点很快
+          // 换完最后一个位置 / 「加位置」模式：接着点就一直往这队加新位置
           if (target.mode === 'main') {
             const next = target.slot + 1;
-            setTarget(next < teams[target.team].slots.length ? { team: target.team, slot: next, mode: 'main' } : null);
+            setTarget(next < teams[target.team].slots.length ? { team: target.team, slot: next, mode: 'main' } : { team: target.team, mode: 'new' });
+          } else if (target.mode === 'new') {
+            if (teams[target.team].slots.length + 1 >= MAX_SLOTS) setTarget(null);
           } else setTarget(null);
         }}
       />

@@ -1,8 +1,20 @@
 import prisma from '../db';
+import { forbidden } from '../http';
 
 export interface Actor {
   id: string;
   name: string;
+  /** 管理员（actorOf 从登录的人带过来）；系统任务 / 没带的按非管理员 */
+  isAdmin?: boolean;
+}
+
+/** 自己给自己（管理员除外）：Regear / 打包权限可以批自己的申请、扣自己的钱，但不能给自己加 BA币（手动加、冲正扣款、改高申请价、撤销饭票发放） */
+export function isSelf(actor: Actor, memberId: string): boolean {
+  return !actor.isAdmin && actor.id === memberId;
+}
+
+export function assertNotSelfCredit(actor: Actor, memberId: string): void {
+  if (isSelf(actor, memberId)) throw forbidden('不能给自己加 BA币，请找其他管理');
 }
 
 /** 留痕。审计失败不影响业务（只写日志）。 */

@@ -1,10 +1,10 @@
 import type { Member } from '@prisma/client';
 import { isLang } from '../lib/lang';
 import prisma from '../db';
-import { badRequest, notFound } from '../http';
+import { badRequest, forbidden, notFound } from '../http';
 import { fetchPlayer, searchPlayers } from '../lib/albionApi';
 import { getSettings, ourGuilds } from './settings';
-import { audit, type Actor } from './audit';
+import { audit, isSelf, type Actor } from './audit';
 import { walletSerial } from '../lib/serial';
 
 export const REGION = 'east' as const;
@@ -133,6 +133,7 @@ export async function unbindCharacter(actor: Actor, memberId: string, characterI
 export async function setTag(actor: Actor, memberId: string, tag: string, on: boolean) {
   const clean = tag.trim().slice(0, 20);
   if (!clean) throw badRequest('标签不能为空');
+  if (on && isSelf(actor, memberId)) throw forbidden('不能给自己加标签，请找其他管理'); // 7.3 / 8.3 标签决定补装规则（补得更多）
   await prisma.member.findUniqueOrThrow({ where: { id: memberId } }).catch(() => {
     throw notFound('没有这个成员');
   });

@@ -323,10 +323,12 @@ model Battle {
   guildDeaths        Int                       @default(0)
   guildFame          Int                       @default(0) // ↑ 四个 guild* 是所有自家公会合计
   guildBreakdownJson String? // 每个自家公会各自的 { [guildId]: { players, kills, deaths, fame } }
+  sidesJson          String? // 对阵分组 StoredSides：带自家公会的联盟 + 40 人以上的联盟；我方按每场 CTA 的报名者定（老战斗没有，刷新一次就有）
   detailSynced       Boolean                   @default(false) // 已拉过战斗内事件（武器/职责）
   syncedAt           DateTime                  @default(now())
   players            BattlePlayer[]
   sessions           AttendanceSessionBattle[]
+  ctaEvents          CtaEventBattle[]
 
   @@index([startTime])
 }
@@ -785,8 +787,22 @@ model CtaEvent {
   signups      CtaSignup[]
   posts        CtaPost[]
   bsLinks      CtaBsLink[]
+  battles      CtaEventBattle[]
 
   @@index([status, startTime])
+}
+
+// 管理员给这场绑定的战斗（战报核对用）：多对多，同一场战斗可以绑给两场 CTA。只是发分证据，最终记录仍然只认 AttendanceClaim
+model CtaEventBattle {
+  eventId   String
+  battleId  Int
+  boundBy   String
+  createdAt DateTime @default(now())
+  event     CtaEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  battle    Battle   @relation(fields: [battleId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, battleId])
+  @@index([battleId])
 }
 
 // 一场里某个 BS 分组的专用报名链接（和主链接同样走 /cta/<code>）

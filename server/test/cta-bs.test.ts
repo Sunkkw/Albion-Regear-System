@@ -252,7 +252,61 @@ test('BS 自己加位置：选 pt、职责和武器，队按 pt 排序，满了�
   const template = await cta.getTemplate(saved.id);
   assert.deepEqual(template.teams.map(t => t.name), ['Main']);
 
-  // 锁定后不能加
+  // 大团锁定、打完都还能加，发了出勤分就不行
   await cta.setEventStatus(admin, eventId, 'lock');
-  await assert.rejects(add(23), /已锁定/);
+  await add(23, 3);
+  await cta.setEventStatus(admin, eventId, 'end');
+  await add(22, 3);
+  await prisma.ctaEvent.update({ where: { id: eventId }, data: { awardedAt: new Date() } });
+  await assert.rejects(add(21, 3), /发了出勤分/);
+  await assert.rejects(cta.leaveEvent(eventId, people[23].id, 'web', 'Lesaro'), /发了出勤分/);
+});
+
+test('BS 报名时间：大团锁定后 BS 链接还能报 / 换 / 取消，大团的位置照样锁着，发分前为止', async () => {
+  const { default: prisma } = await import('../src/db');
+  const cta = await import('../src/services/cta');
+  const teams = [
+    { name: 'Main', slots: [{ role: 'DPS' }, { role: 'DPS' }] },
+    { name: 'Lesaro', bsGroup: 'Lesaro', slots: [{ role: 'DPS' }, { role: 'DPS' }] },
+  ];
+  const created = await cta.createEvent(admin, { title: 'BS late', startTime: new Date(Date.now() + 3600_000).toISOString(), teams });
+  const eventId = created.id;
+  await cta.setEventStatus(admin, eventId, 'publish');
+  const people = [];
+  for (let i = 0; i < 3; i += 1) {
+    const m = await prisma.member.create({ data: { displayName: `L${i}`, isMember: true } });
+    await prisma.character.create({ data: { id: `late-${i}`, name: `L${i}`, memberId: m.id } });
+    people.push(m);
+  }
+  let board = await cta.adminEvent(eventId, admin.id);
+  const main = board.slots.filter(s => !s.bsGroup);
+  const bs = board.slots.filter(s => s.bsGroup);
+  const join = (i: number, slotId: string, bsGroup?: string) => cta.joinSlot({ eventId, memberId: people[i].id, slotId, via: 'web', bsGroup });
+  await join(0, main[0].id);
+  await cta.setEventStatus(admin, eventId, 'lock');
+
+  // 大团锁了
+  await assert.rejects(join(1, main[1].id), /已锁定/);
+  await assert.rejects(cta.leaveEvent(eventId, people[0].id, 'web'), /已锁定/);
+  // BS 链接照样能报、换、取消
+  await join(1, bs[0].id, 'Lesaro');
+  await join(1, bs[1].id, 'Lesaro');
+  await join(2, bs[0].id, 'Lesaro');
+  await cta.leaveEvent(eventId, people[2].id, 'web', 'Lesaro');
+  // 坐在大团位置上的人不能借 BS 链接让出来
+  await assert.rejects(join(0, bs[0].id, 'Lesaro'), /已锁定/);
+  await assert.rejects(cta.leaveEvent(eventId, people[0].id, 'web', 'Lesaro'), /已锁定/);
+  // 主链接取消 BS 位置也不行（只走 BS 链接）
+  await assert.rejects(cta.leaveEvent(eventId, people[1].id, 'web'), /已锁定/);
+  board = await cta.adminEvent(eventId, admin.id);
+  assert.equal(board.event.bsOpen, true);
+
+  await cta.setEventStatus(admin, eventId, 'end');
+  await join(2, bs[0].id, 'Lesaro');
+  await prisma.ctaEvent.update({ where: { id: eventId }, data: { awardedAt: new Date() } });
+  await assert.rejects(join(2, bs[1].id, 'Lesaro'), /发了出勤分/);
+  assert.equal((await cta.adminEvent(eventId, admin.id)).event.bsOpen, false);
+  // 撤销发分后又能改
+  await prisma.ctaEvent.update({ where: { id: eventId }, data: { awardedAt: null } });
+  await cta.leaveEvent(eventId, people[2].id, 'web', 'Lesaro');
 });

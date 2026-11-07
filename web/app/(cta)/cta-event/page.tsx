@@ -45,6 +45,12 @@ function CompactLang({ long }: { long?: boolean }) {
   );
 }
 
+/** 自己能不能报 / 改：大团按开放状态；BS 链接在大团锁定后、发出勤分前也能改（坐在大团位置上的人除外，和后端一致） */
+function canEdit(board: CtaBoard, mineSlot: CtaSlotView | null): boolean {
+  if (board.event.status === 'open') return true;
+  return Boolean(board.bsLink && board.event.bsOpen && !(mineSlot && !mineSlot.bsGroup));
+}
+
 function useCountdown(target: string | null): string | null {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -87,8 +93,8 @@ function SlotSheet({
   const [error, setError] = useState<string | null>(null);
   const characters = board.characters ?? [];
   const [characterId, setCharacterId] = useState(board.mine?.characterId ?? characters[0]?.id ?? '');
-  const open = board.event.status === 'open';
   const mineSlot = board.slots.find(s => s.id === board.mine?.slotId) ?? null;
+  const open = canEdit(board, mineSlot);
   const teamOf = (s: CtaSlotView) => teamLabel(s.team, board.event.teams[s.team]);
   // 位置有备选武器：选带哪把（默认我已经选的 / 第一把）
   const weapons = slotWeapons(slot);
@@ -216,7 +222,7 @@ function SlotSheet({
       ) : !canPick(slot) ? (
         <p className="mt-4 text-sm text-amber-300">{board.bsLink ? (board.bsLink.allowed ? tr('这个链接只能报 BS 的位置') : tr('你没有这个 BS 的身份组')) : tr('这是 BS 的位置，请用 BS 报名链接')}</p>
       ) : !open ? (
-        <p className="mt-4 text-sm text-amber-300">{board.event.status === 'locked' ? tr('报名已锁定，要调整请找管理') : tr('现在不能报名')}</p>
+        <p className="mt-4 text-sm text-amber-300">{board.bsLink && board.event.awardedAt ? tr('这场已经发了出勤分，BS 的位置不能再改，要调整请找管理') : board.event.status === 'locked' ? tr('报名已锁定，要调整请找管理') : tr('现在不能报名')}</p>
       ) : characters.length === 0 ? (
         <div className="mt-4 space-y-3">
           <p className="text-sm text-slate-400">{tr('先在「账号与角色」绑定游戏角色再报名')}</p>
@@ -406,6 +412,7 @@ function CtaEventInner() {
   const filled = shown.slots.filter(s => s.taken).length;
   const total = shown.slots.length;
   const mineSlot = board.slots.find(s => s.id === board.mine?.slotId) ?? null;
+  const editable = canEdit(board, mineSlot);
   const pendingMine = board.mine && !board.mine.slotId && !board.mine.tentative;
   const tentativeMine = Boolean(board.mine && !board.mine.slotId && board.mine.tentative);
   const openSlot = open ? board.slots.find(s => s.id === open.slotId) ?? null : null;
@@ -453,7 +460,7 @@ function CtaEventInner() {
               ? tr('待定（点空位就能转正）')
               : pendingMine
                 ? tr('待安排（管理员会给你排位置）')
-                : board.event.status === 'open'
+                : editable
                   ? tr('点一个空位就能报名')
                   : statusLabel(board.event.status)}
         </div>
@@ -462,7 +469,7 @@ function CtaEventInner() {
         <button className="btn-ghost btn-sm" onClick={() => setOpen({ slotId: mineSlot.id, free: false })}>{tr('换 / 取消')}</button>
       ) : board.event.status === 'open' && tentativeMine ? (
         <button className="btn-ghost btn-sm" onClick={leaveTentative}>{tr('取消报名')}</button>
-      ) : board.event.status === 'open' && (board.characters?.length ?? 0) > 0 ? (
+      ) : editable && (board.characters?.length ?? 0) > 0 ? (
         <span className="flex shrink-0 gap-1.5">
           {!board.mine && !bsLink && (
             <button className="btn-ghost btn-sm" onClick={tentative} title={tr('还没想好位置 / 不确定来不来：先报待定，管理员会给你排')}>
@@ -520,7 +527,7 @@ function CtaEventInner() {
             <div className={clsx('rounded-[10px] border px-3 py-2 text-sm', bsLink.allowed ? 'border-orange-400/30 bg-orange-500/10 text-orange-200' : 'border-rose-400/30 bg-rose-500/10 text-rose-200')}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="min-w-0 flex-1">{bsLink.allowed ? tr('这是 {0} 的报名链接，选好的位置会进到大报名表里。', bsLabel(bsLink.group)) : tr('这是 {0} 的报名链接，你没有这个 BS 的身份组，只能看不能报。', bsLabel(bsLink.group))}</span>
-                {bsLink.allowed && board.event.status === 'open' && (
+                {bsLink.allowed && editable && (
                   <button className="btn-primary btn-sm" onClick={() => setAddingBs(true)}>{tr('添加我的位置')}</button>
                 )}
               </div>

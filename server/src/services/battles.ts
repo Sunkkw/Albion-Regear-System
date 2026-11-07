@@ -36,8 +36,82 @@ function summarize(battle: AlbionBattle, guildIds: Set<string>) {
     guildDeaths: ours.reduce((s, p) => s + (p.deaths ?? 0), 0),
     guildFame: Math.round(ours.reduce((s, p) => s + (p.killFame ?? 0), 0)),
     guildBreakdownJson: JSON.stringify(breakdown),
+    sidesJson: JSON.stringify(battleGroups(battle, guildIds)),
     ours,
   };
+}
+
+/** 对面的联盟 / 公会至少这么多人才算「对手」（小队路过的、第三方零散的不列）。也决定库里存哪些组 */
+export const FOE_MIN_PLAYERS = 40;
+
+export interface BattleSide {
+  name: string;
+  players: number;
+  kills: number;
+  deaths: number;
+}
+/** 存在库里的一组（联盟，没联盟的按公会）；ours = 这组里每个自家公会的人数 */
+export interface BattleGroup extends BattleSide {
+  ours?: Record<string, number>;
+}
+export interface StoredSides {
+  map: string | null;
+  groups: BattleGroup[];
+}
+export interface BattleSides {
+  map: string | null;
+  us: BattleSide | null;
+  foes: BattleSide[];
+  /** 对面也有自家公会（共用这个网站的兄弟联盟，自己人约架） */
+  internal: boolean;
+}
+
+/**
+ * 同步时只按联盟分组存下来（没联盟的按公会）：带自家公会的组 + FOE_MIN_PLAYERS 人以上的组。
+ * 「我方」不在这里定：自家公会可能分在两个联盟（WSND / PVPVP 共用这个网站，还会互相约架），
+ * 要看具体哪场 CTA 的报名者站在哪边，见 sidesFor。
+ */
+export function battleGroups(battle: AlbionBattle, guildIds: Set<string>): StoredSides {
+  const groups = new Map<string, BattleGroup>();
+  for (const p of Object.values(battle.players ?? {})) {
+    const key = p.allianceId ? `a:${p.allianceId}` : p.guildId ? `g:${p.guildId}` : null;
+    if (!key) continue;
+    const g = groups.get(key) ?? { name: (p.allianceId ? p.allianceName : p.guildName) || '?', players: 0, kills: 0, deaths: 0 };
+    g.players += 1;
+    g.kills += p.kills ?? 0;
+    g.deaths += p.deaths ?? 0;
+    if (p.guildId && guildIds.has(p.guildId)) (g.ours ??= {})[p.guildId] = (g.ours[p.guildId] ?? 0) + 1;
+    groups.set(key, g);
+  }
+  return {
+    map: battle.clusterName ?? null,
+    groups: [...groups.values()].filter(g => g.ours || g.players >= FOE_MIN_PLAYERS).sort((a, b) => b.players - a.players),
+  };
+}
+
+/**
+ * 某场 CTA 眼里的对阵：我方 = 报名者（hitsByGuild：报名者在各自家公会的人数）最多的那组；
+ * 没有报名者参战就取自家公会人数最多的组。其他组（包括有自家公会的兄弟联盟）人数够 FOE_MIN_PLAYERS 就算对面，最多 5 个。
+ */
+export function sidesFor(stored: StoredSides, hitsByGuild: Map<string, number> = new Map()): BattleSides {
+  const score = (g: BattleGroup, by: (guildId: string, n: number) => number) => Object.entries(g.ours ?? {}).reduce((sum, [id, n]) => sum + by(id, n), 0);
+  const ours = stored.groups.filter(g => g.ours);
+  const pick = (by: (guildId: string, n: number) => number) => ours.reduce<BattleGroup | null>((best, g) => (score(g, by) > (best ? score(best, by) : 0) ? g : best), null);
+  const us = pick((id) => hitsByGuild.get(id) ?? 0) ?? pick((_, n) => n);
+  const foes = stored.groups.filter(g => g !== us && g.players >= FOE_MIN_PLAYERS).slice(0, 5);
+  const strip = (g: BattleGroup): BattleSide => ({ name: g.name, players: g.players, kills: g.kills, deaths: g.deaths });
+  return { map: stored.map, us: us ? strip(us) : null, foes: foes.map(strip), internal: foes.some(f => f.ours) };
+}
+
+/** 老战斗没存（或者是旧格式）→ null，前端提示刷新一次 */
+export function parseSides(json: string | null): StoredSides | null {
+  if (!json) return null;
+  try {
+    const parsed = JSON.parse(json) as StoredSides;
+    return Array.isArray(parsed.groups) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 async function upsertBattle(battle: AlbionBattle, guildIds: Set<string>) {
@@ -52,6 +126,14 @@ async function upsertBattle(battle: AlbionBattle, guildIds: Set<string>) {
     });
   }
   return s;
+}
+
+/** 重新拉一场战斗的名单（只要一个请求，不拉事件）；拉不到返回 false */
+export async function refreshBattle(battleId: number, settings?: Settings): Promise<boolean> {
+  const detail = await fetchBattle(REGION, battleId);
+  if (!detail) return false;
+  await upsertBattle(detail, ourGuildIds(settings ?? (await getSettings())));
+  return true;
 }
 
 /** 只补一场战斗里本公会的死亡记录（不动武器 / detailSynced）。返回新增条数 */

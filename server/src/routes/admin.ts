@@ -97,6 +97,7 @@ import {
   adminEvent,
   adminRemove,
   addPin,
+  addSeenToPending,
   archiveTemplate,
   awardAttendance,
   undoAward,
@@ -121,6 +122,7 @@ import {
 } from '../services/cta';
 import { lastCtaChannels, publishEvent, repost } from '../services/ctaBot';
 import { exportWorkbook } from '../services/ctaExport';
+import { battleCandidates, bindBattle, eventCheck, unbindBattle } from '../services/ctaCheck';
 import { langOf } from '../lib/lang';
 import { baseOf, listPriceBases, priceBaseDetail, refreshBase, setGroupPrice, setGrouped, setItemPrice } from '../services/prices';
 
@@ -990,6 +992,15 @@ router.post('/cta/events/:id/assign', route(req => adminAssign(actorOf(req), req
 router.post('/cta/events/:id/mark', route(req => markSignup(actorOf(req), req.params.id, req.body ?? {})));
 router.post('/cta/events/:id/award', route(req => awardAttendance(actorOf(req), req.params.id, req.body ?? {})));
 router.delete('/cta/events/:id/award', route(req => undoAward(actorOf(req), req.params.id)));
+// 战报核对：绑定战斗 → 对比报名和参战名单（只是发分参考）
+router.get(
+  '/cta/events/:id/battles/candidates',
+  route(req => battleCandidates(req.params.id, { before: req.query.before ? Number(req.query.before) || 0 : undefined, after: req.query.after ? Number(req.query.after) || 0 : undefined }))
+);
+router.post('/cta/events/:id/battles', route(req => bindBattle(actorOf(req), req.params.id, req.body?.battleId)));
+router.delete('/cta/events/:id/battles/:battleId', route(req => unbindBattle(actorOf(req), req.params.id, int(req.params.battleId, '战斗 ID', { min: 1 }))));
+router.get('/cta/events/:id/check', route(req => eventCheck(req.params.id)));
+router.post('/cta/events/:id/add-seen', route(req => addSeenToPending(actorOf(req), req.params.id, req.body ?? {})));
 router.delete('/cta/events/:id/signups/:memberId', route(req => adminRemove(actorOf(req), req.params.id, req.params.memberId)));
 router.get(
   '/cta/events/:id/export.xlsx',

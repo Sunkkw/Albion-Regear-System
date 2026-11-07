@@ -352,6 +352,6 @@ export function requireMember(req: Request, _res: Response, next: NextFunction):
   next();
 }
 
-export function actorOf(req: Request): { id: string; name: string } {
-  return { id: req.member!.id, name: req.member!.displayName };
+export function actorOf(req: Request): { id: string; name: string; isAdmin: boolean } {
+  return { id: req.member!.id, name: req.member!.displayName, isAdmin: req.member!.isAdmin };
 }

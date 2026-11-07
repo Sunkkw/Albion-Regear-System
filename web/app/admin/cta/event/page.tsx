@@ -13,6 +13,7 @@ import { CtaBoardView, CtaFilters, EventInfo, LayoutControls, PersonChip, RoleCo
 import { roleLabel } from '@/lib/roles';
 import { Select } from '@/components/select';
 import { newKey, teamsPayload, TeamsEditor, ImportButton, SlotEditModal, type EditTeam } from '@/components/cta-admin';
+import { CtaCheckSection, seenText, useCtaCheck, type CtaCheck } from '@/components/cta-check';
 import { CtaSidePanel, PlayerPicker, usePins, type PanelTab, type PinnedPlayer, type PlayerPick } from '@/components/cta-panel';
 import { ChannelSelect, ChannelsProvider, useChannels } from '@/components/bot';
 import { DateInput } from '@/components/date-input';
@@ -43,24 +44,31 @@ interface AwardPerson {
   where: string;
   /** 右键标记过的 */
   mark: 'absent' | 'skip' | null;
+  /** 谁的 BS（按身份组） */
+  bs: string[];
 }
 
-function AwardModal({ board, onClose, onDone }: { board: AdminBoard; onClose: () => void; onDone: () => void }) {
+function AwardModal({ board, check, onClose, onDone }: { board: AdminBoard; check: CtaCheck | null; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const settings = useMe().settings;
   const types = settings.attendanceTypes;
   const [rows, setRows] = useState<Array<{ name: string; count: number }>>([{ name: types[0]?.name ?? '', count: 1 }]);
   const people = useMemo<AwardPerson[]>(
     () => [
-      ...board.slots.filter(s => s.taken?.memberId).map(s => ({ memberId: s.taken!.memberId!, name: s.taken!.name, slotRole: s.role, where: `${teamLabel(s.team, board.event.teams[s.team])} #${s.position}`, mark: s.taken!.mark ?? null })),
-      ...board.tentative.filter(p => p.memberId).map(p => ({ memberId: p.memberId!, name: p.name, slotRole: null, where: tr('待定'), mark: p.mark ?? null })),
-      ...board.pending.filter(p => p.memberId).map(p => ({ memberId: p.memberId!, name: p.name, slotRole: null, where: tr('待安排'), mark: p.mark ?? null })),
+      ...board.slots.filter(s => s.taken?.memberId).map(s => ({ memberId: s.taken!.memberId!, name: s.taken!.name, slotRole: s.role, where: `${teamLabel(s.team, board.event.teams[s.team])} #${s.position}`, mark: s.taken!.mark ?? null, bs: s.taken!.bs ?? [] })),
+      ...board.tentative.filter(p => p.memberId).map(p => ({ memberId: p.memberId!, name: p.name, slotRole: null, where: tr('待定'), mark: p.mark ?? null, bs: p.bs ?? [] })),
+      ...board.pending.filter(p => p.memberId).map(p => ({ memberId: p.memberId!, name: p.name, slotRole: null, where: tr('待安排'), mark: p.mark ?? null, bs: p.bs ?? [] })),
     ],
     [board]
   );
-  // 右键标记过的按标记；否则有位置默认「到了」，待定 / 待安排默认「不发不扣」
+  // 绑定了战斗：每个人出现了几场（没绑定 = null，照旧）
+  const checked = check && check.battles.length > 0 ? check : null;
+  const seenOf = (p: AwardPerson) => checked?.signups[p.memberId]?.seen ?? 0;
+  /** 有位置、没在战斗里出现的普通成员（BS 豁免） */
+  const unseen = (p: AwardPerson) => Boolean(checked && p.slotRole && !seenOf(p) && !p.bs.length);
+  // 右键标记过的按标记；否则有位置默认「到了」（绑了战斗、没出现的普通成员默认「不发不扣」），待定 / 待安排默认「不发不扣」
   const [state, setState] = useState<Record<string, AwardState>>(() =>
-    Object.fromEntries(people.map(p => [p.memberId, p.mark === 'absent' ? 'absent' : p.mark === 'skip' ? 'skip' : p.slotRole ? 'present' : 'skip']))
+    Object.fromEntries(people.map(p => [p.memberId, p.mark === 'absent' ? 'absent' : p.mark === 'skip' ? 'skip' : p.slotRole && !unseen(p) ? 'present' : 'skip']))
   );
   const [roles, setRoles] = useState<Record<string, string>>({});
   const [q, setQ] = useState('');
@@ -96,7 +104,8 @@ function AwardModal({ board, onClose, onDone }: { board: AdminBoard; onClose: ()
     }
   };
 
-  const setAll = (value: AwardState) => setState(Object.fromEntries(people.map(p => [p.memberId, p.slotRole ? value : state[p.memberId]])));
+  // 「全部到了」不动未见参战的人，免得一下子覆盖核对结果
+  const setAll = (value: AwardState) => setState(Object.fromEntries(people.map(p => [p.memberId, p.slotRole && !(value === 'present' && unseen(p)) ? value : state[p.memberId]])));
 
   return (
     <Modal
@@ -152,16 +161,38 @@ function AwardModal({ board, onClose, onDone }: { board: AdminBoard; onClose: ()
         <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-slate-500" />
         <input className="input pl-8" placeholder={tr('搜名字')} value={q} onChange={e => setQ(e.target.value)} />
       </div>
+      {checked && (
+        <p className="mt-2 text-xs text-slate-400">
+          {tr('已按 {0} 场绑定的战斗核对：没出现的普通成员默认「不发不扣」（黄色），BS 豁免默认「到了」；待定 / 待安排里参战了的标蓝。', checked.battles.length)}
+        </p>
+      )}
       <div className="mt-2 grid max-h-[46vh] gap-1 overflow-y-auto pr-1">
         {shown.map(p => {
           const value = state[p.memberId];
           const role = roleOf(p);
           const score = scoreFor(role);
+          const flagged = unseen(p);
+          const seenUnslotted = checked && !p.slotRole && seenOf(p) > 0;
+          const detail = checked ? seenText(checked, p.name, p.memberId) : null;
           return (
-            <div key={p.memberId} className={clsx('grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border px-2.5 py-1.5 sm:grid-cols-[minmax(0,1fr)_120px_70px_auto]', value === 'absent' ? 'border-rose-400/40 bg-rose-500/[0.08]' : value === 'skip' ? 'border-white/[0.06] opacity-70' : 'border-white/[0.08] bg-white/[0.03]')}>
+            <div
+              key={p.memberId}
+              className={clsx(
+                'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border px-2.5 py-1.5 sm:grid-cols-[minmax(0,1fr)_120px_70px_auto]',
+                value === 'absent' ? 'border-rose-400/40 bg-rose-500/[0.08]' : flagged ? 'border-amber-400/50 bg-amber-500/[0.08]' : seenUnslotted ? 'border-sky-400/50 bg-sky-500/[0.08]' : value === 'skip' ? 'border-white/[0.06] opacity-70' : 'border-white/[0.08] bg-white/[0.03]'
+              )}
+            >
               <div className="min-w-0">
-                <div className="truncate text-sm font-medium text-white">{p.name}</div>
-                <div className="text-[11px] text-slate-500">{p.where}</div>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-sm font-medium text-white">{p.name}</span>
+                  {p.bs.map(g => (
+                    <span key={g} className="chip shrink-0 bg-white/[0.08] !px-1.5 !py-0 text-[10px] text-slate-400">{bsLabel(g)}</span>
+                  ))}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {p.where}
+                  {detail && <span className={clsx('ml-2', flagged ? 'text-amber-300' : seenOf(p) ? 'text-emerald-300/80' : 'text-slate-500')}>{flagged ? tr('未见参战') : detail}</span>}
+                </div>
               </div>
               <div className="hidden sm:block">
                 {p.slotRole ? (
@@ -432,6 +463,8 @@ function EventInner() {
   const [panelTab, setPanelTab] = useState<PanelTab>('weapon');
   const [target, setTarget] = useState<{ slotId: string; side: PanelTab } | null>(null);
   const { pins, toggle: togglePin } = usePins();
+  const checkable = Boolean(board && board.event.status !== 'draft' && board.event.status !== 'cancelled');
+  const { check, reload: reloadCheck } = useCtaCheck(id, board?.event.version ?? -1, checkable);
   const positionOf = useMemo(() => new Map(board?.slots.map(s => [s.position, s]) ?? []), [board]);
 
   if (!id) return <ErrorBox error={tr('缺少场次 ID')} />;
@@ -746,6 +779,7 @@ function EventInner() {
             {ev.status === 'draft' && <p className="mt-1.5 text-xs text-slate-500">{tr('发布后才能复制 BS 链接。')}</p>}
           </section>
         )}
+        {checkable && <CtaCheckSection board={board} check={check} onChanged={() => void Promise.all([reload(), reloadCheck()])} />}
       </div>
       <div className={clsx(panelOn && 'grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_300px]')}>
       <div className="min-w-0">
@@ -884,7 +918,7 @@ function EventInner() {
 
       {editingSlot && <SlotEditModal eventId={ev.id} slot={editingSlot} names={board.itemNames} onClose={() => setEditingSlot(null)} onSaved={() => void reload()} />}
 
-      {awarding && <AwardModal board={board} onClose={() => setAwarding(false)} onDone={() => void reload()} />}
+      {awarding && <AwardModal board={board} check={check} onClose={() => setAwarding(false)} onDone={() => void reload()} />}
 
       {savingTemplate && (
         <SaveTemplateModal

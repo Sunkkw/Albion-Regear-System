@@ -579,8 +579,8 @@ router.put(
 router.delete(
   '/cta/:code/signup',
   route(async req => {
-    const { event } = await resolveCode(req.params.code);
-    return leaveEvent(event.id, req.member!.id, 'web');
+    const { event, bsGroup } = await resolveCode(req.params.code);
+    return leaveEvent(event.id, req.member!.id, 'web', bsGroup);
   })
 );
 

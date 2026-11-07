@@ -4,7 +4,7 @@ import { badRequest, forbidden, notFound } from '../http';
 import { uploadUrl } from '../lib/uploads';
 import { splitItemId } from '../lib/itemNames';
 import { resolveUnitPrice } from '../lib/regearPricing';
-import { audit, type Actor } from './audit';
+import { assertNotSelfCredit, audit, type Actor } from './audit';
 import { itemJsonPatterns, slotOfItem } from './catalog';
 import { getRegearPriceIndex } from './prices';
 import { assignMissingLockers, getLockerLayout, lockerSortKey, parseLocker } from './lockers';
@@ -910,6 +910,7 @@ export async function deliverMeal(actor: Actor, packId: string, memberId: string
 
 /** 撤销发放：冲正扣款，饭票回到「已打包」 */
 export async function undeliverMeal(actor: Actor, packId: string, memberId: string, manager = false) {
+  assertNotSelfCredit(actor, memberId); // 撤销发放 = 退钱
   await loadMyPack(actor, packId, manager);
   await walletSerial(() => prisma.$transaction(async tx => {
     const tickets = await tx.mealTicket.findMany({ where: { packId, memberId, status: 'delivered' } });

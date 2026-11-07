@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowLeft, LayoutTemplate, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Copy, LayoutTemplate, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, del, post, put, useApi } from '@/lib/api';
 import { tr } from '@/lib/i18n';
@@ -25,28 +25,30 @@ interface TemplateDetail {
   teams: Array<{ name?: string; bsGroup?: string | null; slots: Array<{ role: string; weaponId: string | null; weaponName: string | null; label?: string; note?: string; buildRef?: string | null; altWeapons?: Array<{ id: string; name: string }>; fixed?: { characterId: string; name: string; weaponId?: string | null } | null }> }>;
 }
 
-function Editor({ id, onDone }: { id: string | null; onDone: () => void }) {
+/** id = 编辑已有的；copyFrom = 新建、内容从这个模板复制 */
+function Editor({ id, copyFrom, onDone }: { id: string | null; copyFrom?: string; onDone: () => void }) {
   const toast = useToast();
   const roles = useMe().settings.roles;
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
-  const [teams, setTeams] = useState<EditTeam[] | null>(id ? null : [{ name: '', slots: [] }]);
+  const [teams, setTeams] = useState<EditTeam[] | null>(id || copyFrom ? null : [{ name: '', slots: [] }]);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
 
-  // 编辑已有模板：加载一次
+  // 编辑已有模板 / 复制模板：加载一次
   useEffect(() => {
-    if (!id) return;
-    api<TemplateDetail>(`/admin/cta/templates/${id}`)
+    const source = id ?? copyFrom;
+    if (!source) return;
+    api<TemplateDetail>(`/admin/cta/templates/${source}`)
       .then(t => {
-        setName(t.name);
+        setName(id ? t.name : tr('{0} 副本', t.name).slice(0, 40));
         setNote(t.note ?? '');
         setTeams(t.teams.map(team => ({ name: team.name ?? '', bsGroup: team.bsGroup ?? null, slots: team.slots.map(s => ({ key: newKey(), role: s.role, weaponId: s.weaponId, weaponName: s.weaponName, label: s.label ?? '', note: s.note ?? '', buildRef: s.buildRef ?? null, altWeapons: s.altWeapons ?? [], fixed: s.fixed ?? null })) })));
       })
       .catch(e => setError((e as Error).message));
-  }, [id]);
+  }, [id, copyFrom]);
   if (error) return <ErrorBox error={error} />;
   if (!teams) return <Loading />;
 
@@ -114,13 +116,16 @@ function Editor({ id, onDone }: { id: string | null; onDone: () => void }) {
 
 export default function CtaTemplatesPage() {
   const [editing, setEditing] = useState<string | null | undefined>(undefined);
+  const [copyFrom, setCopyFrom] = useState<string | undefined>(undefined);
   const { data, error, loading, reload } = useApi<{ templates: TemplateRow[] }>('/admin/cta/templates');
   if (editing !== undefined)
     return (
       <Editor
         id={editing}
+        copyFrom={copyFrom}
         onDone={() => {
           setEditing(undefined);
+          setCopyFrom(undefined);
           void reload();
         }}
       />
@@ -146,13 +151,25 @@ export default function CtaTemplatesPage() {
       {data && !data.templates.length && <Empty icon={<LayoutTemplate className="h-6 w-6" />} title={tr('还没有模板')} hint={tr('新建一个，把现在用的表格粘贴进来就行')} />}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {data?.templates.map(t => (
-          <button key={t.id} className="card p-4 text-left transition-colors hover:bg-white/[0.07]" onClick={() => setEditing(t.id)}>
-            <div className="font-semibold text-white">{t.name}</div>
-            <div className="mt-1 text-[13px] text-slate-400">
-              {tr('{0} 队 · {1} 个位置', t.teams, t.slots)}
-              {t.fixed > 0 && <span className="text-boar-300"> · {tr('固定 {0} 人', t.fixed)}</span>}
-            </div>
-          </button>
+          <div key={t.id} className="card flex items-start gap-2 p-4 transition-colors hover:bg-white/[0.07]">
+            <button className="min-w-0 flex-1 text-left" onClick={() => setEditing(t.id)}>
+              <div className="font-semibold text-white">{t.name}</div>
+              <div className="mt-1 text-[13px] text-slate-400">
+                {tr('{0} 队 · {1} 个位置', t.teams, t.slots)}
+                {t.fixed > 0 && <span className="text-boar-300"> · {tr('固定 {0} 人', t.fixed)}</span>}
+              </div>
+            </button>
+            <button
+              className="btn-ghost btn-sm shrink-0"
+              title={tr('复制成新模板')}
+              onClick={() => {
+                setCopyFrom(t.id);
+                setEditing(null);
+              }}
+            >
+              <Copy className="h-3.5 w-3.5" /> {tr('复制')}
+            </button>
+          </div>
         ))}
       </div>
     </div>

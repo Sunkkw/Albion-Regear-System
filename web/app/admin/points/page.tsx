@@ -461,7 +461,7 @@ function LedgerTab({ guild, onOpenMember, onChanged }: { guild: string; onOpenMe
                     <Delta value={e.delta} />
                   </td>
                   <td className="text-right">
-                    {e.kind !== 'reversal' && !e.reversedBy && (
+                    {e.kind !== 'reversal' && e.kind !== 'auction' && !e.reversedBy && (
                       <button className="btn-ghost btn-sm" title={tr('冲正（写一条反向流水）')} onClick={() => setReversing(e)}>
                         <Undo2 className="h-3.5 w-3.5" />
                       </button>
@@ -566,7 +566,7 @@ function MemberLedgerModal({
                   </td>
                   <td className="text-right font-mono text-slate-300">{silver(e.balanceAfter)}</td>
                   <td className="text-right">
-                    {e.kind !== 'reversal' && !e.reversedBy && (
+                    {e.kind !== 'reversal' && e.kind !== 'auction' && !e.reversedBy && (
                       <button className="btn-ghost btn-sm" title={tr('冲正')} onClick={() => setReversing(e)}>
                         <Undo2 className="h-3.5 w-3.5" />
                       </button>

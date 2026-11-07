@@ -67,6 +67,8 @@ export interface CtaBoard {
     massLocation: string | null;
     sets: string | null;
     awardedAt: string | null;
+    /** BS 位置还能不能自己报 / 改（大团锁了也行，发分后不行） */
+    bsOpen?: boolean;
     /** 只有管理视图有 */
     awardedBy?: string | null;
     award?: CtaAwardRecord | null;

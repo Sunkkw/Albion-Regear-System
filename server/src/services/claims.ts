@@ -6,7 +6,7 @@ import { formatItemLabel, splitItemId } from '../lib/itemNames';
 import { resolveItemNames } from '../lib/itemNameService';
 import { OCB_ITEMS_MAX, OCB_NOTE_MAX } from '../lib/ocbClaim';
 import { getSettings, guildNameOf, ourGuilds, type Settings } from './settings';
-import { audit, type Actor } from './audit';
+import { audit, isSelf, type Actor } from './audit';
 import { inBackground, noticeClaimsRejected, noticeClaimsReturned, noticePointsCredited } from './notify';
 import { slotOfItem } from './catalog';
 import { baseOf, getRegearPriceIndex } from './prices';
@@ -775,6 +775,8 @@ export async function editClaimItems(actor: Actor, claimId: string, edits: unkno
   }
 
   await repriceItems(items, releveled);
+  // 自己的申请可以改（标不补、改低价），但改完不能比原来值钱
+  if (isSelf(actor, claim.memberId) && claimValue(items) > claimValue(parseItems(claim.itemsJson))) throw forbidden('不能给自己加 BA币，请找其他管理');
 
   const updated = await prisma.claim.update({
     where: { id: claimId },
