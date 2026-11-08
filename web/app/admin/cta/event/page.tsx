@@ -232,6 +232,155 @@ function AwardModal({ board, check, onClose, onDone }: { board: AdminBoard; chec
   );
 }
 
+/* ------------------------------ 单独改发过的分 ------------------------------ */
+
+interface AwardClaim {
+  id: string;
+  memberId: string | null;
+  characterName: string;
+  kind: string;
+  role: string | null;
+  multiplier: number;
+  count: number;
+  score: number;
+}
+
+/**
+ * 发完分后单独改某个人：到了 / 没来 / 不发不扣（当时没发的人也能补），每条的分数也能直接改。
+ * 比如没进战报被扣了，其实来了。
+ */
+function AwardEditModal({ board, onClose, onDone }: { board: AdminBoard; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const settings = useMe().settings;
+  const [claims, setClaims] = useState<AwardClaim[] | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [roles, setRoles] = useState<Record<string, string>>({});
+  const [q, setQ] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const load = () =>
+    api<{ claims: AwardClaim[] }>(`/admin/cta/events/${board.event.id}/award/claims`)
+      .then(data => setClaims(data.claims))
+      .catch(e => toast.error(e));
+  useEffect(() => {
+    void load();
+  }, [board.event.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 报了名的人 + 有记录但已经不在表上的人
+  const people = useMemo(() => {
+    const list: Array<{ memberId: string; name: string; slotRole: string | null; where: string }> = [
+      ...board.slots.filter(s => s.taken?.memberId).map(s => ({ memberId: s.taken!.memberId!, name: s.taken!.name, slotRole: s.role as string | null, where: `${teamLabel(s.team, board.event.teams[s.team])} #${s.position}` })),
+      ...board.tentative.filter(p => p.memberId).map(p => ({ memberId: p.memberId!, name: p.name, slotRole: null, where: tr('待定') })),
+      ...board.pending.filter(p => p.memberId).map(p => ({ memberId: p.memberId!, name: p.name, slotRole: null, where: tr('待安排') })),
+    ];
+    const listed = new Set(list.map(p => p.memberId));
+    for (const c of claims ?? []) {
+      if (!c.memberId || listed.has(c.memberId)) continue;
+      listed.add(c.memberId);
+      list.push({ memberId: c.memberId, name: c.characterName, slotRole: null, where: tr('已不在表上') });
+    }
+    return list;
+  }, [board, claims]);
+
+  const run = async (key: string, fn: () => Promise<unknown>, ok: string) => {
+    setBusy(key);
+    try {
+      await fn();
+      toast.ok(ok);
+      await load();
+      onDone();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const setState = (p: (typeof people)[number], state: AwardState, role: string | null) =>
+    run(p.memberId, () => put(`/admin/cta/events/${board.event.id}/award/people/${p.memberId}`, { state, role: role ?? undefined }), tr('已改：{0}', p.name));
+  const saveScore = (claim: AwardClaim, score: number) =>
+    run(claim.id, async () => {
+      await put(`/admin/cta/events/${board.event.id}/award/claims/${claim.id}`, { score });
+      setDrafts(({ [claim.id]: _, ...rest }) => rest);
+    }, tr('已改分：{0} {1} → {2}', claim.characterName, claim.score, score));
+
+  const shown = people.filter(p => !q.trim() || p.name.toLowerCase().includes(q.trim().toLowerCase()));
+  return (
+    <Modal open wide onClose={onClose} title={tr('改分：{0}', board.event.title)} footer={<button className="btn-ghost" onClick={onClose}>{tr('关闭')}</button>}>
+      <p className="mb-2 text-xs text-slate-400">{tr('单独改这场某个人：到了 = 加分，没来 = 扣分，不发不扣 = 删掉这个人这场的记录；当时没发的人改成到了 / 没来会按这场的类型补发。分数也可以直接改。')}</p>
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-slate-500" />
+        <input className="input pl-8" placeholder={tr('搜名字')} value={q} onChange={e => setQ(e.target.value)} />
+      </div>
+      {!claims ? (
+        <Loading />
+      ) : (
+        <div className="mt-2 grid max-h-[56vh] gap-1 overflow-y-auto pr-1">
+          {shown.map(p => {
+            const mine = claims.filter(c => c.memberId === p.memberId);
+            const value: AwardState = !mine.length ? 'skip' : mine.some(c => c.score < 0) ? 'absent' : 'present';
+            const role = p.slotRole ?? roles[p.memberId] ?? mine[0]?.role ?? null;
+            const needsRole = !mine.length && !p.slotRole;
+            return (
+              <div key={p.memberId} className={clsx('rounded-lg border px-2.5 py-1.5', value === 'absent' ? 'border-rose-400/40 bg-rose-500/[0.08]' : value === 'skip' ? 'border-white/[0.06]' : 'border-white/[0.08] bg-white/[0.03]')}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-white">{p.name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {p.where}
+                      {role && ` · ${roleLabel(role)}`}
+                    </div>
+                  </div>
+                  {needsRole && (
+                    <Select className="input w-auto py-1 text-xs" value={roles[p.memberId] ?? ''} onChange={e => setRoles({ ...roles, [p.memberId]: e.target.value })}>
+                      <option value="">{tr('选职责')}</option>
+                      {settings.roles.map(r => (
+                        <option key={r} value={r}>{roleLabel(r)}</option>
+                      ))}
+                    </Select>
+                  )}
+                  <div className="inline-flex rounded-lg border border-white/[0.1] p-0.5">
+                    {(['present', 'absent', 'skip'] as const).map(option => (
+                      <button
+                        key={option}
+                        disabled={busy !== null || option === value || (needsRole && option !== 'skip' && !role)}
+                        title={needsRole && option !== 'skip' && !role ? tr('先选职责') : undefined}
+                        onClick={() => void setState(p, option, role)}
+                        className={clsx(
+                          'rounded-md px-2 py-0.5 text-xs font-medium disabled:cursor-default',
+                          value === option ? (option === 'present' ? 'bg-emerald-500/25 text-emerald-200' : option === 'absent' ? 'bg-rose-500/25 text-rose-200' : 'bg-white/[0.14] text-white') : 'text-slate-400 hover:text-white disabled:opacity-40 disabled:hover:text-slate-400'
+                        )}
+                      >
+                        {busy === p.memberId && option !== value ? <Spinner /> : option === 'present' ? tr('到了') : option === 'absent' ? tr('没来') : tr('不发不扣')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {mine.map(c => {
+                  const draft = drafts[c.id];
+                  const text = draft ?? String(c.score);
+                  const parsed = Number(text);
+                  const dirty = draft !== undefined && text.trim() !== '' && Number.isFinite(parsed) && parsed !== c.score;
+                  return (
+                    <div key={c.id} className="mt-1 flex items-center justify-end gap-1.5">
+                      <span className="mr-auto text-[11px] text-slate-500">
+                        {c.kind}×{c.count} · ×{c.multiplier}
+                      </span>
+                      <input className={clsx('input w-24 py-1 text-right font-mono text-sm', c.score < 0 ? 'text-rose-300' : 'text-emerald-300')} type="number" step="0.01" value={text} onChange={e => setDrafts({ ...drafts, [c.id]: e.target.value })} />
+                      <button className="btn-primary btn-sm" disabled={!dirty || busy !== null} onClick={() => void saveScore(c, Math.round(parsed * 100) / 100)}>
+                        {busy === c.id && <Spinner />} {tr('保存')}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+          {shown.length === 0 && <div className="py-6 text-center text-sm text-slate-500">{tr('没有发分记录')}</div>}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 /* ------------------------------ 弹窗 ------------------------------ */
 
 function InfoModal({ board, onClose, onSaved }: { board: AdminBoard; onClose: () => void; onSaved: () => void }) {
@@ -458,6 +607,7 @@ function EventInner() {
   const [confirm, setConfirm] = useState<null | 'end' | 'cancel' | 'regenerate' | 'undoAward'>(null);
   const [regenBs, setRegenBs] = useState<string | null>(null);
   const [awarding, setAwarding] = useState(false);
+  const [editingAward, setEditingAward] = useState(false);
   const [slotsDraft, setSlotsDraft] = useState<EditTeam[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [panelTab, setPanelTab] = useState<PanelTab>('weapon');
@@ -698,6 +848,11 @@ function EventInner() {
               </button>
             )}
             {ev.awardedAt && (
+              <button className="btn-ghost" onClick={() => setEditingAward(true)}>
+                <Pencil className="h-4 w-4" /> {tr('改分')}
+              </button>
+            )}
+            {ev.awardedAt && (
               <button className="btn-ghost" onClick={() => setConfirm('undoAward')}>
                 <Undo2 className="h-4 w-4" /> {tr('撤销发分')}
               </button>
@@ -705,7 +860,7 @@ function EventInner() {
             <a className="btn-ghost" href={`/api/admin/cta/events/${ev.id}/export.xlsx`} download>
               <Download className="h-4 w-4" /> {tr('导出 Excel')}
             </a>
-            {active && (
+            {(active || ev.status === 'cancelled') && (
               <button className="btn-ghost" onClick={() => setConfirm('end')}>
                 <Square className="h-4 w-4" /> {tr('结束')}
               </button>
@@ -917,6 +1072,8 @@ function EventInner() {
       )}
 
       {editingSlot && <SlotEditModal eventId={ev.id} slot={editingSlot} names={board.itemNames} onClose={() => setEditingSlot(null)} onSaved={() => void reload()} />}
+
+      {editingAward && <AwardEditModal board={board} onClose={() => setEditingAward(false)} onDone={() => void reload()} />}
 
       {awarding && <AwardModal board={board} check={check} onClose={() => setAwarding(false)} onDone={() => void reload()} />}
 

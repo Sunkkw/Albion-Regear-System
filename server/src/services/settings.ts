@@ -168,6 +168,9 @@ export interface BattleReportSettings {
   bigOnlyDefault: boolean;
 }
 
+/** 辅助里单独算的树人 / 恶魔位置（默认 1.4 倍出勤分） */
+export const TREE_DEMON_ROLE = 'Rootbound/Demon';
+
 export const DEFAULT_SETTINGS: Settings = {
   albionGuildId: process.env.ALBION_GUILD_ID?.trim() || '3yzeVgC0RsiYcsZJ8iF2hg',
   albionGuildName: 'Boar Army',
@@ -186,9 +189,9 @@ export const DEFAULT_SETTINGS: Settings = {
   awakenedWeaponPrice: 3_000_000,
   slots: ['MainHand', 'OffHand', 'Head', 'Armor', 'Shoes'],
   claimWindowHours: 72,
-  roles: ['Tank', 'DPS', 'Support', 'Healer', 'BM', 'Looter'],
-  roleMultipliers: { DPS: 1.0, Healer: 1.2, Support: 1.3, Tank: 1.2, BM: 1.1, Looter: 1.0 },
-  roleNamesZh: {},
+  roles: ['Tank', 'DPS', 'Support', TREE_DEMON_ROLE, 'Healer', 'BM', 'Looter'],
+  roleMultipliers: { DPS: 1.0, Healer: 1.2, Support: 1.3, [TREE_DEMON_ROLE]: 1.4, Tank: 1.2, BM: 1.1, Looter: 1.0 },
+  roleNamesZh: { [TREE_DEMON_ROLE]: '辅助(树人/恶魔)' },
   attendanceTypes: [
     { name: 'ZVZ', score: 10 },
     { name: '约架', score: 5 },
@@ -279,6 +282,29 @@ export async function getSettings(): Promise<Settings> {
 
   cache = { at: Date.now(), value };
   return value;
+}
+
+/**
+ * 老设置的职责列表里补上树人 / 恶魔（排在 Support 后面）：启动时跑一次，记个标记，
+ * 之后管理员在设置里删掉也不会再加回来。倍率 / 中文名走默认值（对象设置会和默认合并）。
+ */
+export async function migrateTreeDemonRole() {
+  const flag = 'migration.treeDemonRole';
+  if (await prisma.setting.findUnique({ where: { key: flag } })) return { added: false };
+  const row = await prisma.setting.findUnique({ where: { key: 'roles' } });
+  let added = false;
+  if (row) {
+    const roles = JSON.parse(row.value) as string[];
+    if (Array.isArray(roles) && !roles.includes(TREE_DEMON_ROLE)) {
+      const at = roles.indexOf('Support');
+      roles.splice(at < 0 ? roles.length : at + 1, 0, TREE_DEMON_ROLE);
+      await prisma.setting.update({ where: { key: 'roles' }, data: { value: JSON.stringify(roles), updatedBy: 'system' } });
+      added = true;
+    }
+  }
+  await prisma.setting.create({ data: { key: flag, value: 'true', updatedBy: 'system' } });
+  invalidateSettingsCache();
+  return { added };
 }
 
 export function invalidateSettingsCache(): void {

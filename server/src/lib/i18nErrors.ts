@@ -515,6 +515,8 @@ const ERRORS: ErrorTable = {
   '名单里有重复的人': 'The list has duplicates',
   '请给「{0}」选职责': 'Choose a role for "{0}"',
   '这场还没发过出勤分': 'Attendance hasn\'t been awarded for this event',
+  '分数必须是 -10000 到 10000 之间的数字': 'Score must be a number from -10000 to 10000',
+  '这场没有这条发分记录': 'No such award record for this event',
   '指挥': 'Caller',
   '集合点': 'Mass location',
   '套数': 'Sets',

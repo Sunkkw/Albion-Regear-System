@@ -33,6 +33,7 @@ const ROLE_COLOR: Record<string, [string, string]> = {
   Tank: ['FF0369A1', 'FFE0F2FE'],
   DPS: ['FFBE123C', 'FFFFE4E6'],
   Support: ['FF6D28D9', 'FFEDE9FE'],
+  'Rootbound/Demon': ['FFA21CAF', 'FFFAE8FF'],
   Healer: ['FF047857', 'FFD1FAE5'],
   BM: ['FFB45309', 'FFFEF3C7'],
   Looter: ['FF475569', 'FFF1F5F9'],

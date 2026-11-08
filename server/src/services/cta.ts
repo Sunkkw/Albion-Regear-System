@@ -10,7 +10,7 @@ import { audit, type Actor } from './audit';
 import { claimScore, multiplierFor } from './attendanceClaims';
 import { BUILD_SLOTS, defaultBuildsForWeapons, parseSlots, type BuildSlots } from './builds';
 import { itemLabels } from './claims';
-import { BS_TAG_PREFIX, getSettings } from './settings';
+import { BS_TAG_PREFIX, getSettings, TREE_DEMON_ROLE, type AttendanceType, type Settings } from './settings';
 
 /**
  * CTA / Mass 报名（方案见 PLAN-20261026-CTA报名.md）。
@@ -425,6 +425,7 @@ export function matchRole(text: string, roles: string[]): { role: string; label:
     [/battle\s*mount|mount|戰座|战座|坐骑|坐騎|\bbm\b|마운트/, 'BM'],
     [/loot|拾取|루터/, 'Looter'],
     [/heal|奶|治疗|治療|힐/, 'Healer'],
+    [/rootbound\s*\/\s*demon|tree\s*\/\s*demon|树人|樹人/, TREE_DEMON_ROLE],
     [/support|輔助|辅助|서포/, 'Support'],
     [/tank|坦|탱/, 'Tank'],
     [/dps|输出|輸出|딜/, 'DPS'],
@@ -813,7 +814,8 @@ const TRANSITIONS: Record<string, { from: CtaStatus[]; to: CtaStatus; action: st
   publish: { from: ['draft'], to: 'open', action: 'cta.event_publish' },
   lock: { from: ['open'], to: 'locked', action: 'cta.event_lock' },
   unlock: { from: ['locked'], to: 'open', action: 'cta.event_unlock' },
-  end: { from: ['open', 'locked'], to: 'ended', action: 'cta.event_end' },
+  // 取消了的也能改成结束（其实打了，要发分）
+  end: { from: ['open', 'locked', 'cancelled'], to: 'ended', action: 'cta.event_end' },
   cancel: { from: ['draft', 'open', 'locked'], to: 'cancelled', action: 'cta.event_cancel' },
 };
 
@@ -1414,6 +1416,40 @@ export interface AwardRecord {
 
 const floorMinute = (date: Date) => new Date(Math.floor(date.getTime() / 60_000) * 60_000);
 
+/** 一键发分 / 单独补发写的一条记录：没来 = 同样分数的负分 */
+function awardRow(
+  actor: Actor,
+  event: CtaEvent,
+  signup: Pick<CtaSignup, 'memberId' | 'characterId' | 'characterName'>,
+  role: string,
+  type: AttendanceType,
+  count: number,
+  present: boolean,
+  settings: Settings,
+  now: Date
+) {
+  const multiplier = multiplierFor(type, role, settings);
+  const score = claimScore(type.score, multiplier, count);
+  return {
+    memberId: signup.memberId,
+    characterId: signup.characterId,
+    characterName: signup.characterName,
+    kind: type.name,
+    role,
+    multiplier,
+    count,
+    score: present ? score : -score,
+    eventTime: floorMinute(event.startTime),
+    note: awardNote(event, present),
+    status: 'approved',
+    reviewedBy: actor.name,
+    reviewedAt: now,
+    ctaEventId: event.id,
+  };
+}
+
+const awardNote = (event: Pick<CtaEvent, 'title'>, present: boolean) => `CTA：${event.title}${present ? '' : '（没来，扣分）'}`.slice(0, 300);
+
 /**
  * 给这场报名的人发出勤分：每人每个类型写一条已批准的出勤申请。
  * 分数 = 类型分数 × 次数 × 位置职责倍率（类型勾了「固定 1 倍」就不乘）；没来的人写同样分数的负分。
@@ -1456,30 +1492,8 @@ export async function awardAttendance(
     return { signup, role, present: (raw as { present?: unknown })?.present !== false };
   });
 
-  const eventTime = floorMinute(event.startTime);
   const now = new Date();
-  const rows = people.flatMap(p =>
-    types.map(({ type, count }) => {
-      const multiplier = multiplierFor(type, p.role, settings);
-      const score = claimScore(type.score, multiplier, count);
-      return {
-        memberId: p.signup.memberId,
-        characterId: p.signup.characterId,
-        characterName: p.signup.characterName,
-        kind: type.name,
-        role: p.role,
-        multiplier,
-        count,
-        score: p.present ? score : -score,
-        eventTime,
-        note: `CTA：${event.title}${p.present ? '' : '（没来，扣分）'}`.slice(0, 300),
-        status: 'approved',
-        reviewedBy: actor.name,
-        reviewedAt: now,
-        ctaEventId: eventId,
-      };
-    })
-  );
+  const rows = people.flatMap(p => types.map(({ type, count }) => awardRow(actor, event, p.signup, p.role, type, count, p.present, settings, now)));
   const record: AwardRecord = { types: types.map(t => ({ name: t.type.name, count: t.count })), present: people.filter(p => p.present).length, absent: people.filter(p => !p.present).length };
   await serial(() =>
     prisma.$transaction(async tx => {
@@ -1508,4 +1522,96 @@ export async function undoAward(actor: Actor, eventId: string) {
   );
   await audit(actor, 'cta.award_undo', eventId, { title: event.title, removed });
   return { ok: true, removed };
+}
+
+/** 这场一键发分写的记录（按人排），给「改分」用 */
+export async function awardClaims(eventId: string) {
+  await loadEvent(eventId);
+  const claims = await prisma.attendanceClaim.findMany({ where: { ctaEventId: eventId }, orderBy: [{ characterName: 'asc' }, { kind: 'asc' }] });
+  return {
+    claims: claims.map(c => ({ id: c.id, memberId: c.memberId, characterName: c.characterName, kind: c.kind, role: c.role, multiplier: c.multiplier, count: c.count, score: c.score })),
+  };
+}
+
+/** 改了某个人的发分之后重算这场的到 / 没到人数：一个人这场有一条负分就算没到，没有记录的不算 */
+async function recountAward(tx: Prisma.TransactionClient, event: CtaEvent) {
+  const rows = await tx.attendanceClaim.findMany({ where: { ctaEventId: event.id }, select: { characterId: true, score: true } });
+  const absentOf = new Map<string, boolean>();
+  for (const row of rows) absentOf.set(row.characterId, (absentOf.get(row.characterId) ?? false) || row.score < 0);
+  const old = event.awardJson ? (JSON.parse(event.awardJson) as AwardRecord) : { types: [], present: 0, absent: 0 };
+  const absent = [...absentOf.values()].filter(Boolean).length;
+  const record: AwardRecord = { ...old, present: absentOf.size - absent, absent };
+  await tx.ctaEvent.update({ where: { id: event.id }, data: { awardJson: JSON.stringify(record) } });
+  return record;
+}
+
+const AWARD_STATES = ['present', 'absent', 'skip'] as const;
+
+/**
+ * 发完分之后单独改某个人：present = 加分、absent = 扣分、skip = 不加不扣（删掉这个人这场的记录）。
+ * 已经有记录的按原来的分数换正负号（单独改过的分保留）；没有记录的（当时不发不扣）按这场发分的类型 × 次数补发，
+ * 没有位置的人要选职责。
+ */
+export async function setAwardPerson(actor: Actor, eventId: string, memberId: string, input: { state?: unknown; role?: unknown }) {
+  const event = await loadEvent(eventId);
+  if (!event.awardedAt) throw badRequest('这场还没发过出勤分');
+  const state = String(input.state ?? '') as (typeof AWARD_STATES)[number];
+  if (!AWARD_STATES.includes(state)) throw badRequest('不支持的操作');
+  const settings = await getSettings();
+  const record = await serial(() =>
+    prisma.$transaction(async tx => {
+      const existing = await tx.attendanceClaim.findMany({ where: { ctaEventId: eventId, memberId } });
+      if (state === 'skip') {
+        await tx.attendanceClaim.deleteMany({ where: { ctaEventId: eventId, memberId } });
+      } else if (existing.length) {
+        for (const claim of existing) {
+          const score = state === 'present' ? Math.abs(claim.score) : -Math.abs(claim.score);
+          await tx.attendanceClaim.update({ where: { id: claim.id }, data: { score, note: awardNote(event, state === 'present'), reviewedBy: actor.name, reviewedAt: new Date() } });
+        }
+      } else {
+        const signup = await tx.ctaSignup.findUnique({ where: { eventId_memberId: { eventId, memberId } }, include: { slot: true } });
+        if (!signup) throw badRequest('名单里有人没报这场');
+        const role = signup.slot?.role ?? String(input.role ?? '');
+        if (!settings.roles.includes(role)) throw badRequest(`请给「${signup.characterName}」选职责`);
+        const award = JSON.parse(event.awardJson ?? '{"types":[]}') as AwardRecord;
+        const now = new Date();
+        const rows = award.types.map(t => {
+          const type = settings.attendanceTypes.find(x => x.name === t.name);
+          if (!type) throw badRequest(`没有这个出勤类型：${t.name}`);
+          return awardRow(actor, event, signup, role, type, t.count, state === 'present', settings, now);
+        });
+        if (!rows.length) throw badRequest('请选择出勤类型');
+        await tx.attendanceClaim.createMany({ data: rows });
+      }
+      return recountAward(tx, event);
+    })
+  );
+  await audit(actor, 'cta.award_person', eventId, { title: event.title, memberId, state });
+  return { ok: true, ...record };
+}
+
+/**
+ * 单独改这场某个人某条发分的分数（比如没进战报被扣了分，其实来了）。
+ * 正数 = 加分、负数 = 扣分（算缺勤）；备注跟着改，这场的到 / 没到人数重算。
+ */
+export async function adjustAwardClaim(actor: Actor, eventId: string, claimId: string, input: { score?: unknown }) {
+  const event = await loadEvent(eventId);
+  if (!event.awardedAt) throw badRequest('这场还没发过出勤分');
+  const raw = Number(input.score);
+  if (input.score === '' || input.score === null || !Number.isFinite(raw) || Math.abs(raw) > 10_000) throw badRequest('分数必须是 -10000 到 10000 之间的数字');
+  const score = Math.round(raw * 100) / 100;
+  const result = await serial(() =>
+    prisma.$transaction(async tx => {
+      const claim = await tx.attendanceClaim.findFirst({ where: { id: claimId, ctaEventId: eventId } });
+      if (!claim) throw notFound('这场没有这条发分记录');
+      await tx.attendanceClaim.update({
+        where: { id: claim.id },
+        data: { score, note: awardNote(event, score >= 0), reviewedBy: actor.name, reviewedAt: new Date() },
+      });
+      const record = await recountAward(tx, event);
+      return { claim, record };
+    })
+  );
+  await audit(actor, 'cta.award_adjust', eventId, { title: event.title, name: result.claim.characterName, kind: result.claim.kind, from: result.claim.score, to: score });
+  return { ok: true, score, ...result.record };
 }

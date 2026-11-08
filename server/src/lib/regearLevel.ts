@@ -136,6 +136,12 @@ export function regearTierForTags(sets: readonly RegearRuleSet[], tags: readonly
   return ruleSetForTags(sets, tags).key;
 }
 
+/** 树人 / 恶魔在规则表里没单独一列时按 Support 补 */
+export function roleRule(rules: RegearRuleSet, role: string | null | undefined): RoleRule | undefined {
+  if (!role) return undefined;
+  return rules.roles[role] ?? (role === 'Rootbound/Demon' ? rules.roles.Support : undefined);
+}
+
 /** 这件装备的单件例外（指定职责的优先于全职责的） */
 export function itemRuleFor(rules: RegearRuleSet, role: string | null | undefined, itemId: string | undefined): ItemRule | null {
   if (!itemId || !rules.items.length) return null;
@@ -151,7 +157,7 @@ export function slotLimit(rules: RegearRuleSet, role: string | null | undefined,
   const special = itemRuleFor(rules, role, itemId);
   if (special) return special.max;
   if (base === 'Cape') return rules.cape;
-  const roleRules = role ? rules.roles[role] : undefined;
+  const roleRules = roleRule(rules, role);
   if (!roleRules) return rules.flat;
   if (base === 'OffHand') return (roleRules.OffHand ?? roleRules.MainHand).max;
   return RULE_SLOT_SET.has(base) ? roleRules[base as RuleSlot].max : rules.flat;
@@ -163,7 +169,7 @@ export function slotRequirement(rules: RegearRuleSet, role: string | null | unde
   if (!LEVEL_SLOTS.has(base)) return null;
   const special = itemRuleFor(rules, role, itemId);
   if (special) return special.min;
-  const roleRules = role ? rules.roles[role] : undefined;
+  const roleRules = roleRule(rules, role);
   if (roleRules && base === 'OffHand') return (roleRules.OffHand ?? roleRules.MainHand).min;
   return roleRules && RULE_SLOT_SET.has(base) ? roleRules[base as RuleSlot].min : null;
 }
@@ -175,7 +181,7 @@ export function isAwakenedWeapon(slot: string, awakened: boolean | undefined): b
 
 /** 这套规则里这个职责能不能按觉醒武器补 */
 export function awakenedAllowed(rules: RegearRuleSet, role: string | null | undefined): boolean {
-  return Boolean(role && rules.roles[role]?.awakened);
+  return Boolean(roleRule(rules, role)?.awakened);
 }
 
 /** 物品的等效阶；不是 T 开头的物品返回 null */

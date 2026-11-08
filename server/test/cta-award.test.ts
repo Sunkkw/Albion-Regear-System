@@ -251,3 +251,78 @@ test('CTA：战座进武器库（每种最高级）、卡片报 BM 按战座种�
   const mine = await prisma.ctaSignup.findFirstOrThrow({ where: { eventId: id, memberId: m.id }, include: { slot: true } });
   assert.equal(mine.slot?.position, 4);
 });
+
+test('CTA：取消了的可以改成结束、发完分单独改某个人的分、树人 / 恶魔 1.4 倍', async () => {
+  const { default: prisma } = await import('../src/db');
+  const cta = await import('../src/services/cta');
+  const settings = await import('../src/services/settings');
+
+  // 老设置里存的职责列表没有树人 / 恶魔：迁移补在 Support 后面，只跑一次
+  await prisma.setting.upsert({ where: { key: 'roles' }, update: { value: JSON.stringify(['Tank', 'DPS', 'Support', 'Healer']) }, create: { key: 'roles', value: JSON.stringify(['Tank', 'DPS', 'Support', 'Healer']) } });
+  settings.invalidateSettingsCache();
+  assert.deepEqual(await settings.migrateTreeDemonRole(), { added: true });
+  let s = await settings.getSettings();
+  assert.deepEqual(s.roles, ['Tank', 'DPS', 'Support', 'Rootbound/Demon', 'Healer']);
+  assert.equal(s.roleMultipliers['Rootbound/Demon'], 1.4);
+  await settings.updateSettings({ roles: ['Tank', 'DPS', 'Support', 'Healer'] }, 'admin-1');
+  assert.deepEqual(await settings.migrateTreeDemonRole(), { added: false }, '删掉之后不再加回来');
+  await settings.updateSettings({ roles: ['Tank', 'DPS', 'Support', 'Rootbound/Demon', 'Healer', 'BM', 'Looter'] }, 'admin-1');
+  assert.deepEqual(cta.matchRole('树人', (s = await settings.getSettings()).roles), { role: 'Rootbound/Demon', label: '' });
+
+  const m1 = await prisma.member.create({ data: { displayName: 'T1' } });
+  await prisma.character.create({ data: { id: 'tree-1', name: 'TreeGuy', memberId: m1.id } });
+  const m2 = await prisma.member.create({ data: { displayName: 'T2' } });
+  await prisma.character.create({ data: { id: 'tree-2', name: 'Missing', memberId: m2.id } });
+  const { id } = await cta.createEvent(admin, {
+    title: '取消又打了',
+    startTime: new Date(Date.now() - 3600_000).toISOString(),
+    teams: [{ slots: [{ role: 'Rootbound/Demon', weaponId: '2H_NATURESTAFF_KEEPER' }, { role: 'Support', weaponId: '2H_ARCANESTAFF' }] }],
+  });
+  await cta.setEventStatus(admin, id, 'publish');
+  const board = await cta.getBoard(await prisma.ctaEvent.findUniqueOrThrow({ where: { id } }), { admin: true });
+  await cta.adminAssign(admin, id, { memberId: m1.id, slotId: board.slots[0].id });
+  await cta.adminAssign(admin, id, { memberId: m2.id, slotId: board.slots[1].id });
+  await cta.setEventStatus(admin, id, 'cancel');
+  await assert.rejects(cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ' }], people: [{ memberId: m1.id }] }), /锁定或结束后/);
+  await cta.setEventStatus(admin, id, 'end');
+  assert.equal((await prisma.ctaEvent.findUniqueOrThrow({ where: { id } })).status, 'ended');
+
+  await cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ' }], people: [{ memberId: m1.id }, { memberId: m2.id, present: false }] });
+  const { claims } = await cta.awardClaims(id);
+  const tree = claims.find(c => c.characterName === 'TreeGuy')!;
+  const missing = claims.find(c => c.characterName === 'Missing')!;
+  assert.equal(tree.score, 14, '树人 1.4 倍');
+  assert.equal(missing.score, -13);
+
+  // 没进战报被扣了：改成加分，备注和到 / 没到人数跟着改
+  await assert.rejects(cta.adjustAwardClaim(admin, id, missing.id, { score: 'x' }), /分数必须是/);
+  await assert.rejects(cta.adjustAwardClaim(admin, id, 'nope', { score: 1 }), /没有这条发分记录/);
+  const adjusted = await cta.adjustAwardClaim(admin, id, missing.id, { score: 13 });
+  assert.equal(adjusted.present, 2);
+  assert.equal(adjusted.absent, 0);
+  const row = await prisma.attendanceClaim.findUniqueOrThrow({ where: { id: missing.id } });
+  assert.equal(row.score, 13);
+  assert.equal(row.note, 'CTA：取消又打了');
+  const award = JSON.parse((await prisma.ctaEvent.findUniqueOrThrow({ where: { id } })).awardJson!);
+  assert.deepEqual(award, { types: [{ name: 'ZVZ', count: 1 }], present: 2, absent: 0 });
+
+  // 一个人：改成没来（保留改过的分换符号）→ 不发不扣（删记录）→ 补发
+  let r = await cta.setAwardPerson(admin, id, m2.id, { state: 'absent' });
+  assert.deepEqual([r.present, r.absent], [1, 1]);
+  assert.equal((await prisma.attendanceClaim.findUniqueOrThrow({ where: { id: missing.id } })).score, -13);
+  r = await cta.setAwardPerson(admin, id, m2.id, { state: 'skip' });
+  assert.deepEqual([r.present, r.absent], [1, 0]);
+  assert.equal(await prisma.attendanceClaim.count({ where: { ctaEventId: id, memberId: m2.id } }), 0);
+  r = await cta.setAwardPerson(admin, id, m2.id, { state: 'present' });
+  assert.deepEqual([r.present, r.absent], [2, 0]);
+  const redo = await prisma.attendanceClaim.findMany({ where: { ctaEventId: id, memberId: m2.id } });
+  assert.deepEqual(redo.map(c => [c.kind, c.role, c.score]), [['ZVZ', 'Support', 13]], '按这场的类型 × 位置补发');
+  await assert.rejects(cta.setAwardPerson(admin, id, m2.id, { state: 'bad' }), /不支持/);
+  // 待定的人（没位置）补发要选职责
+  const m3 = await prisma.member.create({ data: { displayName: 'T3' } });
+  await prisma.character.create({ data: { id: 'tree-3', name: 'Late', memberId: m3.id } });
+  await prisma.ctaSignup.create({ data: { eventId: id, memberId: m3.id, characterId: 'tree-3', characterName: 'Late', tentative: true } });
+  await assert.rejects(cta.setAwardPerson(admin, id, m3.id, { state: 'present' }), /选职责/);
+  await cta.setAwardPerson(admin, id, m3.id, { state: 'present', role: 'Rootbound/Demon' });
+  assert.equal((await prisma.attendanceClaim.findFirstOrThrow({ where: { ctaEventId: id, memberId: m3.id } })).score, 14);
+});

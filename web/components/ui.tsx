@@ -234,6 +234,7 @@ const ROLE_STYLES: Record<string, string> = {
   Tank: 'bg-sky-500/15 text-sky-300 ring-sky-500/40',
   DPS: 'bg-rose-500/15 text-rose-300 ring-rose-500/40',
   Support: 'bg-violet-500/15 text-violet-300 ring-violet-500/40',
+  'Rootbound/Demon': 'bg-fuchsia-500/15 text-fuchsia-300 ring-fuchsia-500/40',
   Healer: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/40',
   BM: 'bg-amber-500/15 text-amber-300 ring-amber-500/40',
   Looter: 'bg-slate-500/20 text-slate-300 ring-slate-500/40',

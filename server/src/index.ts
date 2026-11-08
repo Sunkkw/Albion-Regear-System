@@ -12,6 +12,7 @@ import { reapplyRulesToOpenClaims } from './services/claims';
 import { getRuleSets } from './services/regearRules';
 import { lockDueEvents, migrateCtaLabels } from './services/cta';
 import { settleDueAuctions } from './services/auctions';
+import { migrateTreeDemonRole } from './services/settings';
 
 fs.mkdirSync(config.uploadsDir, { recursive: true });
 fs.mkdirSync(config.iconCacheDir, { recursive: true });
@@ -34,6 +35,7 @@ void initDb()
     startScheduler();
     void sweepUploadTmp(0);
     void migrateLegacyMealTickets().catch(error => console.warn('[meal] 旧饭票迁移失败:', (error as Error).message));
+    void migrateTreeDemonRole().catch(error => console.warn('[settings] 加树人 / 恶魔职责失败:', (error as Error).message));
     void migrateCtaLabels().catch(error => console.warn('[cta] 标签并进备注失败:', (error as Error).message));
     void seedFeedbackCategories().catch(error => console.warn('[feedback] 默认分类失败:', (error as Error).message));
     void purgeSiphonBeforeStart().catch(error => console.warn('[siphon] 清除旧记录失败:', (error as Error).message));

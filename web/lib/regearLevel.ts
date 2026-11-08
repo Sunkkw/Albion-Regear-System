@@ -47,6 +47,12 @@ const LEVEL_SLOTS = new Set(['MainHand', 'OffHand', 'Head', 'Armor', 'Shoes', 'C
 const RULE_SLOT_SET = new Set<string>(RULE_SLOTS);
 const baseSlot = (slot: string) => slot.replace(/#\d+$/, '');
 
+/** 树人 / 恶魔在规则表里没单独一列时按 Support 补 */
+export function roleRule(rules: RegearRuleSet, role: string | null | undefined): RoleRule | undefined {
+  if (!role) return undefined;
+  return rules.roles[role] ?? (role === 'Rootbound/Demon' ? rules.roles.Support : undefined);
+}
+
 /** 去掉阶和附魔：T8_MAIN_SWORD@3 → MAIN_SWORD */
 export function itemBase(itemId: string): string {
   return itemId.replace(/@\d+$/, '').replace(/^T\d+_/, '');
@@ -65,7 +71,7 @@ export function slotLimit(rules: RegearRuleSet, role: string | null | undefined,
   const special = itemRuleFor(rules, role, itemId);
   if (special) return special.max;
   if (base === 'Cape') return rules.cape;
-  const roleRules = role ? rules.roles[role] : undefined;
+  const roleRules = roleRule(rules, role);
   if (!roleRules) return rules.flat;
   if (base === 'OffHand') return (roleRules.OffHand ?? roleRules.MainHand).max;
   return RULE_SLOT_SET.has(base) ? roleRules[base as Exclude<RuleSlot, 'OffHand'>].max : rules.flat;
@@ -76,7 +82,7 @@ export function slotRequirement(rules: RegearRuleSet, role: string | null | unde
   if (!LEVEL_SLOTS.has(base)) return null;
   const special = itemRuleFor(rules, role, itemId);
   if (special) return special.min;
-  const roleRules = role ? rules.roles[role] : undefined;
+  const roleRules = roleRule(rules, role);
   if (roleRules && base === 'OffHand') return (roleRules.OffHand ?? roleRules.MainHand).min;
   return roleRules && RULE_SLOT_SET.has(base) ? roleRules[base as Exclude<RuleSlot, 'OffHand'>].min : null;
 }
@@ -96,7 +102,7 @@ type RuleItem = { itemId: string; slot: string; awakened?: boolean };
 
 /** 高于规则（有觉醒权限的觉醒主手不算） */
 export function overRule(rules: RegearRuleSet, role: string | null | undefined, item: RuleItem): boolean {
-  if (item.awakened && baseSlot(item.slot) === 'MainHand' && role && rules.roles[role]?.awakened) return false;
+  if (item.awakened && baseSlot(item.slot) === 'MainHand' && roleRule(rules, role)?.awakened) return false;
   const limit = slotLimit(rules, role, item.slot, item.itemId);
   const level = itemLevel(item.itemId);
   return limit !== null && level !== null && level > limit;
@@ -144,7 +150,7 @@ export function tierLabel(rules: RegearRuleSet): string {
 
 /** 一个位置的规则摘要：「主手 平 9 · 头 平 8 · 甲 平 9 · 鞋 平 8 · 披风 平 7」（有单件例外再加一句） */
 export function ruleSummary(rules: RegearRuleSet, role: string): string | null {
-  const roleRules = rules.roles[role];
+  const roleRules = roleRule(rules, role);
   if (!roleRules) return null;
   const main = roleRules.awakened ? tr('4.4 觉醒（或平 {0}）', roleRules.MainHand.max) : levelText(roleRules.MainHand.max);
   const off = roleRules.OffHand && roleRules.OffHand.max !== roleRules.MainHand.max ? tr(' · 副手 {0}', levelText(roleRules.OffHand.max)) : '';

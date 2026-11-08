@@ -100,6 +100,9 @@ import {
   addSeenToPending,
   archiveTemplate,
   awardAttendance,
+  awardClaims,
+  adjustAwardClaim,
+  setAwardPerson,
   undoAward,
   createEvent,
   exportRows,
@@ -992,6 +995,9 @@ router.post('/cta/events/:id/assign', route(req => adminAssign(actorOf(req), req
 router.post('/cta/events/:id/mark', route(req => markSignup(actorOf(req), req.params.id, req.body ?? {})));
 router.post('/cta/events/:id/award', route(req => awardAttendance(actorOf(req), req.params.id, req.body ?? {})));
 router.delete('/cta/events/:id/award', route(req => undoAward(actorOf(req), req.params.id)));
+router.get('/cta/events/:id/award/claims', route(req => awardClaims(req.params.id)));
+router.put('/cta/events/:id/award/claims/:claimId', route(req => adjustAwardClaim(actorOf(req), req.params.id, req.params.claimId, req.body ?? {})));
+router.put('/cta/events/:id/award/people/:memberId', route(req => setAwardPerson(actorOf(req), req.params.id, req.params.memberId, req.body ?? {})));
 // 战报核对：绑定战斗 → 对比报名和参战名单（只是发分参考）
 router.get(
   '/cta/events/:id/battles/candidates',
