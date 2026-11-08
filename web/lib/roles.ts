@@ -11,6 +11,9 @@ export function setRoleNames(names: Record<string, string> | undefined): void {
   namesZh = names ?? {};
 }
 
+/** 英文 / 韩文界面的显示名（没列的显示原名）；和 server/src/services/settings.ts 的 ROLE_NAMES_INTL 一致 */
+const NAMES_INTL: Record<string, string> = { Demon: 'Rootbound/Demon' };
+
 export function roleLabel(role: string): string {
-  return (getLang() === 'zh' && namesZh[role]) || role;
+  return (getLang() === 'zh' ? namesZh[role] : NAMES_INTL[role]) || role;
 }

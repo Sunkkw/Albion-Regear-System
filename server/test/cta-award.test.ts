@@ -262,12 +262,19 @@ test('CTA：取消了的可以改成结束、发完分单独改某个人的分�
   settings.invalidateSettingsCache();
   assert.deepEqual(await settings.migrateTreeDemonRole(), { added: true });
   let s = await settings.getSettings();
-  assert.deepEqual(s.roles, ['Tank', 'DPS', 'Support', 'Rootbound/Demon', 'Healer']);
-  assert.equal(s.roleMultipliers['Rootbound/Demon'], 1.4);
+  assert.deepEqual(s.roles, ['Tank', 'DPS', 'Support', 'Demon', 'Healer']);
+  assert.equal(s.roleMultipliers['Demon'], 1.4);
   await settings.updateSettings({ roles: ['Tank', 'DPS', 'Support', 'Healer'] }, 'admin-1');
   assert.deepEqual(await settings.migrateTreeDemonRole(), { added: false }, '删掉之后不再加回来');
-  await settings.updateSettings({ roles: ['Tank', 'DPS', 'Support', 'Rootbound/Demon', 'Healer', 'BM', 'Looter'] }, 'admin-1');
-  assert.deepEqual(cta.matchRole('树人', (s = await settings.getSettings()).roles), { role: 'Rootbound/Demon', label: '' });
+  // 上一版加过 Rootbound/Demon、线上又早有 Demon：并成一个
+  await prisma.setting.delete({ where: { key: 'migration.demonRole' } });
+  await settings.updateSettings({ roles: ['Tank', 'Support', 'Rootbound/Demon', 'Demon', 'Healer'] }, 'admin-1');
+  assert.deepEqual(await settings.migrateTreeDemonRole(), { added: false });
+  assert.deepEqual((await settings.getSettings()).roles, ['Tank', 'Support', 'Demon', 'Healer']);
+  assert.equal(settings.roleDisplayName('Demon', 'en', await settings.getSettings()), 'Rootbound/Demon');
+  assert.equal(settings.roleDisplayName('Demon', 'zh', await settings.getSettings()), '恶魔/树人');
+  await settings.updateSettings({ roles: ['Tank', 'DPS', 'Support', 'Demon', 'Healer', 'BM', 'Looter'] }, 'admin-1');
+  assert.deepEqual(cta.matchRole('树人', (s = await settings.getSettings()).roles), { role: 'Demon', label: '' });
 
   const m1 = await prisma.member.create({ data: { displayName: 'T1' } });
   await prisma.character.create({ data: { id: 'tree-1', name: 'TreeGuy', memberId: m1.id } });
@@ -276,7 +283,7 @@ test('CTA：取消了的可以改成结束、发完分单独改某个人的分�
   const { id } = await cta.createEvent(admin, {
     title: '取消又打了',
     startTime: new Date(Date.now() - 3600_000).toISOString(),
-    teams: [{ slots: [{ role: 'Rootbound/Demon', weaponId: '2H_NATURESTAFF_KEEPER' }, { role: 'Support', weaponId: '2H_ARCANESTAFF' }] }],
+    teams: [{ slots: [{ role: 'Demon', weaponId: '2H_NATURESTAFF_KEEPER' }, { role: 'Support', weaponId: '2H_ARCANESTAFF' }] }],
   });
   await cta.setEventStatus(admin, id, 'publish');
   const board = await cta.getBoard(await prisma.ctaEvent.findUniqueOrThrow({ where: { id } }), { admin: true });
@@ -323,6 +330,6 @@ test('CTA：取消了的可以改成结束、发完分单独改某个人的分�
   await prisma.character.create({ data: { id: 'tree-3', name: 'Late', memberId: m3.id } });
   await prisma.ctaSignup.create({ data: { eventId: id, memberId: m3.id, characterId: 'tree-3', characterName: 'Late', tentative: true } });
   await assert.rejects(cta.setAwardPerson(admin, id, m3.id, { state: 'present' }), /选职责/);
-  await cta.setAwardPerson(admin, id, m3.id, { state: 'present', role: 'Rootbound/Demon' });
+  await cta.setAwardPerson(admin, id, m3.id, { state: 'present', role: 'Demon' });
   assert.equal((await prisma.attendanceClaim.findFirstOrThrow({ where: { ctaEventId: id, memberId: m3.id } })).score, 14);
 });

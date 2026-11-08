@@ -6,7 +6,7 @@ import { withLang, type Lang } from '../lib/lang';
 import { getIcon } from './catalog';
 import { BS_FILL, getBoard } from './cta';
 import { teamName } from './ctaBot';
-import { getSettings } from './settings';
+import { getSettings, roleDisplayName } from './settings';
 
 /**
  * CTA 报名表导出成 Excel（.xlsx）。工作表：
@@ -33,7 +33,7 @@ const ROLE_COLOR: Record<string, [string, string]> = {
   Tank: ['FF0369A1', 'FFE0F2FE'],
   DPS: ['FFBE123C', 'FFFFE4E6'],
   Support: ['FF6D28D9', 'FFEDE9FE'],
-  'Rootbound/Demon': ['FFA21CAF', 'FFFAE8FF'],
+  'Demon': ['FFA21CAF', 'FFFAE8FF'],
   Healer: ['FF047857', 'FFD1FAE5'],
   BM: ['FFB45309', 'FFFEF3C7'],
   Looter: ['FF475569', 'FFF1F5F9'],
@@ -51,7 +51,7 @@ export async function exportWorkbook(eventId: string, lang: Lang): Promise<{ fil
   const board = await withLang(lang, () => getBoard(event, { admin: true }));
   const settings = await getSettings();
   const L = LABELS[lang];
-  const roleName = (role: string) => (lang === 'zh' && settings.roleNamesZh?.[role]) || role;
+  const roleName = (role: string) => roleDisplayName(role, lang, settings);
   const teamCount = board.event.teams.length;
   const teamLabel = (t: number) => teamName(t, board.event.teams[t], lang);
   const bsLabel = (group: string) => (group === BS_FILL ? L.bsAll : `${group} BS`);

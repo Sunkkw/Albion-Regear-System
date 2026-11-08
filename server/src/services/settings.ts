@@ -168,8 +168,16 @@ export interface BattleReportSettings {
   bigOnlyDefault: boolean;
 }
 
-/** 辅助里单独算的树人 / 恶魔位置（默认 1.4 倍出勤分） */
-export const TREE_DEMON_ROLE = 'Rootbound/Demon';
+/** 辅助里单独算的树人 / 恶魔位置（默认 1.4 倍出勤分）；线上管理员早就建过这个职责，键沿用 Demon */
+export const TREE_DEMON_ROLE = 'Demon';
+
+/** 英文 / 韩文界面的职责显示名（没列的显示原名）；和 web/lib/roles.ts 一致 */
+export const ROLE_NAMES_INTL: Record<string, string> = { [TREE_DEMON_ROLE]: 'Rootbound/Demon' };
+
+/** 职责显示名：中文用设置里填的中文名，其他语言用 ROLE_NAMES_INTL，都没有就原名 */
+export function roleDisplayName(role: string, lang: string, settings: Pick<Settings, 'roleNamesZh'>): string {
+  return (lang === 'zh' ? settings.roleNamesZh?.[role] : ROLE_NAMES_INTL[role]) || role;
+}
 
 export const DEFAULT_SETTINGS: Settings = {
   albionGuildId: process.env.ALBION_GUILD_ID?.trim() || '3yzeVgC0RsiYcsZJ8iF2hg',
@@ -191,7 +199,7 @@ export const DEFAULT_SETTINGS: Settings = {
   claimWindowHours: 72,
   roles: ['Tank', 'DPS', 'Support', TREE_DEMON_ROLE, 'Healer', 'BM', 'Looter'],
   roleMultipliers: { DPS: 1.0, Healer: 1.2, Support: 1.3, [TREE_DEMON_ROLE]: 1.4, Tank: 1.2, BM: 1.1, Looter: 1.0 },
-  roleNamesZh: { [TREE_DEMON_ROLE]: '辅助(树人/恶魔)' },
+  roleNamesZh: { [TREE_DEMON_ROLE]: '恶魔/树人' },
   attendanceTypes: [
     { name: 'ZVZ', score: 10 },
     { name: '约架', score: 5 },
@@ -285,21 +293,26 @@ export async function getSettings(): Promise<Settings> {
 }
 
 /**
- * 老设置的职责列表里补上树人 / 恶魔（排在 Support 后面）：启动时跑一次，记个标记，
+ * 老设置的职责列表里补上树人 / 恶魔（Demon，排在 Support 后面）：启动时跑一次，记个标记，
  * 之后管理员在设置里删掉也不会再加回来。倍率 / 中文名走默认值（对象设置会和默认合并）。
+ * 上一版用过 Rootbound/Demon 这个键（线上已经有 Demon 了，变成两个）：并回 Demon。
  */
 export async function migrateTreeDemonRole() {
-  const flag = 'migration.treeDemonRole';
+  const flag = 'migration.demonRole';
   if (await prisma.setting.findUnique({ where: { key: flag } })) return { added: false };
   const row = await prisma.setting.findUnique({ where: { key: 'roles' } });
   let added = false;
   if (row) {
-    const roles = JSON.parse(row.value) as string[];
-    if (Array.isArray(roles) && !roles.includes(TREE_DEMON_ROLE)) {
-      const at = roles.indexOf('Support');
-      roles.splice(at < 0 ? roles.length : at + 1, 0, TREE_DEMON_ROLE);
-      await prisma.setting.update({ where: { key: 'roles' }, data: { value: JSON.stringify(roles), updatedBy: 'system' } });
-      added = true;
+    const stored = JSON.parse(row.value) as string[];
+    if (Array.isArray(stored)) {
+      const had = stored.includes(TREE_DEMON_ROLE);
+      const roles = [...new Set(stored.map(role => (role === 'Rootbound/Demon' ? TREE_DEMON_ROLE : role)))];
+      if (!roles.includes(TREE_DEMON_ROLE)) {
+        const at = roles.indexOf('Support');
+        roles.splice(at < 0 ? roles.length : at + 1, 0, TREE_DEMON_ROLE);
+      }
+      added = !had && !stored.includes('Rootbound/Demon');
+      if (JSON.stringify(roles) !== JSON.stringify(stored)) await prisma.setting.update({ where: { key: 'roles' }, data: { value: JSON.stringify(roles), updatedBy: 'system' } });
     }
   }
   await prisma.setting.create({ data: { key: flag, value: 'true', updatedBy: 'system' } });

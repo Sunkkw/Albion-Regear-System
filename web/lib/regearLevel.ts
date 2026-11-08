@@ -50,7 +50,7 @@ const baseSlot = (slot: string) => slot.replace(/#\d+$/, '');
 /** 树人 / 恶魔在规则表里没单独一列时按 Support 补 */
 export function roleRule(rules: RegearRuleSet, role: string | null | undefined): RoleRule | undefined {
   if (!role) return undefined;
-  return rules.roles[role] ?? (role === 'Rootbound/Demon' ? rules.roles.Support : undefined);
+  return rules.roles[role] ?? (role === 'Demon' ? rules.roles.Support : undefined);
 }
 
 /** 去掉阶和附魔：T8_MAIN_SWORD@3 → MAIN_SWORD */

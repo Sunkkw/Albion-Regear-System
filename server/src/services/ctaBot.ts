@@ -9,7 +9,7 @@ import { translateError } from '../lib/i18nErrors';
 import { isLang, withLang, type Lang } from '../lib/lang';
 import { audit, type Actor } from './audit';
 import { BS_FILL, updateEvent, ctaBus, joinSlot, joinTentative, leaveEvent, setEventStatus, signupCharacters, SlotTakenError, weaponNames, type CtaChange } from './cta';
-import { getSettings } from './settings';
+import { getSettings, roleDisplayName } from './settings';
 
 /**
  * CTA 公告卡片（DC / KOOK）+ 卡片上的快速报名（方案第 10 节）。
@@ -288,7 +288,7 @@ export async function handleCtaButton(click: ButtonClick): Promise<void> {
     if (!roles.length) return click.reply(`😶 ${say(lang, '已经没有空位了')}`, [sheetButton(event, lang)]);
     const mine = await mySlot(event.id, member.id);
     const head = mine?.slot ? `${say(lang, '你现在在')} ${await slotLabel(event, mine.slot, lang)}\n` : '';
-    const roleName = (r: string) => (lang === 'zh' && settings.roleNamesZh?.[r]) || r;
+    const roleName = (r: string) => roleDisplayName(r, lang, settings);
     return click.reply(`${head}${say(lang, '选职责（数字是空位数）')}`, [
       ...roles.map(r => ({ value: `cta:r:${event.id}:${r}`, label: `${roleName(r)} ${free.filter(s => s.role === r).length}` })),
       ...(mine && !mine.slot && mine.tentative ? [] : [{ value: `cta:t:${event.id}`, label: `🕓 ${say(lang, '待定')}`, secondary: true }]),
