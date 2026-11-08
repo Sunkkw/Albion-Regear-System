@@ -112,7 +112,7 @@ import {
   listTemplates,
   removePin,
   parseImport,
-  regenerateCode, regenerateBsLink,
+  regenerateCode, regenerateBsLink, bsGroupLinks, regenerateBsGroupLink,
   rememberAliases,
   saveEventAsTemplate,
   saveTemplate,
@@ -977,6 +977,8 @@ router.get('/cta/pins', route(req => listPins(req.member!.id)));
 router.post('/cta/pins', route(req => addPin(req.member!.id, req.body?.characterId)));
 router.delete('/cta/pins/:characterId', route(req => removePin(req.member!.id, req.params.characterId)));
 
+router.get('/cta/bs-group-links', route(async () => ({ links: await bsGroupLinks() })));
+router.post('/cta/bs-group-links/regenerate', route(req => regenerateBsGroupLink(actorOf(req), str(req.body?.group, 'BS 分组', { max: 40 }))));
 router.get('/cta/events', route(async req => ({ events: await listEvents(q(req.query.status)) })));
 router.post('/cta/events', route(req => createEvent(actorOf(req), req.body ?? {})));
 router.get('/cta/events/:id', route(req => adminEvent(req.params.id, req.member!.id)));

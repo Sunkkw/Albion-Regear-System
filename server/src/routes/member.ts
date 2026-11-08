@@ -28,7 +28,7 @@ import { createMealTicket, estimateMealPrices, myMealTickets, withdrawMealTicket
 import { getMealMenu } from '../services/mealMenu';
 import { AUCTION_IMAGES_MAX, cancelAuction, confirmDelivered, confirmSilver, createAuction, getAuction, listAuctions, placeBid, voidSale, withdrawBid } from '../services/auctions';
 import { createFeedback, FEEDBACK_IMAGES_MAX, feedbackCategories, myFeedback } from '../services/feedback';
-import { addBsSlot, ctaBus, resolveCode, getBoard, joinSlot, weaponLibrary, joinTentative, leaveEvent, memberEvents, signupCharacters, type CtaChange } from '../services/cta';
+import { addBsSlot, bsEvents, bsGroupByCode, ctaBus, resolveCode, getBoard, joinSlot, weaponLibrary, joinTentative, leaveEvent, memberEvents, signupCharacters, type CtaChange } from '../services/cta';
 
 import { getRuleSets } from '../services/regearRules';
 import { ruleSetForTags } from '../lib/regearLevel';
@@ -506,6 +506,16 @@ async function hasBsRole(member: Member, group: string): Promise<boolean> {
   await refreshAccess(member).catch(() => member);
   return has();
 }
+
+/** BS 固定链接：这个 BS 现在能报的场次 */
+router.get(
+  '/cta-bs/:code',
+  route(async req => {
+    const group = await bsGroupByCode(req.params.code);
+    const [allowed, events] = await Promise.all([hasBsRole(req.member!, group), bsEvents(req.member!.id, group)]);
+    return { group, allowed, events };
+  })
+);
 
 router.get(
   '/cta/:code',

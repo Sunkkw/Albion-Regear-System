@@ -540,7 +540,8 @@ function newCode(): string {
 async function uniqueCode(): Promise<string> {
   for (let i = 0; i < 10; i += 1) {
     const code = newCode();
-    if (!(await prisma.ctaEvent.findUnique({ where: { code } })) && !(await prisma.ctaBsLink.findUnique({ where: { code } }))) return code;
+    const taken = await Promise.all([prisma.ctaEvent.findUnique({ where: { code } }), prisma.ctaBsLink.findUnique({ where: { code } }), prisma.ctaBsGroupLink.findUnique({ where: { code } })]);
+    if (!taken.some(Boolean)) return code;
   }
   throw new Error('生成分享码失败');
 }
@@ -712,6 +713,78 @@ export async function regenerateBsLink(actor: Actor, eventId: string, group: str
   await prisma.ctaBsLink.update({ where: { id: link.id }, data: { code } });
   await audit(actor, 'cta.bs_link_regenerate', eventId, { group });
   return { code };
+}
+
+/* ------------------------------ BS 固定链接 ------------------------------ */
+
+/** 设置里每个 BS 分组的固定链接，缺的补上 */
+export async function bsGroupLinks() {
+  const groups = [...new Set(((await getSettings()).bsGroups ?? []).map(g => g.name))];
+  const links = new Map((await prisma.ctaBsGroupLink.findMany()).map(l => [l.bsGroup, l.code]));
+  for (const group of groups) {
+    if (links.has(group)) continue;
+    const link = await prisma.ctaBsGroupLink.upsert({ where: { bsGroup: group }, update: {}, create: { bsGroup: group, code: await uniqueCode() } });
+    links.set(group, link.code);
+  }
+  return groups.map(group => ({ group, code: links.get(group)! }));
+}
+
+export async function regenerateBsGroupLink(actor: Actor, group: string) {
+  if (!((await getSettings()).bsGroups ?? []).some(g => g.name === group)) throw notFound(`没有这个 BS 分组：${group}`);
+  const code = await uniqueCode();
+  await prisma.ctaBsGroupLink.upsert({ where: { bsGroup: group }, update: { code }, create: { bsGroup: group, code } });
+  await audit(actor, 'cta.bs_group_link_regenerate', group, { group });
+  return { code };
+}
+
+/** 固定链接 → 分组名；分组从设置里删了就当链接失效 */
+export async function bsGroupByCode(code: string): Promise<string> {
+  const link = /^[A-Za-z0-9]{6,12}$/.test(code) ? await prisma.ctaBsGroupLink.findUnique({ where: { code } }) : null;
+  if (!link || !((await getSettings()).bsGroups ?? []).some(g => g.name === link.bsGroup)) throw notFound('这个报名不存在或链接已失效');
+  return link.bsGroup;
+}
+
+/** 已结束、还没发分的场最多再挂几天（管理员一直不发分也不会越堆越多） */
+const BS_ENDED_DAYS = 7;
+
+/**
+ * BS 固定链接的列表：这个 BS 现在还能报的场（开放 / 锁定 / 已结束但还没发分）。
+ * 每场都对所有 BS 开放（BS 自己加位置），所以不按分组筛；点进去走这一场这个分组的专用链接。
+ */
+export async function bsEvents(memberId: string, group: string) {
+  const events = await prisma.ctaEvent.findMany({
+    where: {
+      awardedAt: null,
+      OR: [{ status: { in: ['open', 'locked'] } }, { status: 'ended', startTime: { gte: new Date(Date.now() - BS_ENDED_DAYS * 86_400_000) } }],
+    },
+    orderBy: { startTime: 'asc' },
+    include: {
+      slots: { where: { bsGroup: { in: [group, BS_FILL] } }, select: { signup: { select: { id: true } } } },
+      signups: { where: { memberId }, select: { slot: { select: { team: true, position: true, bsGroup: true, role: true, weaponId: true } } } },
+    },
+  });
+  const names = await weaponNames(events.map(e => e.signups[0]?.slot?.weaponId));
+  const rows = [];
+  for (const e of events) {
+    const code = (await bsLinksOf(e.id)).find(l => l.group === group)?.code;
+    if (!code) continue;
+    const mine = e.signups[0];
+    const team = mine?.slot?.team;
+    rows.push({
+      code,
+      title: e.title,
+      status: e.status,
+      startTime: e.startTime,
+      caller: e.caller,
+      massLocation: e.massLocation,
+      slots: e.slots.length,
+      filled: e.slots.filter(s => s.signup).length,
+      mine: mine
+        ? { position: mine.slot?.position ?? null, team: team ?? null, teamName: team !== undefined ? parseTeamNames(e.teamsJson)[team] ?? '' : '', bs: Boolean(mine.slot?.bsGroup), role: mine.slot?.role ?? null, weaponName: mine.slot?.weaponId ? names.get(mine.slot.weaponId) ?? null : null }
+        : null,
+    });
+  }
+  return rows;
 }
 
 export async function updateEvent(actor: Actor, id: string, input: EventInput) {

@@ -98,6 +98,8 @@ export function createApp() {
   );
 
   // CTA 分享链接 /cta/<短码> → 报名表页面。静态导出没有动态路由，跳到 /cta-event?c=<短码>（开发环境也一样能用）
+  // BS 固定链接 /bs/<短码> → 这个 BS 能报的场次列表
+  app.get(/^\/bs\/([A-Za-z0-9]{6,12})\/?$/, (req, res) => res.redirect(302, `/cta-bs?c=${(req.params as Record<string, string>)[0]}`));
   app.get(/^\/cta\/([A-Za-z0-9]{6,12})\/?$/, (req, res) => res.redirect(302, `/cta-event?c=${(req.params as Record<string, string>)[0]}`));
 
   app.use('/api/admin', adminRoutes);

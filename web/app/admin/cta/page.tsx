@@ -3,15 +3,15 @@
 import clsx from 'clsx';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { CalendarRange, LayoutTemplate, Plus } from 'lucide-react';
+import { CalendarRange, LayoutTemplate, Link2, Plus, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { post, qs, useApi } from '@/lib/api';
 import { utc } from '@/lib/format';
 import { tr } from '@/lib/i18n';
-import { STATUS_TONE, statusLabel, toIso, type CtaBoard } from '@/lib/cta';
+import { bsLabel, STATUS_TONE, statusLabel, toIso, type CtaBoard } from '@/lib/cta';
 import { DateInput } from '@/components/date-input';
 import { Select } from '@/components/select';
-import { Empty, ErrorBox, Field, Loading, Modal, PageHeader, Spinner, Tabs, useToast } from '@/components/ui';
+import { Confirm, Empty, ErrorBox, Field, Loading, Modal, PageHeader, Spinner, Tabs, useToast } from '@/components/ui';
 
 interface EventRow {
   id: string;
@@ -104,6 +104,60 @@ function CreateModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** 每个 BS 一条固定链接：发一次就行，打开是他们现在能报的场次 */
+function BsGroupLinks() {
+  const toast = useToast();
+  const { data, reload } = useApi<{ links: Array<{ group: string; code: string }> }>('/admin/cta/bs-group-links');
+  const [regen, setRegen] = useState<string | null>(null);
+  if (!data?.links.length) return null;
+  const copy = async (code: string) => {
+    const url = `${window.location.origin}/bs/${code}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.ok(tr('已复制分享链接'));
+    } catch {
+      toast.error(tr('复制失败，链接是：{0}', url));
+    }
+  };
+  return (
+    <section className="glass mb-4 rounded-[14px] px-3.5 py-2.5">
+      <div className="mb-1 text-[10.5px] font-medium uppercase tracking-wider text-slate-500">{tr('BS 固定链接')}</div>
+      <p className="mb-2 text-xs text-slate-500">{tr('每个 BS 一条，发一次就行：打开能看到所有还能报的场次，自己点进去报名。')}</p>
+      <div className="grid gap-1.5">
+        {data.links.map(l => (
+          <div key={l.group} className="flex flex-wrap items-center gap-2 text-[13px]">
+            <span className="font-semibold text-white">{bsLabel(l.group)}</span>
+            <span className="ml-auto flex gap-1.5">
+              <button className="btn-ghost btn-sm" onClick={() => void copy(l.code)}>
+                <Link2 className="h-3.5 w-3.5" /> {tr('复制 BS 链接')}
+              </button>
+              <button className="btn-ghost btn-sm" title={tr('重新生成这个 BS 的链接')} aria-label={tr('重新生成这个 BS 的链接')} onClick={() => setRegen(l.group)}>
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            </span>
+          </div>
+        ))}
+      </div>
+      <Confirm
+        open={regen !== null}
+        title={tr('重新生成 {0} 的链接？', regen ? bsLabel(regen) : '')}
+        body={tr('旧链接马上失效，要把新链接重新发给他们。')}
+        onClose={() => setRegen(null)}
+        onConfirm={async () => {
+          try {
+            await post('/admin/cta/bs-group-links/regenerate', { group: regen });
+            toast.ok(tr('已生成新链接'));
+            setRegen(null);
+            reload();
+          } catch (e) {
+            toast.error(e);
+          }
+        }}
+      />
+    </section>
+  );
+}
+
 type Filter = 'active' | 'ended' | 'cancelled';
 
 export default function AdminCtaPage() {
@@ -126,6 +180,7 @@ export default function AdminCtaPage() {
           </>
         }
       />
+      <BsGroupLinks />
       <Tabs
         value={filter}
         onChange={setFilter}

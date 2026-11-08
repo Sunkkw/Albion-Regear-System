@@ -310,3 +310,60 @@ test('BS 报名时间：大团锁定后 BS 链接还能报 / 换 / 取消，大�
   await prisma.ctaEvent.update({ where: { id: eventId }, data: { awardedAt: null } });
   await cta.leaveEvent(eventId, people[2].id, 'web', 'Lesaro');
 });
+
+test('BS 固定链接：一个分组一条，列出还能报的场（开放 / 锁定 / 最近结束没发分），点进去是这一场这个分组的链接', async () => {
+  const { default: prisma } = await import('../src/db');
+  const cta = await import('../src/services/cta');
+  const { updateSettings, getSettings, invalidateSettingsCache } = await import('../src/services/settings');
+
+  const links = await cta.bsGroupLinks();
+  assert.deepEqual(links.map(l => l.group).sort(), ['Lesaro', '毒药']);
+  assert.deepEqual(await cta.bsGroupLinks(), links, '再打开不会换链接');
+  const code = links.find(l => l.group === 'Lesaro')!.code;
+  assert.equal(await cta.bsGroupByCode(code), 'Lesaro');
+  await assert.rejects(cta.bsGroupByCode('nosuchcode'), /链接已失效/);
+
+  const m = await prisma.member.create({ data: { displayName: 'Fixed', isMember: true } });
+  await prisma.character.create({ data: { id: 'char-fixed', name: 'Fixed', memberId: m.id } });
+  const teams = [{ name: 'Main', slots: [{ role: 'DPS' }] }, { name: 'Fill', bsGroup: cta.BS_FILL, slots: [{ role: 'DPS' }] }];
+  const make = async (title: string, status: string, data: Record<string, unknown> = {}) => {
+    const { id } = await cta.createEvent(admin, { title, startTime: new Date(Date.now() + 3600_000).toISOString(), teams });
+    if (status !== 'draft') await cta.setEventStatus(admin, id, 'publish');
+    await prisma.ctaEvent.update({ where: { id }, data: { status, ...data } });
+    return id;
+  };
+  const day = 86_400_000;
+  const open = await make('F open', 'open');
+  await make('F locked', 'locked');
+  await make('F draft', 'draft');
+  await make('F cancelled', 'cancelled');
+  await make('F awarded', 'ended', { awardedAt: new Date() });
+  await make('F ended recent', 'ended', { startTime: new Date(Date.now() - 2 * day) });
+  await make('F ended old', 'ended', { startTime: new Date(Date.now() - 8 * day) });
+
+  const titles = async () => (await cta.bsEvents(m.id, 'Lesaro')).filter(e => e.title.startsWith('F ')).map(e => e.title).sort();
+  assert.deepEqual(await titles(), ['F ended recent', 'F locked', 'F open']);
+
+  // 点进去：这一场 Lesaro 的专用链接，报名照常
+  const row = (await cta.bsEvents(m.id, 'Lesaro')).find(e => e.title === 'F open')!;
+  const resolved = await cta.resolveCode(row.code);
+  assert.equal(resolved.event.id, open);
+  assert.equal(resolved.bsGroup, 'Lesaro');
+  const fill = (await cta.adminEvent(open, admin.id)).slots.find(s => s.bsGroup === cta.BS_FILL)!;
+  await cta.joinSlot({ eventId: open, memberId: m.id, slotId: fill.id, via: 'web', bsGroup: 'Lesaro' });
+  const mine = (await cta.bsEvents(m.id, 'Lesaro')).find(e => e.title === 'F open')!;
+  assert.equal(mine.filled, 1);
+  assert.equal(mine.mine?.bs, true);
+
+  // 重新生成：旧的失效
+  const { code: fresh } = await cta.regenerateBsGroupLink(admin, 'Lesaro');
+  assert.notEqual(fresh, code);
+  await assert.rejects(cta.bsGroupByCode(code), /链接已失效/);
+  assert.equal(await cta.bsGroupByCode(fresh), 'Lesaro');
+  await assert.rejects(cta.regenerateBsGroupLink(admin, '不存在'), /没有这个 BS 分组/);
+
+  // 分组从设置里删掉：链接失效
+  await updateSettings({ bsGroups: (await getSettings()).bsGroups.filter(g => g.name !== 'Lesaro') }, admin.id);
+  invalidateSettingsCache();
+  await assert.rejects(cta.bsGroupByCode(fresh), /链接已失效/);
+});

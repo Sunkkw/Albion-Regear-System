@@ -817,6 +817,13 @@ model CtaBsLink {
   @@unique([eventId, bsGroup])
 }
 
+// 每个 BS 分组一条固定链接（/bs/<code>）：打开是 BS 现在能报的场次列表，不用每场重发
+model CtaBsGroupLink {
+  bsGroup   String   @id // settings.bsGroups 的名字
+  code      String   @unique
+  createdAt DateTime @default(now())
+}
+
 // 这一场的位置（从模板复制，之后可以单独改）
 model CtaSlot {
   id             String     @id @default(cuid())

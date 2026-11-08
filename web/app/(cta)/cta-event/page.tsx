@@ -3,7 +3,7 @@
 import clsx from 'clsx';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Link2, Menu } from 'lucide-react';
+import { ChevronLeft, Link2, Menu } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, del, post, put } from '@/lib/api';
 import { getLang, switchLang, tr, type Lang } from '@/lib/i18n';
@@ -349,6 +349,8 @@ function AddBsSlotModal({ board, onClose, onDone }: { board: CtaBoard; onClose: 
 function CtaEventInner() {
   const params = useSearchParams();
   const code = params.get('c') ?? '';
+  /** 从 BS 固定链接的列表点进来：带着它的码，好回列表 */
+  const fromBs = params.get('bs');
   const toast = useToast();
   const openMenu = useOpenMenu();
   const wide = useWide();
@@ -502,6 +504,11 @@ function CtaEventInner() {
         <section className="grid gap-3 pb-3.5 pt-4 lg:pt-8">
           <div className="flex flex-wrap items-start gap-3">
             <div className="min-w-0 flex-1">
+              {fromBs && /^[A-Za-z0-9]{6,12}$/.test(fromBs) && (
+                <Link href={`/cta-bs?c=${fromBs}`} className="mb-1 inline-flex items-center gap-1 text-[13px] text-slate-400 hover:text-white">
+                  <ChevronLeft className="h-4 w-4" /> {tr('全部场次')}
+                </Link>
+              )}
               <h1 className="text-[22px] font-semibold tracking-tight text-white [text-wrap:balance]">{board.event.title}</h1>
               {closeAt && <div className="mt-0.5 text-[13px] text-slate-400">{tr('截止还有 {0}', closeAt)}</div>}
             </div>
