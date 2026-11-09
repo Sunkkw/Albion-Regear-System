@@ -5,6 +5,8 @@ out/
 data/
 *.db
 *.db-journal
+*.db-shm
+*.db-wal
 .env
 server/.env
 web/tsconfig.tsbuildinfo
