@@ -60,11 +60,17 @@ export interface AttendanceType {
   countable?: boolean;
   /** 不乘位置倍率（固定 1 倍），只影响这一个类型 */
   fixedMultiplier?: boolean;
+  /** 报了 CTA 的人在 CTA 期间交这个类型会被「CTA 拦截」；没设过 = 名字里有 CTA / 约架 / 城堡 / 金风 / 84 */
+  ctaHold?: boolean;
 }
 
 /** 这个类型能不能填数量 */
 export function typeCountable(type: AttendanceType): boolean {
   return type.countable ?? /[球风]/.test(type.name);
+}
+
+export function typeCtaHold(type: AttendanceType): boolean {
+  return type.ctaHold ?? /CTA|约架|城堡|金风|84/i.test(type.name);
 }
 
 export interface AlbionGuildRef {
@@ -285,8 +291,8 @@ export async function getSettings(): Promise<Settings> {
       /* 坏值忽略，用默认 */
     }
   }
-  // 老设置里没有「可填数量」→ 名字里有球 / 风的默认可以填
-  value.attendanceTypes = value.attendanceTypes.map(type => ({ ...type, countable: typeCountable(type) }));
+  // 老设置里没有「可填数量」→ 名字里有球 / 风的默认可以填；「CTA 拦截」同理按名字
+  value.attendanceTypes = value.attendanceTypes.map(type => ({ ...type, countable: typeCountable(type), ctaHold: typeCtaHold(type) }));
 
   cache = { at: Date.now(), value };
   return value;
@@ -487,7 +493,7 @@ export async function updateSettings(patch: Record<string, unknown>, actorId: st
       if (seen.has(name)) throw badRequest(`出勤类型重复：${name}`);
       if (!Number.isFinite(score) || score < 0 || score > 1000) throw badRequest(`${name} 的分数必须在 0-1000 之间`);
       seen.add(name);
-      types.push({ name, score: Math.round(score * 100) / 100, countable: raw?.countable === true, ...(raw?.fixedMultiplier === true ? { fixedMultiplier: true } : {}) });
+      types.push({ name, score: Math.round(score * 100) / 100, countable: raw?.countable === true, ctaHold: raw?.ctaHold === true, ...(raw?.fixedMultiplier === true ? { fixedMultiplier: true } : {}) });
     }
     if (types.length === 0 || types.length > 30) throw badRequest('出勤类型数量必须是 1-30 个');
     next.attendanceTypes = types;

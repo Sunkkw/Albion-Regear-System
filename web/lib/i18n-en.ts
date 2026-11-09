@@ -1134,7 +1134,7 @@ export const EN: Record<string, string> = {
   "觉醒武器统一价 {0}": "Awakened weapon flat price {0}",
   "{0} 的分数构成": "Score breakdown: {0}",
   "看分数构成": "View score breakdown",
-  "「可填数量」：成员可以填拿了几个（球 / 风），分数 × 数量。「固定 1 倍」：这个类型不乘位置倍率，不影响其他类型。": "\"Quantity\": members enter how many they took (orbs / vortexes); score × quantity. \"Fixed 1×\": this type ignores role multipliers; other types are unaffected.",
+  "「可填数量」：成员可以填拿了几个（球 / 风），分数 × 数量。「固定 1 倍」：这个类型不乘位置倍率，不影响其他类型。「CTA 拦截」：报了 CTA 的人在 CTA 期间交这个类型，放进审批页的「CTA 拦截」由管理员处理。": "\"Quantity\": members enter how many they took (orbs / vortexes); score × quantity. \"Fixed 1×\": this type ignores role multipliers; other types are unaffected. \"Hold (CTA)\": for members signed up to a CTA, claims of this type during the CTA go to the Held (CTA) tab for an admin.",
   "可填数量": "Quantity",
   "固定 1 倍": "Fixed 1×",
   "这次拿了几个，分数乘上去": "How many you took; the score is multiplied by it",

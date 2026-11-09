@@ -105,9 +105,10 @@ test('CTA：待定、配装（武器默认 / 指定模板 / 不显示）、一�
   assert.deepEqual(board.tentative.map(p => p.name), ['Player2']);
 
   // 报了 CTA：开打之后的申请拦下；开打前的照常
-  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), ['周六 Mass'], '开打后交的申请标上这场（进 CTA 拦截）');
-  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date(start.getTime() - 3600_000).toISOString(), note: null, evidencePath: null }]), [null], '开打前的照常');
-  assert.deepEqual(await claims.checkCtaAward(members[4].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), [null], '没报 CTA 的照常');
+  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: '约架', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), ['周六 Mass'], '开打后交的申请标上这场（进 CTA 拦截）');
+  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: '约架', role: 'Tank', captain: 'x', time: new Date(start.getTime() - 3600_000).toISOString(), note: null, evidencePath: null }]), [null], '开打前的照常');
+  assert.deepEqual(await claims.checkCtaAward(members[4].id, [{ kind: '约架', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), [null], '没报 CTA 的照常');
+  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), [null], '不拦的类型照常');
 
   // 发分：报名中不能发；多类型 + 次数 × 职责倍率；没来的扣同样的分
   await assert.rejects(cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ', count: 1 }], people: [{ memberId: members[0].id }] }), /锁定或结束后/);
@@ -136,14 +137,14 @@ test('CTA：待定、配装（武器默认 / 指定模板 / 不显示）、一�
   assert.ok((await cta.getBoard(await cta.eventByCode(code), { admin: true })).event.awardedAt);
 
   // 发完分 30 分钟内还拦着
-  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), ['周六 Mass']);
+  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: '约架', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), ['周六 Mass']);
   await prisma.ctaEvent.update({ where: { id }, data: { awardedAt: new Date(Date.now() - 31 * 60_000) } });
-  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), [null], '发完分 30 分钟后照常');
+  assert.deepEqual(await claims.checkCtaAward(members[0].id, [{ kind: '约架', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]), [null], '发完分 30 分钟后照常');
 
   // 超过 24 小时还没发分：不会自己放行，照样标上这场
   await cta.undoAward(admin, id);
   await prisma.ctaEvent.update({ where: { id }, data: { startTime: new Date(Date.now() - 25 * 3600_000) } });
-  const flagged = await claims.checkCtaAward(members[0].id, [{ kind: 'ZVZ', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]);
+  const flagged = await claims.checkCtaAward(members[0].id, [{ kind: '约架', role: 'Tank', captain: 'x', time: new Date().toISOString(), note: null, evidencePath: null }]);
   assert.deepEqual(flagged, ['周六 Mass']);
   await prisma.ctaEvent.update({ where: { id }, data: { startTime: start } });
   await cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ', count: 1 }, { name: '约架', count: 2 }], people: [{ memberId: members[0].id }, { memberId: members[1].id }, { memberId: members[3].id }, { memberId: members[2].id, role: 'DPS' }] });

@@ -203,7 +203,32 @@ async function relevelItems(items: ClaimItem[], role: string, old: RegearRuleSet
   const auto = (rules: RegearRuleSet, original: string, item: ClaimItem) =>
     overRule(rules, role, { ...item, itemId: original }) ? capItemLevel(original, slotLimit(rules, role, item.slot, original)!) : original;
   for (const [index, item] of items.entries()) {
-    if (item.awakened || item.awakenedDenied) continue;
+    // 觉醒权限跟着新规则：没了 → 当普通武器按上限补；有了 → 恢复原装备走觉醒统一价（管理员手动调过等级的不碰）
+    if (item.awakened || item.awakenedDenied) {
+      const allowed = awakenedAllowed(next, role);
+      if (item.awakened && !allowed) {
+        item.awakened = undefined;
+        item.awakenedDenied = true;
+        item.override = null;
+        const limit = slotLimit(next, role, item.slot, item.itemId);
+        const capped = limit === null ? item.itemId : capItemLevel(item.itemId, limit);
+        if (capped !== item.itemId && (await prisma.itemCatalog.findUnique({ where: { itemId: splitItemId(capped).lookupKey } }))) {
+          item.originalItemId = item.itemId;
+          item.itemId = capped;
+        }
+        releveled.push(index);
+      } else if (item.awakenedDenied && allowed) {
+        const original = item.originalItemId ?? item.itemId;
+        if (item.itemId !== auto(old, original, item)) continue;
+        item.itemId = original;
+        item.originalItemId = undefined;
+        item.awakened = true;
+        item.awakenedDenied = undefined;
+        item.override = null;
+        releveled.push(index);
+      }
+      continue;
+    }
     const original = item.originalItemId ?? item.itemId;
     if (item.itemId !== auto(old, original, item)) continue; // 管理员手动调过（或当时目录里没有降级件）
     const autoNew = auto(next, original, item);

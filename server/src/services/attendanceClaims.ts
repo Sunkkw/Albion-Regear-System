@@ -6,7 +6,7 @@ import { config } from '../config';
 import { badRequest, forbidden, HttpError, notFound } from '../http';
 import { audit, type Actor } from './audit';
 import { inBackground, noticeAttendanceApproved, noticeAttendanceRejected } from './notify';
-import { attendanceGuildIds, getSettings, ourGuilds, typeCountable, type AttendanceType, type Settings } from './settings';
+import { attendanceGuildIds, getSettings, ourGuilds, typeCountable, typeCtaHold, type AttendanceType, type Settings } from './settings';
 
 /**
  * 出勤申请：成员选类型（ZVZ / 约架 / 城堡 …）+ 位置 + 队长 + 时间 + 一张截图（右下角时间、小地图、队伍在同一张图里），
@@ -119,12 +119,19 @@ const CTA_HOLD_AFTER_AWARD_MS = 30 * 60_000;
 
 /**
  * 报了 CTA 的人，从开打到发完分后 30 分钟内自己交的出勤申请（申请时间在开打之后的栏）不直接进「待批准」，
+ * 只拦勾了「CTA 拦截」的类型（默认 CTA / 约架 / 城堡 / 金风 / 84；球、别的风照常），
  * 而是标上这场 CTA，放进审批页单独的「CTA 拦截」一类，由管理员处理；不会自己放行。
  * 开打前打的别的仗照常；场次取消了不管。返回每一栏要标的场次标题（不用标 = null）。
  */
 export async function checkCtaAward(memberId: string, rows: AttendanceClaimRow[]): Promise<Array<string | null>> {
   const now = Date.now();
   const conflicts: Array<string | null> = rows.map(() => null);
+  const settings = await getSettings();
+  const held = rows.map(row => {
+    const type = settings.attendanceTypes.find(t => t.name === row.kind);
+    return Boolean(type && typeCtaHold(type));
+  });
+  if (!held.some(Boolean)) return conflicts;
   const signups = await prisma.ctaSignup.findMany({
     where: { memberId, event: { status: { in: ['open', 'locked', 'ended'] }, startTime: { lte: new Date(now), gte: new Date(now - 30 * 24 * 3600_000) } } },
     include: { event: { select: { title: true, startTime: true, awardedAt: true } } },
@@ -133,7 +140,7 @@ export async function checkCtaAward(memberId: string, rows: AttendanceClaimRow[]
     if (event.awardedAt && now > event.awardedAt.getTime() + CTA_HOLD_AFTER_AWARD_MS) continue;
     rows.forEach((row, i) => {
       const time = row.time ? new Date(String(row.time)).getTime() : NaN;
-      if (!Number.isNaN(time) && time >= event.startTime.getTime() - 60_000 && !conflicts[i]) conflicts[i] = event.title.slice(0, 60);
+      if (held[i] && !Number.isNaN(time) && time >= event.startTime.getTime() - 60_000 && !conflicts[i]) conflicts[i] = event.title.slice(0, 60);
     });
   }
   return conflicts;
