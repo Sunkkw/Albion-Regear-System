@@ -53,6 +53,18 @@ test('饭票：批准改数量 → 打包 → 余额不够不让发 → 发放�
   assert.equal(detail.recipients[0].lockerLabel, 'Boar Army A-01');
   assert.equal(detail.totalItems, 10);
 
+  // 实发数量：只有 4 个 → 拣货单和估价跟着变；0 = 缺货；填回全数 = 全发
+  await meal.setMealItemGiven(admin, pack.id, a.id, 0, 4, true);
+  const short = await meal.getMealPack(pack.id);
+  assert.equal(short.totalItems, 4);
+  assert.equal(short.recipients[0].estValue, 40);
+  await meal.setMealItemGiven(admin, pack.id, a.id, 0, 0, true);
+  assert.equal(meal.parseMealItems((await prisma.mealTicket.findUniqueOrThrow({ where: { id: a.id } })).itemsJson)[0].missing, true);
+  await meal.setMealItemGiven(admin, pack.id, a.id, 0, 99, true);
+  const full = meal.parseMealItems((await prisma.mealTicket.findUniqueOrThrow({ where: { id: a.id } })).itemsJson)[0];
+  assert.equal(full.missing, undefined);
+  assert.equal(full.given, undefined);
+
   // 没领取不能发；领取后余额不够不让发
   await assert.rejects(meal.deliverMeal(officer, pack.id, m.id, 500), /请先领取任务/);
   await meal.takeMealPack(officer, pack.id);

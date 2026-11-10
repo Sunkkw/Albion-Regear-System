@@ -710,6 +710,9 @@ export interface ClaimFilters {
   /** q 当物品名搜时要找的 itemsJson 片段（catalog.itemJsonPatterns） */
   itemPatterns?: string[];
   memberId?: string;
+  /** 按死亡 / 破损时间筛 */
+  from?: Date | null;
+  to?: Date | null;
 }
 
 /**
@@ -738,6 +741,7 @@ export function claimWhere(filters: ClaimFilters): Prisma.ClaimWhereInput {
   if (filters.role) where.role = filters.role;
   if (filters.mode === 'items' || filters.mode === 'points') where.mode = filters.mode;
   if (filters.memberId) where.memberId = filters.memberId;
+  if (filters.from || filters.to) where.eventTime = { ...(filters.from ? { gte: filters.from } : {}), ...(filters.to ? { lt: filters.to } : {}) };
   const memberFilter: Prisma.MemberWhereInput = {};
   if (filters.tag) memberFilter.tags = { some: { tag: filters.tag } };
   if (Object.keys(memberFilter).length) where.member = memberFilter;

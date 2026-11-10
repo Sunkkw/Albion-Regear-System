@@ -312,6 +312,43 @@ function PackModal({ id, onClose }: { id: string; onClose: () => void }) {
   );
 }
 
+const givenOf = (item: MealItem) => (item.missing ? 0 : (item.given ?? item.count));
+
+/** 一行实发多少：直接填数量（0 = 缺货），旁边一键缺货 / 全发 */
+function GivenInput({ item, busy, onSave }: { item: MealItem; busy: boolean; onSave: (given: number) => void }) {
+  const given = givenOf(item);
+  const [text, setText] = useState(String(given));
+  useEffect(() => setText(String(given)), [given]);
+  const commit = () => {
+    const n = text === '' ? given : Math.min(Number(text), item.count);
+    setText(String(n));
+    if (n !== given) onSave(n);
+  };
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <span className="text-[11px] text-slate-500">{tr('实发')}</span>
+      <input
+        className={clsx('input w-14 px-1.5 py-0.5 text-right font-mono text-sm', given < item.count && 'border-amber-500/60 text-amber-300')}
+        inputMode="numeric"
+        disabled={busy}
+        value={text}
+        onChange={e => setText(e.target.value.replace(/[^\d]/g, ''))}
+        onBlur={commit}
+        onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+        title={tr('实际发几个（0 = 缺货）')}
+      />
+      <span className="font-mono text-[11px] text-slate-500">/{item.count}</span>
+      <button
+        className={clsx('chip shrink-0', given === 0 ? 'bg-white/[0.08] text-slate-300' : 'border border-dashed border-white/20 text-slate-500 hover:text-rose-300')}
+        disabled={busy}
+        onClick={() => onSave(given === 0 ? item.count : 0)}
+      >
+        {given === 0 ? tr('有货了') : tr('缺货')}
+      </button>
+    </div>
+  );
+}
+
 function RecipientCard({
   packId,
   recipient: r,
@@ -426,12 +463,11 @@ function RecipientCard({
                 right={
                   canEdit
                     ? (item, index) => (
-                        <button
-                          className={clsx('chip shrink-0', item.missing ? 'bg-white/[0.08] text-slate-300' : 'border border-dashed border-white/20 text-slate-500 hover:text-rose-300')}
-                          onClick={() => run(() => post(`/admin/meal-packs/${packId}/missing`, { ticketId: t.id, index, missing: !item.missing }))}
-                        >
-                          {item.missing ? tr('有货了') : tr('缺货')}
-                        </button>
+                        <GivenInput
+                          item={item}
+                          busy={busy}
+                          onSave={given => run(() => post(`/admin/meal-packs/${packId}/missing`, { ticketId: t.id, index, given }))}
+                        />
                       )
                     : undefined
                 }

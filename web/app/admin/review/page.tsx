@@ -14,6 +14,7 @@ import { cappedTier, overRule, parseTier, ruleSummary, slotLimit, tierLabel, und
 import { Empty, ErrorBox, Loading, Modal, PageHeader, Pager, RoleBadge, Spinner, StatusBadge, TagBadge, Tabs, useToast } from '@/components/ui';
 import { ClipPlayer } from '@/components/video-clip';
 import { Select } from '@/components/select';
+import { DateInput } from '@/components/date-input';
 
 type Tab = 'pending' | 'approved' | 'rejected';
 const TAB_STATUS: Record<Tab, string> = { pending: 'pending', approved: 'approved,packed,delivered,points_credited', rejected: 'rejected' };
@@ -37,6 +38,10 @@ export default function ReviewPage() {
   const [mode, setMode] = useState('');
   const [tag, setTag] = useState('');
   const [guild, setGuild] = useState('');
+  // 按死亡时间：'' = 全部，'1d' / '3d' … = 最近几天，'custom' = 自选起止时间（UTC，精确到分钟）
+  const [range, setRange] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [qInput, setQInput] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
@@ -52,10 +57,14 @@ export default function ReviewPage() {
   useEffect(() => {
     setPage(1);
     setSelected(new Set());
-  }, [tab, source, role, mode, tag, guild, q]);
+  }, [tab, source, role, mode, tag, guild, q, range, from, to]);
 
+  const time =
+    range === 'custom'
+      ? { from: from ? `${from}:00.000Z` : '', to: to ? `${to}:00.000Z` : '' }
+      : { range };
   const { data, error, loading, reload, setData } = useApi<ListResponse>(
-    `/admin/claims${qs({ status: TAB_STATUS[tab], source, role, mode, tag, guild, q, page, pageSize: 24 })}`
+    `/admin/claims${qs({ status: TAB_STATUS[tab], source, role, mode, tag, guild, q, ...time, page, pageSize: 24 })}`
   );
 
   const approve = async (ids: string[]) => {
@@ -133,6 +142,21 @@ export default function ReviewPage() {
           <option value="items">{tr('补装备')}</option>
           <option value="points">{tr('发BA币')}</option>
         </Select>
+        <Select className="input w-auto" value={range} onChange={e => setRange(e.target.value)} title={tr('按死亡时间')}>
+          <option value="">{tr('全部时间')}</option>
+          <option value="1d">{tr('最近 24 小时')}</option>
+          <option value="3d">{tr('最近 3 天')}</option>
+          <option value="7d">{tr('最近 7 天')}</option>
+          <option value="30d">{tr('最近 30 天')}</option>
+          <option value="custom">{tr('自定义')}</option>
+        </Select>
+        {range === 'custom' && (
+          <>
+            <DateInput type="datetime-local" className="input w-auto" value={from} onChange={e => setFrom(e.target.value)} title={tr('开始时间（UTC）')} />
+            <span className="text-slate-500">–</span>
+            <DateInput type="datetime-local" className="input w-auto" value={to} onChange={e => setTo(e.target.value)} title={tr('结束时间（UTC）')} />
+          </>
+        )}
         {(data?.guilds?.length ?? 0) > 1 && (
           <Select className="input w-auto" value={guild} onChange={e => setGuild(e.target.value)}>
             <option value="">{tr('全部公会')}</option>

@@ -40,6 +40,8 @@ export interface MealItem {
   unpriced?: boolean;
   /** 发放时缺货、没发 */
   missing?: boolean;
+  /** 发放时只有一部分货：实发数量（0 < given < count） */
+  given?: number;
 }
 
 /** 管理员改过的一行：from = 成员原来要的，to = 现在给的（0 = 不给） */
@@ -68,7 +70,10 @@ export function parseMealItems(raw: string): MealItem[] {
   }
 }
 
-const mealValue = (items: MealItem[]) => items.reduce((sum, item) => (item.missing ? sum : sum + item.unitPrice * item.count), 0);
+/** 实际发出去的数量：缺货 = 0，部分有货 = given */
+export const givenCount = (item: MealItem) => (item.missing ? 0 : (item.given ?? item.count));
+
+const mealValue = (items: MealItem[]) => items.reduce((sum, item) => sum + item.unitPrice * givenCount(item), 0);
 
 async function balanceOf(memberId: string, tx: Prisma.TransactionClient = prisma) {
   const sum = await tx.pointsLedger.aggregate({ where: { memberId }, _sum: { delta: true } });
@@ -81,13 +86,13 @@ async function balancesOf(memberIds: string[]) {
 }
 
 /** 按价格库估价（和补装同一套取价规则） */
-async function priceItems(items: Array<{ itemId: string; quality: number; count: number; missing?: boolean }>): Promise<MealItem[]> {
+async function priceItems(items: Array<{ itemId: string; quality: number; count: number; missing?: boolean; given?: number }>): Promise<MealItem[]> {
   // 饭票菜单里手动填的价格优先；自定义物品没填 = 无报价
   const manual = await mealManualPrices(items.map(i => i.itemId));
   const { index } = await getRegearPriceIndex(items.map(i => i.itemId).filter(id => !manual.has(id)));
   return items.map(item => {
     const unitPrice = (manual.has(item.itemId) ? manual.get(item.itemId) : resolveUnitPrice(index, item.itemId, item.quality)?.unitPrice) ?? 0;
-    return { itemId: item.itemId, quality: item.quality, count: item.count, unitPrice, ...(unitPrice ? {} : { unpriced: true }), ...(item.missing ? { missing: true } : {}) };
+    return { itemId: item.itemId, quality: item.quality, count: item.count, unitPrice, ...(unitPrice ? {} : { unpriced: true }), ...(item.missing ? { missing: true } : {}), ...(item.given !== undefined ? { given: item.given } : {}) };
   });
 }
 
@@ -726,10 +731,10 @@ export async function getMealPack(id: string) {
   for (const ticket of pack.tickets) {
     if (ticket.status === 'rejected') continue;
     for (const item of parseMealItems(ticket.itemsJson)) {
-      if (item.missing) continue;
+      if (!givenCount(item)) continue;
       const key = `${item.itemId}|${item.quality}`;
       const row = pick.get(key) ?? { itemId: item.itemId, quality: item.quality, slot: mealSlot(item.itemId), count: 0, requestCount: 0 };
-      row.count += item.count;
+      row.count += givenCount(item);
       row.requestCount += 1;
       pick.set(key, row);
     }
@@ -825,17 +830,22 @@ export async function untakeMealPack(actor: Actor, id: string, manager = false) 
   await audit(actor, 'mealpack.untake', id);
 }
 
-/** 标记某一行缺货（不发、不算进拣货单） */
-export async function setMealItemMissing(actor: Actor, packId: string, ticketId: string, index: number, missing: boolean, manager = false) {
+/** 某一行实发多少：0 = 缺货（不发、不算进拣货单），等于申请数量 = 全发，中间 = 只有一部分货 */
+export async function setMealItemGiven(actor: Actor, packId: string, ticketId: string, index: number, rawGiven: number, manager = false) {
   await loadMyPack(actor, packId, manager);
   const ticket = await prisma.mealTicket.findUnique({ where: { id: ticketId } });
   if (!ticket || ticket.packId !== packId || ticket.status !== 'packed') throw badRequest('这张饭票不能改了');
   const items = parseMealItems(ticket.itemsJson);
-  if (!items[index]) throw badRequest('没有这一行');
-  if (missing) items[index].missing = true;
-  else delete items[index].missing;
+  const item = items[index];
+  if (!item) throw badRequest('没有这一行');
+  if (!Number.isInteger(rawGiven) || rawGiven < 0) throw badRequest('数量必须是 0 或正整数');
+  const given = Math.min(rawGiven, item.count);
+  delete item.missing;
+  delete item.given;
+  if (given === 0) item.missing = true;
+  else if (given < item.count) item.given = given;
   await prisma.mealTicket.update({ where: { id: ticketId }, data: { itemsJson: JSON.stringify(items) } });
-  await audit(actor, missing ? 'mealpack.missing' : 'mealpack.unmissing', packId, { ticketId, itemId: items[index].itemId });
+  await audit(actor, given === 0 ? 'mealpack.missing' : given < item.count ? 'mealpack.short' : 'mealpack.unmissing', packId, { ticketId, itemId: item.itemId, given, count: item.count });
 }
 
 /**
@@ -902,7 +912,7 @@ export async function deliverMeal(actor: Actor, packId: string, memberId: string
   await audit(actor, 'mealpack.deliver', packId, { memberId, amount, tickets: tickets.length });
   // 私信里告诉成员：审批时改了什么、发放时哪些缺货没发、管理员备注
   const changes = tickets.flatMap(t => parseMealChanges(t.changesJson));
-  const missing = tickets.flatMap(t => parseMealItems(t.itemsJson).filter(i => i.missing).map(i => ({ itemId: i.itemId, count: i.count })));
+  const missing = tickets.flatMap(t => parseMealItems(t.itemsJson).filter(i => givenCount(i) < i.count).map(i => ({ itemId: i.itemId, count: i.count - givenCount(i) })));
   const notes = [...new Set(tickets.map(t => t.adminNote).filter((n): n is string => Boolean(n)))];
   inBackground(() => noticeMealDelivered(memberId, { packName: pack.name, amount, changes, missing, notes }));
   return { remaining, done: remaining === 0 };
@@ -998,10 +1008,10 @@ export async function mealStats(range: { from: Date | null; to: Date | null }) {
   const members = new Map<string, { memberId: string; memberName: string; tickets: number; amount: number }>();
   for (const ticket of tickets) {
     for (const item of parseMealItems(ticket.itemsJson)) {
-      if (item.missing) continue;
+      if (!givenCount(item)) continue;
       const key = `${item.itemId}|${item.quality}`;
       const row = items.get(key) ?? { itemId: item.itemId, quality: item.quality, slot: mealSlot(item.itemId), count: 0, members: new Set<string>() };
-      row.count += item.count;
+      row.count += givenCount(item);
       row.members.add(ticket.memberId);
       items.set(key, row);
     }
@@ -1039,8 +1049,8 @@ export async function mealSpend(range: { from: Date | null; to: Date | null }) {
     memberId: t.memberId,
     amount: t.amount ?? 0,
     items: parseMealItems(t.itemsJson)
-      .filter(i => !i.missing && i.count > 0)
-      .map(i => ({ itemId: i.itemId, quality: i.quality, count: i.count })),
+      .filter(i => givenCount(i) > 0)
+      .map(i => ({ itemId: i.itemId, quality: i.quality, count: givenCount(i) })),
   }));
   return {
     guilds,

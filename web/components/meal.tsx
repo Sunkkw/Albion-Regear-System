@@ -15,6 +15,8 @@ export interface MealItem {
   unitPrice: number;
   unpriced?: boolean;
   missing?: boolean;
+  /** 发放时只有一部分货：实发数量 */
+  given?: number;
   slot?: string | null;
 }
 
@@ -108,6 +110,7 @@ export function MealItemList({
           {!hideCount && changeOf(item) && <span className="shrink-0 font-mono text-[11px] text-slate-500 line-through" title={tr('成员原来要的数量')}>×{changeOf(item)!.from}</span>}
           {!hideCount && <span className={clsx('shrink-0 font-mono', changeOf(item) ? 'text-amber-300' : 'text-slate-200')}>×{item.count}</span>}
           {item.missing && <span className="chip shrink-0 bg-rose-500/15 text-rose-300">{tr('缺货')}</span>}
+          {!item.missing && item.given !== undefined && !hideCount && !right && <span className="chip shrink-0 bg-amber-500/15 text-amber-300">{tr('实发 {0}', item.given)}</span>}
           {right?.(item, i)}
         </div>
       ))}

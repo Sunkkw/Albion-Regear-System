@@ -39,7 +39,7 @@ import {
   requireAdmin,
   requireDispatch,
   canDispatch,
-  setMealItemMissing,
+  setMealItemGiven,
   takeMealPack,
   undeliverMeal,
   untakeMealPack,
@@ -152,6 +152,7 @@ router.get(
       q: q(req.query.q),
       itemPatterns: await itemJsonPatterns(q(req.query.q) ?? ''),
       memberId: q(req.query.memberId),
+      ...parseRange(req.query as Record<string, unknown>),
     };
     const page = Math.max(Number(req.query.page) || 1, 1);
     const pageSize = Math.min(Math.max(Number(req.query.pageSize) || 24, 1), 200);
@@ -696,7 +697,12 @@ router.post('/meal-packs/:id/untake', route(async req => (await untakeMealPack(a
 router.post('/meal-packs/:id/cancel', route(async req => (requireDispatch(req.member), await cancelMealPack(actorOf(req), req.params.id), { ok: true })));
 router.post(
   '/meal-packs/:id/missing',
-  route(async req => (await setMealItemMissing(actorOf(req), req.params.id, str(req.body?.ticketId, 'ticketId'), int(req.body?.index, 'index', { min: 0, max: 100 }), Boolean(req.body?.missing), canDispatch(req.member)), { ok: true }))
+  route(async req => {
+    // given = 实发数量；旧客户端只传 missing（true = 0，false = 全发）
+    const given = req.body?.given !== undefined ? int(req.body.given, '数量', { min: 0, max: 9999 }) : req.body?.missing ? 0 : 9999;
+    await setMealItemGiven(actorOf(req), req.params.id, str(req.body?.ticketId, 'ticketId'), int(req.body?.index, 'index', { min: 0, max: 100 }), given, canDispatch(req.member));
+    return { ok: true };
+  })
 );
 router.post(
   '/meal-packs/:id/skip',
