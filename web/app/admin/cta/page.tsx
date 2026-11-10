@@ -33,6 +33,9 @@ interface TemplateRow {
   fixed: number;
 }
 
+/** 下拉里「成员自填」这一项（不是模板 id） */
+const SELF_FILL = '__self_fill__';
+
 function CreateModal({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const toast = useToast();
@@ -47,8 +50,10 @@ function CreateModal({ onClose }: { onClose: () => void }) {
   const submit = async () => {
     setBusy(true);
     try {
+      const selfFill = templateId === SELF_FILL;
       const { id, seated, skipped } = await post<{ id: string; seated: number; skipped: string[] }>('/admin/cta/events', {
-        templateId: templateId || undefined,
+        selfFill: selfFill || undefined,
+        templateId: templateId && !selfFill ? templateId : undefined,
         teams: templateId ? undefined : [{ slots: [{ role: 'DPS' }] }],
         title,
         startTime: toIso(startTime),
@@ -76,9 +81,13 @@ function CreateModal({ onClose }: { onClose: () => void }) {
       }
     >
       <div className="grid gap-3">
-        <Field label={tr('阵容模板')} hint={data && !data.templates.length ? tr('还没有模板：可以先建一个空场次，进去再导入表格') : undefined}>
+        <Field
+          label={tr('阵容模板')}
+          hint={templateId === SELF_FILL ? tr('没有固定阵容：成员打开链接自己选队伍（pt1 ~ pt7）、职责和武器') : data && !data.templates.length ? tr('还没有模板：可以先建一个空场次，进去再导入表格') : undefined}
+        >
           <Select className="input" value={templateId} onChange={e => setTemplateId(e.target.value)}>
             <option value="">{tr('不用模板（空阵容）')}</option>
+            <option value={SELF_FILL}>{tr('成员自填（pt1 ~ pt7）')}</option>
             {data?.templates.map(t => (
               <option key={t.id} value={t.id}>{tr('{0}（{1} 队 · {2} 个位置）', t.name, t.teams, t.slots)}{t.fixed > 0 ? ` · ${tr('固定 {0} 人', t.fixed)}` : ''}</option>
             ))}

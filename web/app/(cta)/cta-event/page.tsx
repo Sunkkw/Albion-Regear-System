@@ -254,9 +254,9 @@ function SlotSheet({
   );
 }
 
-/* ------------------------------ BS 自己加位置 ------------------------------ */
+/* ------------------------------ 自己加位置（BS 链接 / 成员自填） ------------------------------ */
 
-function AddBsSlotModal({ board, onClose, onDone }: { board: CtaBoard; onClose: () => void; onDone: () => void }) {
+function AddSelfSlotModal({ board, onClose, onDone }: { board: CtaBoard; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const roles = useMe().settings.roles;
   const [party, setParty] = useState<number | null>(null);
@@ -267,12 +267,15 @@ function AddBsSlotModal({ board, onClose, onDone }: { board: CtaBoard; onClose: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mineSlot = board.slots.find(s => s.id === board.mine?.slotId) ?? null;
+  // BS 链接 pt1 ~ pt3（只算自己分组的）；成员自填 pt1 ~ pt7（只算普通队）
+  const group = board.bsLink?.group ?? null;
+  const parties = Array.from({ length: group ? 3 : 7 }, (_, i) => i + 1);
 
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
-      const result = await post<{ position: number }>(`/cta/${board.event.code}/bs-slot`, { party, role, weaponId: weapon?.id, characterId: characterId || undefined });
+      const result = await post<{ position: number }>(`/cta/${board.event.code}/self-slot`, { party, role, weaponId: weapon?.id, characterId: characterId || undefined });
       toast.ok(tr('已报名 #{0}', result.position));
       onDone();
       onClose();
@@ -295,10 +298,11 @@ function AddBsSlotModal({ board, onClose, onDone }: { board: CtaBoard; onClose: 
           <div>
             <div className="label">{tr('队伍')}</div>
             <div className="flex flex-wrap gap-1.5">
-              {[1, 2, 3].map(n => {
-                const count = board.slots.filter(s => s.bsGroup === board.bsLink?.group && s.bsParty === n).length;
+              {parties.map(n => {
+                const team = board.slots.find(s => (s.bsGroup ?? null) === group && s.bsParty === n)?.team;
+                const count = team === undefined ? 0 : board.slots.filter(s => s.team === team).length;
                 return (
-                  <button key={n} type="button" aria-pressed={party === n} disabled={count >= 20 && board.slots.find(s => s.id === board.mine?.slotId)?.bsParty !== n} className={clsx('seg min-h-[36px] disabled:opacity-40', party === n && 'seg-on')} onClick={() => setParty(n)}>
+                  <button key={n} type="button" aria-pressed={party === n} disabled={count >= 20 && mineSlot?.team !== team} className={clsx('seg min-h-[36px] disabled:opacity-40', party === n && 'seg-on')} onClick={() => setParty(n)}>
                     pt{n} <b className="font-semibold opacity-70">{count}/20</b>
                   </button>
                 );
@@ -406,6 +410,7 @@ function CtaEventInner() {
   if (!board) return <Loading />;
 
   const bsLink = board.bsLink ?? null;
+  const selfFill = Boolean(board.event.selfFill && !bsLink);
   // BS 链接只看自己分组和「所有 BS」的队；主链接能看到 BS 队但不能报
   const ownBs = (s: CtaSlotView) => s.bsGroup === bsLink?.group || s.bsGroup === BS_FILL;
   const canPick = (s: CtaSlotView) => (bsLink ? bsLink.allowed && ownBs(s) : !s.bsGroup);
@@ -463,7 +468,9 @@ function CtaEventInner() {
               : pendingMine
                 ? tr('待安排（管理员会给你排位置）')
                 : editable
-                  ? tr('点一个空位就能报名')
+                  ? selfFill
+                    ? tr('点「添加我的位置」就能报名')
+                    : tr('点一个空位就能报名')
                   : statusLabel(board.event.status)}
         </div>
       </div>
@@ -478,7 +485,11 @@ function CtaEventInner() {
               {tr('报待定')}
             </button>
           )}
-          {!view.freeOnly && <button className="btn-primary btn-sm" onClick={() => setView({ freeOnly: true })}>{tr('只看空位')}</button>}
+          {selfFill ? (
+            <button className="btn-primary btn-sm" onClick={() => setAddingBs(true)}>{tr('添加我的位置')}</button>
+          ) : (
+            !view.freeOnly && <button className="btn-primary btn-sm" onClick={() => setView({ freeOnly: true })}>{tr('只看空位')}</button>
+          )}
         </span>
       ) : null}
     </>
@@ -540,6 +551,14 @@ function CtaEventInner() {
               </div>
             </div>
           )}
+          {selfFill && (
+            <div className="flex flex-wrap items-center gap-2 rounded-[10px] border border-boar-500/25 bg-boar-500/[0.08] px-3 py-2 text-sm text-boar-200">
+              <span className="min-w-0 flex-1">{tr('这一场自己填位置：选队伍（pt1 ~ pt7）、职责和武器。')}</span>
+              {editable && (board.characters?.length ?? 0) > 0 && (
+                <button className="btn-primary btn-sm" onClick={() => setAddingBs(true)}>{tr('添加我的位置')}</button>
+              )}
+            </div>
+          )}
           {board.event.note && <div className="rounded-[10px] border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-sm text-slate-300">{board.event.note}</div>}
         </section>
       </div>
@@ -556,9 +575,9 @@ function CtaEventInner() {
       </div>
 
       <main className="mx-auto max-w-[1500px] px-4 lg:px-8">
-        {!wide && !bsLink && view.team >= 2 && front > 0 && <div className="mt-3 rounded-[10px] border border-boar-500/25 bg-boar-500/[0.08] px-3 py-2 text-[13px] text-boar-300">{tr('一队、二队还有 {0} 个空位，请先填满一二队', front)}</div>}
+        {!wide && !bsLink && !selfFill && view.team >= 2 && front > 0 && <div className="mt-3 rounded-[10px] border border-boar-500/25 bg-boar-500/[0.08] px-3 py-2 text-[13px] text-boar-300">{tr('一队、二队还有 {0} 个空位，请先填满一二队', front)}</div>}
         <div className="pt-3">
-          {bsLink && shown.slots.length === 0 ? (
+          {(bsLink || selfFill) && shown.slots.length === 0 ? (
             <div className="rounded-xl border border-dashed border-white/[0.12] px-4 py-8 text-center text-sm text-slate-400">{tr('还没有人报名，点「添加我的位置」选队伍、职责和武器。')}</div>
           ) : (
           <CtaBoardView
@@ -588,7 +607,7 @@ function CtaEventInner() {
         </div>
       )}
 
-      {addingBs && <AddBsSlotModal board={board} onClose={() => setAddingBs(false)} onDone={reload} />}
+      {addingBs && <AddSelfSlotModal board={board} onClose={() => setAddingBs(false)} onDone={reload} />}
 
       {openSlot && (
         <SlotSheet

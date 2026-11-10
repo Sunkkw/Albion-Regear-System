@@ -25,6 +25,8 @@ export const CTA_MAX_TEAMS = 8;
 export const CTA_MAX_BS_TEAMS = 16;
 /** BS 自己加位置时能选的队：pt1 ~ pt3 */
 export const CTA_BS_PARTIES = 3;
+/** 成员自填场次：成员自己选的队 pt1 ~ pt7 */
+export const CTA_SELF_PARTIES = 7;
 export const CTA_MAX_SLOTS_PER_TEAM = 20;
 /** 所有 BS 都能选的队（Fill Slot） */
 export const BS_FILL = '*';
@@ -601,14 +603,18 @@ function headerFields(input: EventInput) {
   return out;
 }
 
-export async function createEvent(actor: Actor, input: EventInput & { templateId?: unknown; teams?: unknown }) {
+export async function createEvent(actor: Actor, input: EventInput & { templateId?: unknown; teams?: unknown; selfFill?: unknown }) {
   const title = cleanText(input.title, '标题', 60);
   if (!title) throw badRequest('请填标题');
   const startTime = parseDate(input.startTime, '开打时间')!;
   const closeAt = parseDate(input.closeAt, '报名截止', true);
+  const selfFill = input.selfFill === true;
   let teams: TeamInput[];
   let templateId: string | null = null;
-  if (input.templateId) {
+  if (selfFill) {
+    // 成员自填：不建位置，队是成员加位置时才开的
+    teams = [];
+  } else if (input.templateId) {
     const template = await prisma.ctaTemplate.findUnique({ where: { id: String(input.templateId) } });
     if (!template || template.archivedAt) throw notFound('模板不存在');
     teams = parseTeams(template.teamsJson);
@@ -627,12 +633,13 @@ export async function createEvent(actor: Actor, input: EventInput & { templateId
       teamsJson: JSON.stringify(teamNames),
       ...headerFields(input),
       templateId,
+      selfFill,
       createdBy: actor.id,
     },
   });
   await prisma.ctaSlot.createMany({ data: slotRows(event.id, teams) });
   const { seated, skipped } = await seatFixedPlayers(actor, event.id, teams);
-  await audit(actor, 'cta.event_create', event.id, { title, templateId, seated });
+  await audit(actor, 'cta.event_create', event.id, { title, templateId, selfFill, seated });
   return { id: event.id, code: event.code, seated, skipped };
 }
 
@@ -1025,6 +1032,8 @@ export async function getBoard(event: CtaEvent, options: BoardOptions = {}) {
       massLocation: event.massLocation,
       sets: event.sets,
       awardedAt: event.awardedAt,
+      /** 成员自填：主链接上成员自己加位置 */
+      selfFill: event.selfFill,
       /** BS 位置还能不能自己报 / 改（大团锁了也行，发分后不行） */
       bsOpen: bsClosedReason(event) === null,
       ...(options.admin ? { awardedBy: event.awardedBy, award: event.awardJson ? (JSON.parse(event.awardJson) as AwardRecord) : null } : {}),
@@ -1178,15 +1187,17 @@ export async function joinSlot(input: JoinInput): Promise<{ slot: CtaSlot; moved
 }
 
 /**
- * BS 从专用链接加一个位置：自己选队（pt1 ~ pt3）、职责和武器，排进这一队（还没有就开），原来的位置让出来。
- * 身份组由路由先核对。
+ * 成员自己加一个位置：自己选队、职责和武器，排进这一队（还没有就开），原来的位置让出来。
+ * bsGroup 有值 = 从 BS 专用链接加（pt1 ~ pt3，身份组由路由先核对）；空 = 成员自填场次的主链接（pt1 ~ pt7）。
  */
-export async function addBsSlot(input: { eventId: string; memberId: string; bsGroup: string; party?: unknown; role?: unknown; weaponId?: unknown; characterId?: string | null; via: CtaVia }) {
+export async function addSelfSlot(input: { eventId: string; memberId: string; bsGroup: string | null; party?: unknown; role?: unknown; weaponId?: unknown; characterId?: string | null; via: CtaVia }) {
   const event = await loadEvent(input.eventId);
-  const closed = writeClosedReason(event, { bs: true });
+  const bs = Boolean(input.bsGroup);
+  if (!bs && !event.selfFill) throw forbidden('这一场不能自己加位置');
+  const closed = writeClosedReason(event, { bs });
   if (closed) throw new HttpError(409, closed);
   const party = Number(input.party);
-  if (!Number.isInteger(party) || party < 1 || party > CTA_BS_PARTIES) throw badRequest('请选队伍');
+  if (!Number.isInteger(party) || party < 1 || party > (bs ? CTA_BS_PARTIES : CTA_SELF_PARTIES)) throw badRequest('请选队伍');
   const role = String(input.role ?? '');
   if (!(await getSettings()).roles.includes(role)) throw badRequest(`职责不对：${role}`);
   if (!input.weaponId) throw badRequest('请选武器');
@@ -1195,7 +1206,7 @@ export async function addBsSlot(input: { eventId: string; memberId: string; bsGr
   const character = await pickCharacter(input.memberId, event.id, input.characterId);
   const result = await serial(() => prisma.$transaction(async tx => {
     const current = await tx.ctaSignup.findUnique({ where: { eventId_memberId: { eventId: event.id, memberId: input.memberId } }, include: { slot: true } });
-    await assertSignupOpen(tx, event.id, { bs: true, fromMainSlot: Boolean(current?.slot && !current.slot.bsGroup) });
+    await assertSignupOpen(tx, event.id, { bs, fromMainSlot: Boolean(current?.slot && !current.slot.bsGroup) });
     const fromPos = current?.slot?.position ?? null;
     if (current) {
       await tx.ctaSignup.update({ where: { id: current.id }, data: { slotId: null } });
@@ -1207,15 +1218,17 @@ export async function addBsSlot(input: { eventId: string; memberId: string; bsGr
     if (team !== undefined) {
       if (slots.filter(s => s.team === team).length >= CTA_MAX_SLOTS_PER_TEAM) throw new HttpError(409, '这一队满了，换一队吧');
     } else {
-      if (new Set(slots.filter(s => s.bsGroup).map(s => s.team)).size >= CTA_MAX_BS_TEAMS) throw new HttpError(409, 'BS 的队已经满了');
-      // 开新队：同一个 BS 的队按 pt 顺序排，后面的队往后挪
+      const teamsOf = (list: typeof slots) => new Set(list.map(s => s.team));
+      if (bs && teamsOf(slots.filter(s => s.bsGroup)).size >= CTA_MAX_BS_TEAMS) throw new HttpError(409, 'BS 的队已经满了');
+      if (!bs && teamsOf(slots.filter(s => !s.bsGroup)).size >= CTA_MAX_TEAMS) throw new HttpError(409, `最多 ${CTA_MAX_TEAMS} 个队`);
+      // 开新队：同一组的队按 pt 顺序排，后面的队往后挪；普通队排在 BS 队前面
       const teamCount = slots.reduce((max, s) => Math.max(max, s.team + 1), 0);
-      const later = inGroup.filter(s => s.bsParty! > party).map(s => s.team);
+      const later = [...inGroup.filter(s => s.bsParty! > party), ...(bs ? [] : slots.filter(s => s.bsGroup))].map(s => s.team);
       team = later.length ? Math.min(...later) : teamCount;
       const { teamsJson } = await tx.ctaEvent.findUniqueOrThrow({ where: { id: event.id }, select: { teamsJson: true } });
       const stored = parseTeamNames(teamsJson);
       const names = Array.from({ length: teamCount }, (_, i) => stored[i] ?? '');
-      names.splice(team, 0, `${input.bsGroup} pt${party}`);
+      names.splice(team, 0, bs ? `${input.bsGroup} pt${party}` : `pt${party}`);
       if (later.length) await tx.ctaSlot.updateMany({ where: { eventId: event.id, team: { gte: team } }, data: { team: { increment: 1 } } });
       await tx.ctaEvent.update({ where: { id: event.id }, data: { teamsJson: JSON.stringify(names) } });
     }

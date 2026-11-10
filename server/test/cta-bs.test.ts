@@ -192,7 +192,7 @@ test('BS 自己加位置：选 pt、职责和武器，队按 pt 排序，满了�
     await prisma.character.create({ data: { id: `self-${i}`, name: `S${i}`, memberId: m.id } });
     people.push(m);
   }
-  const add = (i: number, party: unknown = 1, group = 'Lesaro', role: unknown = 'DPS', weaponId: unknown = '2H_AXE_AVALON') => cta.addBsSlot({ eventId, memberId: people[i].id, bsGroup: group, party, role, weaponId, via: 'web' });
+  const add = (i: number, party: unknown = 1, group = 'Lesaro', role: unknown = 'DPS', weaponId: unknown = '2H_AXE_AVALON') => cta.addSelfSlot({ eventId, memberId: people[i].id, bsGroup: group, party, role, weaponId, via: 'web' });
   for (const bad of [null, 0, 4, 'x']) await assert.rejects(add(0, bad), /请选队伍/);
   await assert.rejects(add(0, 1, 'Lesaro', 'Nope'), /职责不对/);
   await assert.rejects(add(0, 1, 'Lesaro', 'DPS', null), /请选武器/);

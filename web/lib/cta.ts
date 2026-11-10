@@ -69,6 +69,8 @@ export interface CtaBoard {
     awardedAt: string | null;
     /** BS 位置还能不能自己报 / 改（大团锁了也行，发分后不行） */
     bsOpen?: boolean;
+    /** 成员自填：主链接上成员自己加位置（pt1 ~ pt7） */
+    selfFill?: boolean;
     /** 只有管理视图有 */
     awardedBy?: string | null;
     award?: CtaAwardRecord | null;

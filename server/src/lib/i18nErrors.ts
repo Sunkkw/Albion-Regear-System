@@ -467,7 +467,7 @@ const ERRORS: ErrorTable = {
   '待安排（管理员会给你排位置）': 'Waiting list (an admin will place you)',
   "请选队伍": "Choose a party",
   "这一队满了，换一队吧": "This party is full. Choose another",
-  "这个链接不能加位置": "This link can't add slots",
+  "这一场不能自己加位置": "This event doesn't allow adding your own slot",
   "BS 的队已经满了": "All BS parties are full",
   "请选武器": "Choose a weapon",
   "这个链接只能报 BS 的位置": "This link can only sign up for BS slots",

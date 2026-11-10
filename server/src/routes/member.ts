@@ -28,7 +28,7 @@ import { createMealTicket, estimateMealPrices, myMealTickets, withdrawMealTicket
 import { getMealMenu } from '../services/mealMenu';
 import { AUCTION_IMAGES_MAX, cancelAuction, confirmDelivered, confirmSilver, createAuction, getAuction, listAuctions, placeBid, voidSale, withdrawBid } from '../services/auctions';
 import { createFeedback, FEEDBACK_IMAGES_MAX, feedbackCategories, myFeedback } from '../services/feedback';
-import { addBsSlot, bsEvents, bsGroupByCode, ctaBus, resolveCode, getBoard, joinSlot, weaponLibrary, joinTentative, leaveEvent, memberEvents, signupCharacters, type CtaChange } from '../services/cta';
+import { addSelfSlot, bsEvents, bsGroupByCode, ctaBus, resolveCode, getBoard, joinSlot, weaponLibrary, joinTentative, leaveEvent, memberEvents, signupCharacters, type CtaChange } from '../services/cta';
 
 import { getRuleSets } from '../services/regearRules';
 import { ruleSetForTags } from '../lib/regearLevel';
@@ -564,15 +564,14 @@ router.put(
   })
 );
 
-/** BS 自己加位置：选队、职责和武器 */
+/** 自己加位置（BS 链接 / 成员自填场次）：选队、职责和武器 */
 router.post(
-  '/cta/:code/bs-slot',
+  '/cta/:code/self-slot',
   route(async req => {
     const { event, bsGroup } = await resolveCode(req.params.code);
-    if (!bsGroup) throw forbidden('这个链接不能加位置');
-    if (!(await hasBsRole(req.member!, bsGroup))) throw forbidden('你没有这个 BS 的身份组');
+    if (bsGroup && !(await hasBsRole(req.member!, bsGroup))) throw forbidden('你没有这个 BS 的身份组');
     const characterId = req.body?.characterId ? str(req.body.characterId, '角色', { max: 40 }) : null;
-    return addBsSlot({ eventId: event.id, memberId: req.member!.id, bsGroup, party: req.body?.party, role: req.body?.role, weaponId: req.body?.weaponId, characterId, via: 'web' });
+    return addSelfSlot({ eventId: event.id, memberId: req.member!.id, bsGroup, party: req.body?.party, role: req.body?.role, weaponId: req.body?.weaponId, characterId, via: 'web' });
   })
 );
 
