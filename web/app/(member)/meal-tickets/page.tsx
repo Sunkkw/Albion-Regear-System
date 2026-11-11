@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { api, post, qs, useApi } from '@/lib/api';
 import { silver, SLOT_LABELS, utc } from '@/lib/format';
 import { Lightbox } from '@/components/attendance';
-import { MEAL_STATUS, MealItemList, MealLockerInfo, type MealTicket } from '@/components/meal';
+import { MEAL_STATUS, MealItemList, MealLockerInfo, PriceTags, type MealTicket } from '@/components/meal';
 import { ItemIcon } from '@/components/items';
 import { ItemPicker, type CatalogItem } from '@/components/itempicker';
 import { Confirm, Empty, ErrorBox, Field, Loading, PageHeader, Spinner, Stat, useToast } from '@/components/ui';
@@ -145,14 +145,19 @@ function ApplyForm({ balance, onDone }: { balance: number; onDone: () => void })
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [prices, setPrices] = useState<Record<string, number | null>>({});
+  const [priceTags, setPriceTags] = useState<Record<string, { manual?: boolean; grouped?: boolean }>>({});
 
   // 预估价：新选的物品去服务器取单价（和审批同一套价格库）
   const missingIds = [...new Set(items.map(i => i.itemId))].filter(id => !(id in prices)).sort().join(',');
   useEffect(() => {
     if (!missingIds) return;
     let alive = true;
-    api<{ prices: Record<string, number | null> }>(`/meal-tickets/estimate${qs({ ids: missingIds })}`)
-      .then(r => alive && setPrices(prev => ({ ...prev, ...r.prices })))
+    api<{ prices: Record<string, number | null>; tags?: Record<string, { manual?: boolean; grouped?: boolean }> }>(`/meal-tickets/estimate${qs({ ids: missingIds })}`)
+      .then(r => {
+        if (!alive) return;
+        setPrices(prev => ({ ...prev, ...r.prices }));
+        setPriceTags(prev => ({ ...prev, ...(r.tags ?? {}) }));
+      })
       .catch(() => undefined);
     return () => {
       alive = false;
@@ -261,7 +266,7 @@ function ApplyForm({ balance, onDone }: { balance: number; onDone: () => void })
                 <div className="truncate text-sm text-slate-100">{names[item.itemId] ?? item.itemId}</div>
                 <div className="text-[11px] text-slate-500">
                   {item.itemId.startsWith('CUSTOM_') ? tr('自定义') : `${item.slot ? SLOT_LABELS[item.slot] ?? item.slot : ''} · ${item.itemId}`}
-                  {item.itemId in prices && (prices[item.itemId] === null ? <span className="ml-1 text-rose-400">· {tr('无报价')}</span> : <span className="ml-1">· {tr('估价 {0}', silver(prices[item.itemId]!))}</span>)}
+                  {item.itemId in prices && (prices[item.itemId] === null ? <span className="ml-1 text-rose-400">· {tr('无报价')}</span> : <><span className="ml-1">· {tr('估价 {0}', silver(prices[item.itemId]!))}</span><PriceTags grouped={priceTags[item.itemId]?.grouped} manual={priceTags[item.itemId]?.manual} /></>)}
                 </div>
               </div>
               <input

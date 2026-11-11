@@ -38,6 +38,10 @@ export interface MealItem {
   /** 系统估价单价（0 = 没有报价） */
   unitPrice: number;
   unpriced?: boolean;
+  /** 管理员定价（饭票菜单里填的价 / 价格库手工价 / 这一阶的共价） */
+  manualPrice?: boolean;
+  /** 同阶共价（这一阶所有变体一个价） */
+  grouped?: boolean;
   /** 发放时缺货、没发 */
   missing?: boolean;
   /** 发放时只有一部分货：实发数量（0 < given < count） */
@@ -89,19 +93,36 @@ async function balancesOf(memberIds: string[]) {
 async function priceItems(items: Array<{ itemId: string; quality: number; count: number; missing?: boolean; given?: number }>): Promise<MealItem[]> {
   // 饭票菜单里手动填的价格优先；自定义物品没填 = 无报价
   const manual = await mealManualPrices(items.map(i => i.itemId));
-  const { index } = await getRegearPriceIndex(items.map(i => i.itemId).filter(id => !manual.has(id)));
+  const { index, grouped } = await getRegearPriceIndex(items.map(i => i.itemId).filter(id => !manual.has(id)));
   return items.map(item => {
-    const unitPrice = (manual.has(item.itemId) ? manual.get(item.itemId) : resolveUnitPrice(index, item.itemId, item.quality)?.unitPrice) ?? 0;
-    return { itemId: item.itemId, quality: item.quality, count: item.count, unitPrice, ...(unitPrice ? {} : { unpriced: true }), ...(item.missing ? { missing: true } : {}), ...(item.given !== undefined ? { given: item.given } : {}) };
+    const menuPrice = manual.has(item.itemId);
+    const resolved = menuPrice ? null : resolveUnitPrice(index, item.itemId, item.quality);
+    const unitPrice = (menuPrice ? manual.get(item.itemId) : resolved?.unitPrice) ?? 0;
+    const group = menuPrice ? undefined : grouped.get(item.itemId);
+    const isManual = Boolean(unitPrice) && (menuPrice || (group ? group.manual : Boolean(resolved?.manual)));
+    return {
+      itemId: item.itemId,
+      quality: item.quality,
+      count: item.count,
+      unitPrice,
+      ...(unitPrice ? {} : { unpriced: true }),
+      ...(isManual ? { manualPrice: true } : {}),
+      ...(unitPrice && group ? { grouped: true } : {}),
+      ...(item.missing ? { missing: true } : {}),
+      ...(item.given !== undefined ? { given: item.given } : {}),
+    };
   });
 }
 
-/** 申请页预估价：物品 → 单价（品质 1；没报价 = null） */
-export async function estimateMealPrices(itemIds: string[]): Promise<Record<string, number | null>> {
+/** 申请页预估价：物品 → 单价（品质 1；没报价 = null）；tags = 同阶共价 / 管理员定价 */
+export async function estimateMealPrices(itemIds: string[]) {
   const ids = [...new Set(itemIds)].slice(0, MEAL_ITEMS_MAX);
-  if (ids.length === 0) return {};
+  if (ids.length === 0) return { prices: {}, tags: {} };
   const priced = await priceItems(ids.map(itemId => ({ itemId, quality: 1, count: 1 })));
-  return Object.fromEntries(priced.map(item => [item.itemId, item.unpriced ? null : item.unitPrice]));
+  const prices: Record<string, number | null> = Object.fromEntries(priced.map(item => [item.itemId, item.unpriced ? null : item.unitPrice]));
+  const tags: Record<string, { manual?: boolean; grouped?: boolean }> = {};
+  for (const item of priced) if (item.manualPrice || item.grouped) tags[item.itemId] = { ...(item.manualPrice ? { manual: true } : {}), ...(item.grouped ? { grouped: true } : {}) };
+  return { prices, tags };
 }
 
 type TicketRow = Prisma.MealTicketGetPayload<object> & {

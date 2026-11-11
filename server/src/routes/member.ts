@@ -391,7 +391,7 @@ router.get('/meal-tickets', route(req => myMealTickets(req.member!.id)));
 
 router.get(
   '/meal-tickets/estimate',
-  route(async req => ({ prices: await estimateMealPrices(String(req.query.ids ?? '').split(',').map(id => id.trim()).filter(Boolean)) }))
+  route(async req => estimateMealPrices(String(req.query.ids ?? '').split(',').map(id => id.trim()).filter(Boolean)))
 );
 
 router.post(

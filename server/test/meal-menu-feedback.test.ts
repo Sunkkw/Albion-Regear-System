@@ -120,13 +120,14 @@ test('自定义物品：手动价格、能申请、名字跟着走；删掉后�
   const m = await prisma.member.create({ data: { displayName: 'C' } });
   const ticket = await meal.createMealTicket(m, { items: [{ itemId, count: 2 }, { itemId: 'T8_MEAL_STEW', count: 1 }], request: '', evidencePath: null });
   assert.equal(ticket.estValue, 10123);
-  assert.deepEqual(await meal.estimateMealPrices([itemId]), { [itemId]: 5000 });
+  assert.deepEqual(await meal.estimateMealPrices([itemId]), { prices: { [itemId]: 5000 }, tags: { [itemId]: { manual: true } } });
   let mine = await meal.myMealTickets(m.id);
   assert.equal(mine.labels[itemId], '坐骑券');
   assert.equal(mine.tickets[0].items[0].slot, null);
+  assert.equal(mine.tickets[0].items.find(i => i.itemId === 'T8_MEAL_STEW')?.manualPrice, true, '菜单里填的价 = 管理员定价');
 
   await menu.updateMealMenuItem(admin, id, { name: '坐骑兑换券', price: '' });
-  assert.deepEqual(await meal.estimateMealPrices([itemId]), { [itemId]: null });
+  assert.deepEqual(await meal.estimateMealPrices([itemId]), { prices: { [itemId]: null }, tags: {} });
 
   await menu.removeMealMenuItems(admin, [id]);
   assert.equal((await menu.getMealMenu()).items.some(i => i.id === id), false);

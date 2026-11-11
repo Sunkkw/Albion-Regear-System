@@ -14,10 +14,24 @@ export interface MealItem {
   count: number;
   unitPrice: number;
   unpriced?: boolean;
+  /** 管理员定价（菜单价 / 价格库手工价 / 整阶共价） */
+  manualPrice?: boolean;
+  /** 同阶共价 */
+  grouped?: boolean;
   missing?: boolean;
   /** 发放时只有一部分货：实发数量 */
   given?: number;
   slot?: string | null;
+}
+
+/** 估价来源标记：同阶共价 / 管理员定价（和补装审核一样的说法） */
+export function PriceTags({ grouped, manual }: { grouped?: boolean; manual?: boolean }) {
+  return (
+    <>
+      {grouped && <span className="ml-1 text-amber-300/80">· {tr('同阶共价')}</span>}
+      {manual && <span className="ml-1 text-sky-300">· {tr('管理员定价')}</span>}
+    </>
+  );
 }
 
 /** 管理员改过的一行：from = 成员原来要的，to = 现在给的（0 = 不给） */
@@ -104,6 +118,7 @@ export function MealItemList({
             {!compact && (
               <div className="text-[11px] text-slate-500">
                 {item.unpriced ? <span className="font-semibold text-rose-400">{tr('无报价')}</span> : tr('估价 {0}', silver(item.unitPrice))}
+                {!item.unpriced && <PriceTags grouped={item.grouped} manual={item.manualPrice} />}
               </div>
             )}
           </div>
