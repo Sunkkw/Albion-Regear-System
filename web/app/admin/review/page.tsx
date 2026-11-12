@@ -366,7 +366,7 @@ function ReviewCard({
   const payout = claim.mode === 'points' ? Math.round((value * claim.pointsRate) / 100) : Math.round((value * claim.regearRate) / 100);
 
   return (
-    <div className={clsx('card p-4', selected && '!border-boar-500/60')}>
+    <div className={clsx('card p-4', claim.tags.includes('8.3') ? 'card-teal' : claim.tags.includes('7.3') && 'card-gold',selected && '!border-boar-500/60')}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {selectable && <input type="checkbox" className="h-4 w-4 accent-boar-500" checked={selected} onChange={e => onSelect(e.target.checked)} />}
         <span className="font-semibold text-slate-100">{claim.characterName}</span>
