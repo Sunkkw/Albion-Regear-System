@@ -237,7 +237,7 @@ const ERRORS: ErrorTable = {
   '重抽人数必须是 1-50': 'Reroll count must be 1-50',
   '没有还没中奖的参与者了': 'No remaining entrants who have not won',
   '只能取消进行中的抽奖': 'Only active giveaways can be cancelled',
-  '系统设置里还没填 {0} 服务器 ID': 'The {0} server ID is not set in System Settings yet',
+  '「服务器与身份组」里还没填 {0} 服务器 ID': 'The {0} server ID is not set in Servers & Roles yet',
   '先在 Ticket 设置里选「新 Ticket 建在哪个分类」': 'First choose "Category for new tickets" in the ticket settings',
   '同时开单的人太多，请再点一次': 'Too many tickets opened at once, please click again',
   '没有这个 Ticket': 'No such ticket',

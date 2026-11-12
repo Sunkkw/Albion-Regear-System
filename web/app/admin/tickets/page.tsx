@@ -197,7 +197,7 @@ function SettingsCard() {
         <Field label={tr('归档记录发到哪个频道（可选）')}>
           <ChannelSelect platform="discord" value={s.logChannelId} onChange={v => setS({ ...s, logChannelId: v })} placeholder={tr('不发')} />
         </Field>
-        <Field label={tr('管理身份组 ID（逗号分隔）')} hint={tr('能看所有 Ticket；留空 = 用系统设置里的 Discord 管理员身份组')}>
+        <Field label={tr('管理身份组 ID（逗号分隔）')} hint={tr('能看所有 Ticket；留空 = 用「服务器与身份组」里的 Discord 管理员身份组')}>
           <input className="input font-mono text-xs" value={rolesText} onChange={e => setRolesText(e.target.value)} />
         </Field>
         <Field label={tr('面板按钮（逗号分隔，1-5 个）')} hint={tr('每个按钮一种 Ticket，比如 补装问题, 入会申请, 其他')}>

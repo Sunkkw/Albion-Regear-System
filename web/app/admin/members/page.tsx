@@ -70,7 +70,7 @@ export default function MembersPage() {
     <>
       <PageHeader
         title={tr('成员 · 箱子 · 标签')}
-        subtitle={tr('箱子编号会显示在 Cut-off 和审核卡片上。补装等级上限：没有标签平 9，7.3 Regear 平 10，8.3 Regear 平 11；披风 6.3 平 7，7.3 / 8.3 平 8（超过的装备审核时红框）。在系统设置里给标签绑定 DC / KOOK 身份组后，标签按身份组自动同步，这里不能手动改。')}
+        subtitle={tr('箱子编号会显示在 Cut-off 和审核卡片上。补装等级上限：没有标签平 9，7.3 Regear 平 10，8.3 Regear 平 11；披风 6.3 平 7，7.3 / 8.3 平 8（超过的装备审核时红框）。在「服务器与身份组」里给标签绑定 DC / KOOK 身份组后，标签按身份组自动同步，这里不能手动改。')}
         actions={
           <button className="btn-ghost" onClick={() => setImporting(true)}>
             <Upload className="h-4 w-4" />{' '}{tr('批量导入箱子编号')}</button>

@@ -43,7 +43,7 @@ export function BotStatusBar({ need = ['discord', 'kook'] }: { need?: Array<'dis
   const { data, reload } = useApi<BotStatus>('/admin/bot/status');
   if (!data) return null;
   const row = (label: string, s: PlatformStatus) => {
-    const problem = !s.tokenConfigured ? tr('没配置 Bot Token') : !s.guildId ? tr('系统设置里没填服务器 ID') : !data.enabled ? tr('机器人没开（BOT_ENABLED）') : !s.connected ? (s.error ?? tr('未连接')) : null;
+    const problem = !s.tokenConfigured ? tr('没配置 Bot Token') : !s.guildId ? tr('「服务器与身份组」里没填服务器 ID') : !data.enabled ? tr('机器人没开（BOT_ENABLED）') : !s.connected ? (s.error ?? tr('未连接')) : null;
     return (
       <span className="flex items-center gap-1.5">
         <span className={clsx('h-2 w-2 rounded-full', problem ? 'bg-rose-400' : 'bg-emerald-400')} />

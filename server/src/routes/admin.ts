@@ -833,7 +833,7 @@ async function botChannels(refresh: boolean) {
   if (channelCache && Date.now() - channelCache.at < 60_000 && !refresh) return channelCache.value;
   const settings = await getSettings();
   const load = async <T>(guildId: string, fn: (id: string) => Promise<T[]>, label: string) => {
-    if (!guildId) return { channels: [] as T[], error: `系统设置里还没填 ${label} 服务器 ID` };
+    if (!guildId) return { channels: [] as T[], error: `「服务器与身份组」里还没填 ${label} 服务器 ID` };
     try {
       return { channels: await fn(guildId), error: null };
     } catch (error) {
