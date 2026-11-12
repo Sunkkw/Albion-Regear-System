@@ -164,12 +164,6 @@ const mealSlot = (itemId: string) => (isCustomItem(itemId) ? null : slotOfItem(i
 const labelsFor = (tickets: Array<{ itemsJson: string; changesJson?: string }>) =>
   mealItemLabels(tickets.flatMap(t => [...parseMealItems(t.itemsJson), ...parseMealChanges(t.changesJson ?? '[]')].map(i => i.itemId)));
 
-/** 旧版「批准时直接扣钱」的饭票：已经扣过款 = 已发放 */
-export async function migrateLegacyMealTickets() {
-  const { count } = await prisma.mealTicket.updateMany({ where: { status: 'approved', ledgerId: { not: null } }, data: { status: 'delivered' } });
-  if (count) console.log(`[meal] 旧饭票 ${count} 张改为「已发放」`);
-}
-
 /* ------------------------------ 成员 ------------------------------ */
 
 async function validateItems(raw: unknown) {

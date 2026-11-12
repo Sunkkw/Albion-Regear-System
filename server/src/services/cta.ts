@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { randomInt } from 'node:crypto';
-import { Prisma, type CtaEvent, type CtaSlot, type CtaSignup, type Member } from '@prisma/client';
+import { Prisma, type CtaEvent, type CtaSlot, type CtaSignup } from '@prisma/client';
 import prisma from '../db';
 import { badRequest, forbidden, HttpError, notFound } from '../http';
 import { BATTLE_MOUNTS, battleMountName, isBattleMount, isCombatWeapon, WEAPON_FAMILIES, weaponFamilyOf } from '../lib/ctaWeapons';
@@ -37,10 +37,6 @@ export type CtaVia = 'web' | 'discord' | 'kook' | 'admin';
 const WEAPON_ID = /^[A-Z0-9][A-Z0-9_]{1,60}$/;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
 
-export function canManageCta(member: Pick<Member, 'isAdmin' | 'canAttendance'> | undefined): boolean {
-  return Boolean(member?.isAdmin || member?.canAttendance);
-}
-
 /* ------------------------------ 实时事件 ------------------------------ */
 
 export interface CtaChange {
@@ -70,7 +66,7 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** 成员还能不能自己报名 / 取消：开放中、并且没过截止时间（自动锁定每分钟才跑一次，截止由写入这边保证） */
+/** 成员还能不能自己报名 / 取消：开放中、并且没过截止时间（自动锁定每 30 秒才跑一次，截止由写入这边保证） */
 function signupClosedReason(event: Pick<CtaEvent, 'status' | 'closeAt'>, leaving = false): string | null {
   const locked = event.status === 'locked' || (event.status === 'open' && event.closeAt !== null && event.closeAt.getTime() <= Date.now());
   if (locked) return leaving ? '报名已锁定，要调整请找管理' : '报名已锁定';
@@ -161,29 +157,6 @@ function cleanAltWeapons(raw: unknown, primary: string | null): string[] {
 export function mergeLabel(label: string, note: string): { label: string; note: string } {
   if (!label || label === 'Caller') return { label, note };
   return { label: '', note: (note && note !== label ? `${label} · ${note}` : label).slice(0, 60) };
-}
-
-/** 旧数据：把场次 / 模板里的非 Caller 标签并进备注（启动时跑一次，没有要改的就什么都不做） */
-export async function migrateCtaLabels() {
-  const slots = await prisma.ctaSlot.findMany({ where: { label: { notIn: ['', 'Caller'] } } });
-  for (const slot of slots) await prisma.ctaSlot.update({ where: { id: slot.id }, data: mergeLabel(slot.label, slot.note) });
-  const templates = await prisma.ctaTemplate.findMany();
-  let changed = 0;
-  for (const template of templates) {
-    const teams = parseTeams(template.teamsJson);
-    let dirty = false;
-    for (const team of teams)
-      team.slots = team.slots.map(slot => {
-        if (!slot.label || slot.label === 'Caller') return slot;
-        dirty = true;
-        return { ...slot, ...mergeLabel(slot.label, slot.note ?? '') };
-      });
-    if (dirty) {
-      changed += 1;
-      await prisma.ctaTemplate.update({ where: { id: template.id }, data: { teamsJson: JSON.stringify(teams) } });
-    }
-  }
-  return { slots: slots.length, templates: changed };
 }
 
 function cleanBuildRef(raw: unknown): string | null {
@@ -770,10 +743,15 @@ export async function bsEvents(memberId: string, group: string) {
       signups: { where: { memberId }, select: { slot: { select: { team: true, position: true, bsGroup: true, role: true, weaponId: true } } } },
     },
   });
-  const names = await weaponNames(events.map(e => e.signups[0]?.slot?.weaponId));
+  const [names, links] = await Promise.all([
+    weaponNames(events.map(e => e.signups[0]?.slot?.weaponId)),
+    prisma.ctaBsLink.findMany({ where: { eventId: { in: events.map(e => e.id) }, bsGroup: group }, select: { eventId: true, code: true } }),
+  ]);
+  const linkOf = new Map(links.map(l => [l.eventId, l.code]));
   const rows = [];
   for (const e of events) {
-    const code = (await bsLinksOf(e.id)).find(l => l.group === group)?.code;
+    // 已经有链接的直接用；没有的才走 bsLinksOf 补建（这个 BS 不在这场 / 设置里就没有）
+    const code = linkOf.get(e.id) ?? (await bsLinksOf(e.id)).find(l => l.group === group)?.code;
     if (!code) continue;
     const mine = e.signups[0];
     const team = mine?.slot?.team;
@@ -934,7 +912,7 @@ export async function regenerateCode(actor: Actor, id: string) {
   return { code };
 }
 
-/** 到截止时间的自动锁定（后台任务每分钟跑） */
+/** 到截止时间的自动锁定（后台每 30 秒跑） */
 export async function lockDueEvents() {
   const due = await prisma.ctaEvent.findMany({ where: { status: 'open', closeAt: { lte: new Date() } }, select: { id: true } });
   for (const event of due) await setEventStatus(null, event.id, 'lock').catch(error => console.warn('[cta] 自动锁定失败:', (error as Error).message));
@@ -1454,18 +1432,6 @@ export async function adminEvent(id: string, viewerId: string) {
     posts: posts.map(p => ({ platform: p.platform, channelId: p.channelId })),
     template: template && { id: template.id, name: template.name, fixedNames: parseTeams(template.teamsJson).flatMap(t => t.slots.flatMap(s => (s.fixed ? [s.fixed.name] : []))) },
   };
-}
-
-/** CSV 行：队、No、职责、武器、标签、角色名、报名时间（待安排排在最后） */
-export async function exportRows(id: string): Promise<Array<Array<string | number>>> {
-  const event = await loadEvent(id);
-  const board = await getBoard(event, { admin: true });
-  const teamName = (t: number) => board.event.teams[t] || `${t + 1}`;
-  const rows: Array<Array<string | number>> = [['队', 'No', '职责', '武器', '标签', '角色名', '报名时间', 'BS']];
-  for (const s of board.slots) rows.push([teamName(s.team), s.position, s.role, s.weaponName ?? '', s.label, s.taken?.name ?? '', s.taken && 'at' in s.taken ? new Date(s.taken.at as Date).toISOString() : '', s.bsGroup === BS_FILL ? 'BS' : s.bsGroup ?? '']);
-  for (const p of board.pending) rows.push(['待安排', '', '', '', '', p.name, 'at' in p ? new Date(p.at as Date).toISOString() : '']);
-  for (const p of board.tentative) rows.push(['待定', '', '', '', '', p.name, 'at' in p ? new Date(p.at as Date).toISOString() : '']);
-  return rows;
 }
 
 /** 成员首页：报名中 / 已锁定的场次 + 我在哪 */

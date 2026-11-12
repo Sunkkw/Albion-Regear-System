@@ -511,15 +511,14 @@ export async function addManualScores(actor: Actor, input: { playerIds?: string[
   if (ids.length + names.length === 0) throw badRequest('请选择要加分的角色');
   if (ids.length + names.length > MANUAL_SCORE_MAX_PLAYERS) throw badRequest(`一次最多 ${MANUAL_SCORE_MAX_PLAYERS} 人`);
 
-  // 角色 ID / 名字 → 角色（公会名单优先，其次绑定的角色，再其次出勤名单里手动补的人 "name:xxx"）
-  const [rosterById, charsById, recordsById] = await Promise.all([
+  // 角色 ID / 名字 → 角色（公会名单优先，其次绑定的角色）
+  const [rosterById, charsById] = await Promise.all([
     prisma.guildRoster.findMany({ where: { playerId: { in: ids } } }),
     prisma.character.findMany({ where: { id: { in: ids } } }),
-    prisma.attendanceRecord.findMany({ where: { playerId: { in: ids } }, select: { playerId: true, name: true } }),
   ]);
   const players = new Map<string, string>();
   for (const id of ids) {
-    const name = rosterById.find(r => r.playerId === id)?.name ?? charsById.find(c => c.id === id)?.name ?? recordsById.find(r => r.playerId === id)?.name;
+    const name = rosterById.find(r => r.playerId === id)?.name ?? charsById.find(c => c.id === id)?.name;
     if (!name) throw badRequest(`没有这个角色：${id}`);
     players.set(id, name);
   }
@@ -527,10 +526,9 @@ export async function addManualScores(actor: Actor, input: { playerIds?: string[
   for (const name of names) {
     const roster = await prisma.guildRoster.findFirst({ where: { name }, orderBy: { inGuild: 'desc' } });
     const character = roster ? null : await prisma.character.findFirst({ where: { name } });
-    const record = roster || character ? null : await prisma.attendanceRecord.findFirst({ where: { name } });
-    const id = roster?.playerId ?? character?.id ?? record?.playerId;
+    const id = roster?.playerId ?? character?.id;
     if (!id) missing.push(name);
-    else players.set(id, roster?.name ?? character?.name ?? record!.name);
+    else players.set(id, roster?.name ?? character!.name);
   }
   if (missing.length) throw badRequest(`公会名单里找不到：${missing.join('、')}`);
 

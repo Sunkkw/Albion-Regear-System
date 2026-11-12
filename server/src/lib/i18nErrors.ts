@@ -171,6 +171,7 @@ const ERRORS: ErrorTable = {
   '不能给自己加标签，请找其他管理': 'You cannot add tags to yourself — please ask another officer',
   '这条已经冲正过了': 'This entry has already been reversed',
   '冲正后余额会变成负数（可能已经兑现过了）': 'The balance would go negative after the reversal (it may have been redeemed already)',
+  '请填写实发数量': 'Please enter the quantity given',
   '请填写原因（会留痕）': 'Please enter a reason (it is logged)',
   '数量必须是非 0 整数': 'Amount must be a non-zero integer',
   '数量必须是 1-{0} 的整数': 'Quantity must be an integer from 1 to {0}',

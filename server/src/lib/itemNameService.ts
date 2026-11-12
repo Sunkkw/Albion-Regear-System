@@ -1,12 +1,5 @@
 import prisma from '../db';
-import {
-  formatItemLabel,
-  LocalizedNames,
-  NAME_LOCALES,
-  parseNamesJson,
-  splitItemId,
-} from './itemNames';
-import type { Locale } from './itemNames';
+import { LocalizedNames, parseNamesJson, splitItemId } from './itemNames';
 
 /**
  * Albion 物品名字缓存（**全服共用**，见 `AlbionItemName` 的 schema 注释）。
@@ -151,21 +144,6 @@ export async function resolveItemFamilies(
   }
 
   return out;
-}
-
-/** 批量出显示名：`{ 'T6_..._MORGANA@2': '6.2 天谴法杖' }`（查不到的自动回退） */
-export async function resolveItemLabels(
-  itemIds: readonly string[],
-  locale: Locale
-): Promise<Map<string, string>> {
-  const names = await resolveItemNames(itemIds);
-  const labels = new Map<string, string>();
-
-  for (const id of itemIds) {
-    labels.set(id, formatItemLabel(id, names.get(id) ?? null, locale));
-  }
-
-  return labels;
 }
 
 /* ------------------------- 后台补名字（限速队列） ------------------------- */
@@ -349,71 +327,6 @@ export interface RefreshOptions {
 }
 
 /**
- * 刷新一批物品的名字（**串行 + 限速 + 断点续传**）。
- *
- * @param lookupKeys 要刷的**基础 key**（含 T 前缀、不带 @N）。不传 = 刷新"库里引用过但还没名字"的那些。
- * @param onProgress 每处理完一个 key 回调一次（脚本用它打进度）。
- * @param options 见 {@link RefreshOptions}（默认行为与加家族字段之前**完全一致**）。
- */
-export async function refreshItemNames(
-  lookupKeys?: readonly string[],
-  onProgress?: (done: number, total: number, current: string) => void,
-  options: RefreshOptions = {}
-): Promise<RefreshResult> {
-  const keys = lookupKeys
-    ? [...new Set(lookupKeys.map(key => splitItemId(key).lookupKey).filter(Boolean))].sort()
-    : await listReferencedLookupKeys();
-
-  const existing = await prisma.albionItemName.findMany({
-    where: { itemId: { in: keys } },
-    select: { itemId: true, categoryId: true, namesJson: true },
-  });
-  const cachedSet = new Set(existing.map(row => row.itemId));
-  const result: RefreshResult = { cached: cachedSet.size, fetched: 0, notFound: [], failed: [] };
-
-  // ★ 断点续传是"名字"层面的：有名字就不再请求（429 很硬，不能白重跑一千条）。
-  //   但**本次迁移之前拉的 104 条老数据只有名字、没有家族**（categoryId 为 NULL）——
-  //   它们不重拉的话，价格面板里永远没有家族。所以当调用方说"要家族"时，
-  //   把这些"有名字但缺家族"的行也算成待补（它们本来就在 keys 里，不会多花请求）。
-  const noFamily = options.backfillCategory
-    ? new Set(existing.filter(row => !row.categoryId).map(row => row.itemId))
-    : null;
-
-  // 同理：英文占位的行（`namesJson` 里没有中文）也要重拉，否则面板永远显示英文
-  const noLocale = options.backfillLocale
-    ? new Set(
-        existing
-          .filter(row => !parseNamesJson(row.namesJson)?.[NAME_LOCALES.zh])
-          .map(row => row.itemId)
-      )
-    : null;
-
-  const pending = keys.filter(
-    key => !cachedSet.has(key) || noFamily?.has(key) || noLocale?.has(key)
-  );
-
-  let done = 0;
-  for (const key of pending) {
-    const outcome = await throttled(() => fetchItemData(key));
-
-    if (outcome.ok) {
-      await persist(key, outcome);
-      result.fetched += 1;
-    } else if (outcome.notFound) {
-      await persist(key, outcome);
-      result.notFound.push(key);
-    } else {
-      result.failed.push({ itemId: key, reason: String(outcome.status ?? 'unknown') });
-    }
-
-    done += 1;
-    onProgress?.(done, pending.length, key);
-  }
-
-  return result;
-}
-
-/**
  * 把"某个物品还没名字"丢进后台队列（**不阻塞调用方**）。
  *
  * 显示路径用它：这次先显示 ID，名字补上了下次自然就有。
@@ -510,39 +423,6 @@ export async function waitForItemNames(
   }
 }
 
-/* ------------------------------ 巡检 ------------------------------ */
-
-/** 库里所有**被申请引用过**的物品 key（含历史申请） */
-async function listReferencedLookupKeys(): Promise<string[]> {
-  const rows = await prisma.claim.findMany({
-    select: { itemsJson: true, flagsJson: true },
-  });
-
-  const keys = new Set<string>();
-
-  for (const row of rows) {
-    try {
-      for (const item of JSON.parse(row.itemsJson) as Array<{ itemId?: string }>) {
-        if (typeof item?.itemId === 'string') keys.add(splitItemId(item.itemId).lookupKey);
-      }
-    } catch {
-      /* 坏行的 itemsJson 跳过 */
-    }
-
-    try {
-      const parsed = row.flagsJson ? JSON.parse(row.flagsJson) : null;
-      for (const item of (parsed?.unpriced ?? []) as Array<{ itemId?: string }>) {
-        if (typeof item?.itemId === 'string') keys.add(splitItemId(item.itemId).lookupKey);
-      }
-    } catch {
-      /* 同上 */
-    }
-  }
-
-  keys.delete('');
-  return [...keys].sort();
-}
-
 export interface MissingNamesReport {
   /** 申请里出现过的物品总数（基础 key 去重） */
   referenced: number;
@@ -552,38 +432,4 @@ export interface MissingNamesReport {
   missingZh: string[];
   /** 服务器上共缓存了多少条 */
   cached: number;
-}
-
-/**
- * 「哪些物品还没有名字」——给管理员看的巡检。
- *
- * 覆盖的是**申请里引用过的**物品（补装只会出现这些）；不是全游戏物品表。
- */
-export async function reportMissingNames(): Promise<MissingNamesReport> {
-  const keys = await listReferencedLookupKeys();
-
-  const rows = await prisma.albionItemName.findMany({
-    where: { itemId: { in: keys } },
-    select: { itemId: true, namesJson: true },
-  });
-  const byKey = new Map(rows.map(row => [row.itemId, parseNamesJson(row.namesJson)]));
-
-  const missing: string[] = [];
-  const missingZh: string[] = [];
-
-  for (const key of keys) {
-    const names = byKey.get(key);
-    if (!names) {
-      missing.push(key);
-      continue;
-    }
-    if (!names[NAME_LOCALES.zh]) missingZh.push(key);
-  }
-
-  return {
-    referenced: keys.length,
-    missing,
-    missingZh,
-    cached: await prisma.albionItemName.count(),
-  };
 }

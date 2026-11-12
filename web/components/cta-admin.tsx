@@ -58,9 +58,6 @@ export function teamsPayload(teams: EditTeam[]) {
   }));
 }
 
-/** 去掉物品目录名字里的等级词（禅师级锤子 → 锤子），和服务端 stripTierWord 一致；只处理 T8 的叫法 */
-export const stripElder = (name: string) => name.replace(/^禅师级/, '').replace(/^Elder's /, '').replace(/^장로의 /, '');
-
 /* ------------------------------ 武器库 ------------------------------ */
 
 export interface LibraryWeapon {

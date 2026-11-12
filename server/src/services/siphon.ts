@@ -111,12 +111,6 @@ function rangeWhere(range: { from: Date | null; to: Date | null }) {
   return { at: { gte: from, ...(range.to ? { lte: range.to } : {}) } };
 }
 
-/** 启动时清掉开始记录之前的虹吸数据（幂等） */
-export async function purgeSiphonBeforeStart() {
-  const { count } = await prisma.siphonEntry.deleteMany({ where: { at: { lt: SIPHON_START } } });
-  if (count > 0) console.log(`[siphon] 已清除 ${count} 条早于 ${SIPHON_START.toISOString()} 的虹吸记录`);
-}
-
 /** 管理员手动给某个人加 / 减（正数加、负数减），要写原因 */
 export async function adjustSiphon(actor: Actor, input: { player: unknown; amount: unknown; note: unknown }) {
   const player = String(input.player ?? '').trim();

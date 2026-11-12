@@ -15,8 +15,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --import tsx --test --test-concurrency=1 test/*.test.ts",
     "prisma:generate": "prisma generate",
-    "db:push": "prisma db push --skip-generate",
-    "seed:demo": "tsx src/scripts/seedDemo.ts"
+    "db:push": "prisma db push --skip-generate"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.734.0",

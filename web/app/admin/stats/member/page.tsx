@@ -23,7 +23,7 @@ interface Detail {
   claims: Array<{ id: string; status: string; mode: string; role: string; source: string; estValue: number; approvedValue: number | null; points: number | null; eventTime: string }>;
   ledger: Array<{ id: string; delta: number; kind: string; note: string | null; createdAt: string }>;
   battles: Array<{ id: number; startTime: string; kills: number; deaths: number; killFame: number; weapon: string | null }>;
-  attendance: { totalSessions: number; attended: number; rate: number; score: number; sessions: Array<{ id: string; name: string; startTime: string; role: string | null; adjust: number }> };
+  attendance: { totalSessions: number; attended: number; rate: number; score: number; sessions: Array<{ id: string; name: string; startTime: string }> };
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -139,10 +139,6 @@ function Inner() {
                 <tr key={s.id}>
                   <td className="whitespace-nowrap font-mono text-xs text-slate-400">{utc(s.startTime)}</td>
                   <td className="text-white">{s.name}</td>
-                  <td>
-                    <RoleBadge role={s.role} />
-                  </td>
-                  <td className="text-right text-xs text-slate-400">{s.adjust ? `${s.adjust > 0 ? '+' : ''}${s.adjust}` : ''}</td>
                 </tr>
               ))}
             </tbody>

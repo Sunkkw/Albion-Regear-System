@@ -233,11 +233,6 @@ test('CTA：战座进武器库（每种最高级）、卡片报 BM 按战座种�
   assert.equal(slots[0].weaponId, 'T6_MOUNT_SIEGE_BALLISTA', '战座存完整 ID（不去掉阶）');
   assert.deepEqual(slots.slice(2).map(s => [s.label, s.note]), [['', '蜥蝪'], ['', '藍車'], ['', '藍車']]);
 
-  // 旧数据迁移：直接写进去的标签启动时并进备注
-  await prisma.ctaSlot.update({ where: { id: slots[2].id }, data: { label: '蜥蝪', note: '' } });
-  assert.equal((await cta.migrateCtaLabels()).slots, 1);
-  assert.equal((await prisma.ctaSlot.findUniqueOrThrow({ where: { id: slots[2].id } })).note, '蜥蝪');
-
   await cta.setEventStatus(admin, id, 'publish');
   const m = await prisma.member.create({ data: { displayName: 'Rider', discordId: 'dc-rider', isMember: true } });
   await prisma.character.create({ data: { id: 'c-rider', name: 'Rider', memberId: m.id } });
@@ -258,20 +253,9 @@ test('CTA：取消了的可以改成结束、发完分单独改某个人的分�
   const cta = await import('../src/services/cta');
   const settings = await import('../src/services/settings');
 
-  // 老设置里存的职责列表没有树人 / 恶魔：迁移补在 Support 后面，只跑一次
-  await prisma.setting.upsert({ where: { key: 'roles' }, update: { value: JSON.stringify(['Tank', 'DPS', 'Support', 'Healer']) }, create: { key: 'roles', value: JSON.stringify(['Tank', 'DPS', 'Support', 'Healer']) } });
-  settings.invalidateSettingsCache();
-  assert.deepEqual(await settings.migrateTreeDemonRole(), { added: true });
+  await settings.updateSettings({ roles: ['Tank', 'Support', 'Demon', 'Healer'] }, 'admin-1');
   let s = await settings.getSettings();
-  assert.deepEqual(s.roles, ['Tank', 'DPS', 'Support', 'Demon', 'Healer']);
   assert.equal(s.roleMultipliers['Demon'], 1.4);
-  await settings.updateSettings({ roles: ['Tank', 'DPS', 'Support', 'Healer'] }, 'admin-1');
-  assert.deepEqual(await settings.migrateTreeDemonRole(), { added: false }, '删掉之后不再加回来');
-  // 上一版加过 Rootbound/Demon、线上又早有 Demon：并成一个
-  await prisma.setting.delete({ where: { key: 'migration.demonRole' } });
-  await settings.updateSettings({ roles: ['Tank', 'Support', 'Rootbound/Demon', 'Demon', 'Healer'] }, 'admin-1');
-  assert.deepEqual(await settings.migrateTreeDemonRole(), { added: false });
-  assert.deepEqual((await settings.getSettings()).roles, ['Tank', 'Support', 'Demon', 'Healer']);
   assert.equal(settings.roleDisplayName('Demon', 'en', await settings.getSettings()), 'Rootbound/Demon');
   assert.equal(settings.roleDisplayName('Demon', 'zh', await settings.getSettings()), '恶魔/树人');
   await settings.updateSettings({ roles: ['Tank', 'DPS', 'Support', 'Demon', 'Healer', 'BM', 'Looter'] }, 'admin-1');

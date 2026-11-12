@@ -199,8 +199,3 @@ export function parseNamesJson(namesJson: string | null | undefined): LocalizedN
     return null;
   }
 }
-
-/** 这个官方名字里有没有本语言的名字（`missing` 报告用） */
-export function hasLocaleName(names: LocalizedNames | null | undefined, locale: Locale): boolean {
-  return Boolean(names?.[NAME_LOCALES[locale]]);
-}

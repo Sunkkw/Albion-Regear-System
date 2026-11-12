@@ -169,15 +169,6 @@ test('饭票批次：截止 → 驳回缺货 → 入箱 → 自动分箱子 → 
   assert.equal((await prisma.pointsLedger.aggregate({ where: { memberId: members[0].id }, _sum: { delta: true } }))._sum.delta, 980);
 });
 
-test('旧饭票：批准时已经扣过款的改成「已发放」', async () => {
-  const { default: prisma } = await import('../src/db');
-  const { migrateLegacyMealTickets } = await import('../src/services/mealTickets');
-  const m = await prisma.member.create({ data: { displayName: 'Old' } });
-  const old = await prisma.mealTicket.create({ data: { memberId: m.id, request: '8.3 炖肉 x20', status: 'approved', amount: 100, ledgerId: 'x' } });
-  await migrateLegacyMealTickets();
-  assert.equal((await prisma.mealTicket.findUniqueOrThrow({ where: { id: old.id } })).status, 'delivered');
-});
-
 test('饭票：设置里关闭申请后不能提交新的；打开后可以', async () => {
   const { default: prisma } = await import('../src/db');
   const meal = await import('../src/services/mealTickets');

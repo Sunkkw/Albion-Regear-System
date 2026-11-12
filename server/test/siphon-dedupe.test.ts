@@ -64,8 +64,8 @@ test('虹吸：手动调整计入净值，可以删除；重新导入不影响�
   assert.equal((await carl()).net, 50);
 });
 
-test('虹吸：早于开始时间的记录导入无效，启动时清除', async () => {
-  const { importSiphon, purgeSiphonBeforeStart, siphonSummary } = await import('../src/services/siphon');
+test('虹吸：早于开始时间的记录导入无效，统计也不算', async () => {
+  const { importSiphon, siphonSummary } = await import('../src/services/siphon');
   const { default: prisma } = await import('../src/db');
   const actor = { id: 't', name: 'tester' };
   await assert.rejects(importSiphon(actor, '"10/20/2026 12:29:59"\t"Old"\t"Deposit"\t"999"'), /早于/);
@@ -75,6 +75,4 @@ test('虹吸：早于开始时间的记录导入无效，启动时清除', async
 
   await prisma.siphonEntry.create({ data: { at: new Date('2026-10-01T00:00:00Z'), player: 'Old', reason: 'Deposit', amount: 7, dupIndex: 0, importId: 'x' } });
   assert.equal((await siphonSummary({ from: null, to: null })).rows.some(r => r.player === 'Old'), false);
-  await purgeSiphonBeforeStart();
-  assert.equal(await prisma.siphonEntry.count({ where: { player: 'Old' } }), 0);
 });

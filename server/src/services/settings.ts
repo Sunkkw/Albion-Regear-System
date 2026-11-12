@@ -298,34 +298,6 @@ export async function getSettings(): Promise<Settings> {
   return value;
 }
 
-/**
- * 老设置的职责列表里补上树人 / 恶魔（Demon，排在 Support 后面）：启动时跑一次，记个标记，
- * 之后管理员在设置里删掉也不会再加回来。倍率 / 中文名走默认值（对象设置会和默认合并）。
- * 上一版用过 Rootbound/Demon 这个键（线上已经有 Demon 了，变成两个）：并回 Demon。
- */
-export async function migrateTreeDemonRole() {
-  const flag = 'migration.demonRole';
-  if (await prisma.setting.findUnique({ where: { key: flag } })) return { added: false };
-  const row = await prisma.setting.findUnique({ where: { key: 'roles' } });
-  let added = false;
-  if (row) {
-    const stored = JSON.parse(row.value) as string[];
-    if (Array.isArray(stored)) {
-      const had = stored.includes(TREE_DEMON_ROLE);
-      const roles = [...new Set(stored.map(role => (role === 'Rootbound/Demon' ? TREE_DEMON_ROLE : role)))];
-      if (!roles.includes(TREE_DEMON_ROLE)) {
-        const at = roles.indexOf('Support');
-        roles.splice(at < 0 ? roles.length : at + 1, 0, TREE_DEMON_ROLE);
-      }
-      added = !had && !stored.includes('Rootbound/Demon');
-      if (JSON.stringify(roles) !== JSON.stringify(stored)) await prisma.setting.update({ where: { key: 'roles' }, data: { value: JSON.stringify(roles), updatedBy: 'system' } });
-    }
-  }
-  await prisma.setting.create({ data: { key: flag, value: 'true', updatedBy: 'system' } });
-  invalidateSettingsCache();
-  return { added };
-}
-
 export function invalidateSettingsCache(): void {
   cache = null;
 }

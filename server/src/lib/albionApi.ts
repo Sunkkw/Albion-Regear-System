@@ -1,5 +1,5 @@
 import { UserFacingError } from './errors';
-import type { AlbionRegion } from './killboardLink';
+import type { AlbionRegion } from './albionRegion';
 
 /**
  * 官方 Albion gameinfo API 的访问层。
@@ -183,22 +183,6 @@ async function getJson<T>(url: string, region: AlbionRegion): Promise<T | null> 
 }
 
 /**
- * 取一场击杀/死亡事件。
- *
- * @returns 事件对象；该 ID 在这个服务器上不存在时返回 null
- */
-export async function fetchKillEvent(
-  region: AlbionRegion,
-  eventId: string
-): Promise<AlbionKillEvent | null> {
-  if (!/^\d{6,12}$/.test(eventId)) {
-    throw new UserFacingError('事件编号格式不正确');
-  }
-
-  return getJson<AlbionKillEvent>(`${getApiBase(region)}/events/${eventId}`, region);
-}
-
-/**
  * 按名字搜索玩家。
  *
  * ⚠️ 官方这个接口是**模糊/前缀匹配**，实测搜 "sixwin" 会返回 SixWin / Sixwind / sixwing。
@@ -238,17 +222,6 @@ export async function fetchPlayer(
 
 /** 官方分页接口单页上限是 51（超过会 400） */
 export const EVENTS_PAGE_LIMIT = 51;
-
-/** 公会相关的击杀/死亡事件（本公会是击杀方或死亡方都会返回），按时间倒序 */
-export async function fetchGuildEvents(
-  region: AlbionRegion,
-  guildId: string,
-  offset = 0,
-  limit = EVENTS_PAGE_LIMIT
-): Promise<AlbionKillEvent[]> {
-  const url = `${getApiBase(region)}/events?guildId=${encodeURIComponent(guildId)}&limit=${limit}&offset=${offset}`;
-  return (await getJson<AlbionKillEvent[]>(url, region)) ?? [];
-}
 
 export interface AlbionBattlePlayer {
   id: string;

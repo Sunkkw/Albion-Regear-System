@@ -5,7 +5,7 @@ import { hasPermission } from '../auth/session';
 import { botStatus } from '../bot/events';
 import { jobStatus } from '../jobs/scheduler';
 import { attendanceCharacterIds } from './attendanceClaims';
-import { scoreRanking } from './attendance';
+import { myScoreRank } from './attendance';
 import { claimDeadline, resubmitDeadline } from './claims';
 import { memberEvents } from './cta';
 import { getSettings } from './settings';
@@ -46,7 +46,7 @@ export async function memberDashboard(member: Member, range: Range) {
     prisma.claim.groupBy({ by: ['status'], where: { memberId: member.id, OR: [{ status: { not: 'rejected' } }, { reviewedAt: { gte: recent } }] }, _count: true }),
     prisma.mealTicket.groupBy({ by: ['status'], where: { memberId: member.id, OR: [{ status: { not: 'rejected' } }, { reviewedAt: { gte: recent } }] }, _count: true }),
     prisma.attendanceClaim.groupBy({ by: ['status'], where: { memberId: member.id, OR: [{ status: 'pending' }, { status: 'rejected', reviewedAt: { gte: recent } }] }, _count: true }),
-    attendanceIds.length ? scoreRanking(range, member.id) : null,
+    attendanceIds.length ? myScoreRank(range, member.id) : null,
     memberEvents(member.id),
   ]);
   const count = (rows: Array<{ status: string; _count: number }>, ...statuses: string[]) => rows.filter(r => statuses.includes(r.status)).reduce((sum, r) => sum + r._count, 0);
@@ -93,7 +93,7 @@ export async function memberDashboard(member: Member, range: Range) {
     hasCharacters: characters.length > 0,
     battles: { count: battles._count, kills, deaths: battleDeaths, kd: battleDeaths ? Math.round((kills / battleDeaths) * 100) / 100 : kills },
     // null = 角色所在的公会不统计出勤（没有「出勤申请」入口）
-    attendance: ranking ? { score: ranking.myScore, rank: ranking.myRank, total: ranking.ranking.length } : null,
+    attendance: ranking,
     todo: {
       claimableDeaths,
       claims: { pending: count(claims, 'pending'), waiting: count(claims, 'approved', 'packed'), rejected: count(claims, 'rejected') },
@@ -113,7 +113,8 @@ export async function memberDashboard(member: Member, range: Range) {
 /**
  * 管理首页：待办 + 系统状态。按权限只给能看的项（和侧边栏菜单的权限一致），没有权限的项是 null。
  */
-export async function adminDashboard(member: Member) {
+/** countsOnly = 侧边栏角标用：只要数字，不查任务状态和 CTA 场次列表 */
+export async function adminDashboard(member: Member, options: { countsOnly?: boolean } = {}) {
   const can = (p: Parameters<typeof hasPermission>[1]) => hasPermission(member, p);
   const regear = can('regear');
   const admin = can('admin');
@@ -133,7 +134,7 @@ export async function adminDashboard(member: Member) {
       : null,
     // 饭票审批、批次只有大管理
     admin
-      ? Promise.all([prisma.mealTicket.count({ where: { status: 'pending' } }), prisma.mealTicket.count({ where: { status: 'approved', batchId: null } })]).then(([pending, unbatched]) => ({ pending, unbatched }))
+      ? Promise.all([prisma.mealTicket.count({ where: { status: 'pending' } }), prisma.mealTicket.count({ where: { status: 'approved', batchId: null, packId: null } })]).then(([pending, unbatched]) => ({ pending, unbatched }))
       : null,
     dispatch
       ? Promise.all([prisma.mealBatch.count({ where: { status: 'ready' } }), prisma.mealPack.count({ where: { status: 'open', batchId: { not: null }, assigneeId: null } })]).then(([readyBatches, unassignedPacks]) => ({ readyBatches, unassignedPacks }))
@@ -147,11 +148,13 @@ export async function adminDashboard(member: Member) {
       ? Promise.all([
           prisma.attendanceClaim.count({ where: { status: 'pending', ctaConflict: null } }),
           prisma.attendanceClaim.count({ where: { status: 'pending', ctaConflict: { not: null } } }),
-          prisma.ctaEvent.findMany({
-            where: { OR: [{ status: 'open' }, { status: { in: ['locked', 'ended'] }, awardedAt: null }] },
-            orderBy: { startTime: 'asc' },
-            select: { code: true, id: true, title: true, status: true, startTime: true, _count: { select: { slots: true } }, signups: { where: { slotId: { not: null } }, select: { id: true } } },
-          }),
+          options.countsOnly
+            ? []
+            : prisma.ctaEvent.findMany({
+                where: { OR: [{ status: 'open' }, { status: { in: ['locked', 'ended'] }, awardedAt: null }] },
+                orderBy: { startTime: 'asc' },
+                select: { code: true, id: true, title: true, status: true, startTime: true, _count: { select: { slots: true } }, signups: { where: { slotId: { not: null } }, select: { id: true } } },
+              }),
         ]).then(([pending, ctaConflict, events]) => ({
           pending,
           ctaConflict,
@@ -161,7 +164,7 @@ export async function adminDashboard(member: Member) {
         }))
       : null,
     admin ? prisma.feedback.count({ where: { status: 'open' } }) : null,
-    admin ? systemStatus() : null,
+    admin && !options.countsOnly ? systemStatus() : null,
   ]);
 
   return { regear: regearTodo, meal: mealTodo, dispatch: dispatchTodo, myPacks, attendance: attendanceTodo, feedback, system };

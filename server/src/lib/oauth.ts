@@ -7,22 +7,6 @@ export interface DiscordUser {
   avatar?: string | null;
 }
 
-/** OAuth 返回的服务器条目（GET /users/@me/guilds） */
-export interface DiscordUserGuild {
-  id: string;
-  name: string;
-  icon: string | null;
-  owner: boolean;
-  /**
-   * 该用户在此服务器的权限位图。
-   *
-   * Discord 返回的是【十进制字符串】而不是数字：权限位是 64 位整数，最高位超出
-   * JS 安全整数范围，所以必须用 BigInt 解析，绝不能用 Number() 或 parseInt。
-   * 部分条目（例如用户是服务器主）可能不带这个字段，按 0 处理。
-   */
-  permissions?: string;
-}
-
 interface DiscordTokenResponse {
   access_token: string;
   token_type: string;
@@ -88,11 +72,6 @@ export function clearCookie(name: string, options: CookieOptions = {}): string {
     expires: new Date(0),
   });
 }
-
-export function generateOAuthState(): string {
-  return randomBytes(32).toString('base64url');
-}
-
 
 /** 签名 state 里携带的信息（回调端据此决定用哪个回调地址、登录后跳回哪里） */
 export interface SignedOAuthState {
@@ -259,88 +238,5 @@ export async function exchangeDiscordCode(options: {
     // 该接口不接受 client_credentials，必须用用户自己的 token。
     accessToken: token.access_token,
   };
-}
-
-// Discord 权限位（本文件只需要这两个）。
-//
-// 权威来源：node_modules/discord-api-types/payloads/common.js
-//   Administrator: 1n << 3n   → 8
-//   ManageGuild:   1n << 5n   → 32
-// 绝不要凭记忆写这两个数，也不要"用自己写的映射去验自己记的数"。
-const PERMISSION_ADMINISTRATOR = 1n << 3n;
-const PERMISSION_MANAGE_GUILD = 1n << 5n;
-
-/** 用户是否有权管理该服务器（服务器主 / 管理员 / 管理服务器） */
-export function canManageGuild(guild: DiscordUserGuild): boolean {
-  if (guild.owner) return true;
-
-  const raw = guild.permissions;
-  if (typeof raw !== 'string' || raw === '') return false;
-
-  let bits: bigint;
-  try {
-    bits = BigInt(raw);
-  } catch {
-    // 权限位不是合法整数时保守处理：当作没有权限，而不是当作有权限。
-    return false;
-  }
-
-  return (
-    (bits & PERMISSION_ADMINISTRATOR) !== 0n || (bits & PERMISSION_MANAGE_GUILD) !== 0n
-  );
-}
-
-async function fetchGuildList(options: {
-  authorization: string;
-  failureMessage: string;
-}): Promise<DiscordUserGuild[]> {
-  const response = await fetch('https://discord.com/api/v10/users/@me/guilds', {
-    headers: { Authorization: options.authorization },
-    signal: AbortSignal.timeout(10_000),
-  });
-
-  const payload = await readJson(response);
-
-  if (!response.ok || !Array.isArray(payload)) {
-    throw new Error(options.failureMessage);
-  }
-
-  const guilds: DiscordUserGuild[] = [];
-
-  for (const entry of payload) {
-    if (
-      !isRecord(entry) ||
-      typeof entry.id !== 'string' ||
-      typeof entry.name !== 'string'
-    ) {
-      continue;
-    }
-
-    guilds.push({
-      id: entry.id,
-      name: entry.name,
-      icon: typeof entry.icon === 'string' ? entry.icon : null,
-      owner: entry.owner === true,
-      permissions: typeof entry.permissions === 'string' ? entry.permissions : undefined,
-    });
-  }
-
-  return guilds;
-}
-
-/** 用【用户】的 OAuth token 拉他所在的服务器列表 */
-export function fetchUserGuilds(accessToken: string): Promise<DiscordUserGuild[]> {
-  return fetchGuildList({
-    authorization: `Bearer ${accessToken}`,
-    failureMessage: 'Discord guild list lookup failed',
-  });
-}
-
-/** 用【Bot】的 token 拉它已加入的服务器列表 */
-export function fetchBotGuilds(botToken: string): Promise<DiscordUserGuild[]> {
-  return fetchGuildList({
-    authorization: `Bot ${botToken}`,
-    failureMessage: 'Discord bot guild list lookup failed',
-  });
 }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { catalogName, catalogSubName, getLang, tr } from '@/lib/i18n';
+import { catalogName, catalogSubName, tr } from '@/lib/i18n';
 import clsx from 'clsx';
 import { Layers, RefreshCw, Search, Tags, X } from 'lucide-react';
 import { useEffect, useState } from 'react';

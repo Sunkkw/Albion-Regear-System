@@ -48,18 +48,19 @@ export function hashCode(code: string): string {
 
 /* ------------------------------ 简单限流（进程内） ------------------------------ */
 
-const buckets = new Map<string, number[]>();
+const buckets = new Map<string, { hits: number[]; windowMs: number }>();
 
 /** 在 windowMs 内超过 max 次返回 false */
 export function allow(key: string, max: number, windowMs: number): boolean {
   const now = Date.now();
-  const hits = (buckets.get(key) ?? []).filter(t => now - t < windowMs);
+  const hits = (buckets.get(key)?.hits ?? []).filter(t => now - t < windowMs);
   if (hits.length >= max) {
-    buckets.set(key, hits);
+    buckets.set(key, { hits, windowMs });
     return false;
   }
   hits.push(now);
-  buckets.set(key, hits);
-  if (buckets.size > 10_000) buckets.clear();
+  buckets.set(key, { hits, windowMs });
+  // 太多了只清掉已经过了窗口的（不能全清，否则正在被限流的人也被放开）
+  if (buckets.size > 10_000) for (const [k, b] of buckets) if (now - b.hits[b.hits.length - 1] >= b.windowMs) buckets.delete(k);
   return true;
 }

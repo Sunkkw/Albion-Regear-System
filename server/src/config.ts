@@ -72,5 +72,3 @@ export const config = {
   /** Next.js 静态导出目录（生产环境由 Express 一起托管） */
   webDir: path.resolve(env('WEB_DIR', path.join(process.cwd(), '..', 'web', 'out'))),
 };
-
-export type AppConfig = typeof config;

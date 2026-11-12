@@ -109,7 +109,6 @@ const BATCH_STATUS: Record<string, { label: string; cls: string }> = {
 };
 
 export default function MealBatchesPage() {
-  const toast = useToast();
   const { data, error, loading, reload } = useApi<{ unbatched: { approved: number; approvedMembers: number; pending: number }; batches: BatchRow[] }>('/admin/meal-batches');
   const [closing, setClosing] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);

@@ -2332,4 +2332,9 @@ export const EN: Record<string, string> = {
   "这个时间段没有同步到战斗": "No battles synced in this time range",
   "这场战斗刚结束不久，名单可能不全，晚点再点刷新": "This battle just ended; the roster may be incomplete. Refresh again later",
   "重新拉名单": "Reload roster",
+  "角色名": "Character names",
+  "出勤率 = 你报名上位置的场次 / 已结束的 CTA 场次（只报了待定、或被标缺勤的不算）。分数要自己去": "Attendance rate = CTAs where you had a slot / ended CTAs (tentative-only or marked absent doesn't count). To earn points, submit an",
+  "这段时间没有已结束的 CTA": "No ended CTAs in this period",
+  "未出勤": "Not attended",
+  "列 = 这段时间已结束的 CTA 场次；报名上位置算出勤（只报了待定、或被标缺勤的不算）。分数来自成员的「出勤申请」。": "Columns = CTAs that ended in this period. Having a slot counts as attended (tentative-only or marked absent doesn't). Points come from members' Attendance Requests.",
 };

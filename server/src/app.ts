@@ -13,6 +13,7 @@ import { getIcon } from './services/catalog';
 import { cleanupUploads } from './lib/uploads';
 import { objectStore, uploadKey } from './lib/objectStore';
 import { customItemImage, isCustomItem } from './services/mealMenu';
+import { canViewUpload } from './services/uploadAccess';
 
 export function createApp() {
   const app = express();
@@ -56,7 +57,7 @@ export function createApp() {
   app.use('/api', cleanupUploads);
   app.use('/api/auth', authRoutes);
 
-  // OCB / 出勤 / 积分兑现截图：需要登录；只允许本人或管理员看
+  // OCB / 出勤 / 积分兑现截图、拍卖图片：需要登录；谁能看见 canViewUpload
   app.get(
     '/api/uploads/*',
     route(async (req, res) => {
@@ -70,20 +71,9 @@ export function createApp() {
         res.status(400).end();
         return;
       }
-      // 管理员 / Regear / 出勤统计都要看截图（审核用）；普通成员只能看自己的
-      if (!req.member.isAdmin && !req.member.canRegear && !req.member.canAttendance && !req.member.canMealDispatch && !req.member.canMealPack) {
-        const { default: prisma } = await import('./db');
-        const owns =
-          (await prisma.claim.findFirst({ where: { OR: [{ evidencePath: rel }, { videoPath: rel }], memberId: req.member.id } })) ??
-          (await prisma.attendanceClaim.findFirst({ where: { evidencePath: rel, memberId: req.member.id } })) ??
-          (await prisma.pointsLedger.findFirst({ where: { evidencePath: rel, memberId: req.member.id } })) ??
-          (await prisma.mealTicket.findFirst({ where: { evidencePath: rel, memberId: req.member.id } })) ??
-          // 反馈的图片存在 imagesJson（JSON 数组）里
-          (await prisma.feedback.findFirst({ where: { memberId: req.member.id, imagesJson: { contains: JSON.stringify(rel) } } }));
-        if (!owns) {
-          res.status(403).end();
-          return;
-        }
+      if (!(await canViewUpload(req.member, rel))) {
+        res.status(403).end();
+        return;
       }
       // 超过 N 天的已经搬到 COS（本地删了）：跳到存储桶的临时链接（几分钟有效，存储桶本身是私有的）
       if (objectStore && !(await fs.promises.access(file).then(() => true, () => false))) {

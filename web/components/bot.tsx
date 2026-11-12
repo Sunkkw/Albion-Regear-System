@@ -130,9 +130,3 @@ export function ChannelSelect({
 export function useChannels() {
   return useContext(ChannelsContext)?.data ?? null;
 }
-
-/** 频道 ID → 名字（列表里显示用） */
-export function useChannelName() {
-  const ctx = useContext(ChannelsContext);
-  return (platform: 'discord' | 'kook', id: string) => ctx?.data?.[platform].channels.find(c => c.id === id)?.name ?? id;
-}

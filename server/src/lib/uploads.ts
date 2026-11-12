@@ -28,18 +28,14 @@ const imageFilter: multer.Options['fileFilter'] = (_req, file, cb) => cb(null, /
 export const upload = multer({ storage, limits: { fileSize: OCB_EVIDENCE_MAX_BYTES, files: 1 }, fileFilter: imageFilter });
 
 /**
- * OCB 申报：录像 video（必填）+ 截图 evidence（旧页面）。单个文件上限按原录像的算，截图大小在路由里再查。
+ * OCB 申报：录像 video（必填，只收这一个文件）。上限按原录像的算。
  * 录像一般是浏览器压好的 WebM；浏览器解不了的（HEVC / GIF / 没有类型的）原样传上来，路由里转码。
  */
 export const ocbUpload = multer({
   storage,
-  limits: { fileSize: OCB_VIDEO_RAW_MAX_BYTES, files: 2 },
-  fileFilter: (req, file, cb) =>
-    file.fieldname === 'video' ? cb(null, /^(video\/|image\/gif$|application\/octet-stream$)/i.test(file.mimetype)) : imageFilter(req, file, cb),
-}).fields([
-  { name: 'evidence', maxCount: 1 },
-  { name: 'video', maxCount: 1 },
-]);
+  limits: { fileSize: OCB_VIDEO_RAW_MAX_BYTES, files: 1 },
+  fileFilter: (_req, file, cb) => cb(null, /^(video\/|image\/gif$|application\/octet-stream$)/i.test(file.mimetype)),
+}).fields([{ name: 'video', maxCount: 1 }]);
 
 /** 一次好几张截图（出勤申请多栏，每栏一张） */
 export const uploadMany = multer({ storage, limits: { fileSize: OCB_EVIDENCE_MAX_BYTES, files: 10 }, fileFilter: imageFilter });

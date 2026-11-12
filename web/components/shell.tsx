@@ -56,11 +56,21 @@ export const useMe = () => useContext(MeContext)!;
 const MenuContext = createContext<() => void>(() => undefined);
 export const useOpenMenu = () => useContext(MenuContext);
 
+/** /admin/dashboard?counts=1 里角标用到的部分 */
+interface AdminCounts {
+  regear: { pending: number; readyToCut: number } | null;
+  meal: { pending: number; unbatched: number } | null;
+  dispatch: { readyBatches: number; unassignedPacks: number } | null;
+  myPacks: { packs: number } | null;
+  attendance: { pending: number } | null;
+  feedback: number | null;
+}
+
 type NavItem = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number };
 type Permission = 'admin' | 'regear' | 'attendance' | 'mealDispatch' | 'mealPack';
 
 /** 管理页需要哪种权限（和后端 permissionForAdminPath 一致） */
-const REGEAR_PAGES = ['/admin/meal-tickets', '/admin/review', '/admin/cutoffs', '/admin/points', '/admin/members'];
+const REGEAR_PAGES = ['/admin/meal-tickets', '/admin/review', '/admin/cutoffs', '/admin/points', '/admin/members', '/admin/death-points', '/admin/lockers'];
 const ATTENDANCE_PAGES = ['/admin/attendance-claims', '/admin/attendance', '/admin/scores', '/admin/stats', '/admin/cta'];
 const MEAL_DISPATCH_PAGES = ['/admin/meal-dispatch'];
 /** 有其中任意一种权限就能进 */
@@ -75,9 +85,6 @@ export function permissionsForPage(pathname: string): Permission[] {
   if (hit(ATTENDANCE_PAGES)) return ['attendance'];
   if (hit(MEAL_DISPATCH_PAGES)) return ['mealDispatch'];
   return ['admin'];
-}
-export function permissionForPage(pathname: string): Permission {
-  return permissionsForPage(pathname)[0];
 }
 export function can(member: MeResponse['member'], permission: Permission): boolean {
   if (member.isAdmin) return true;
@@ -126,30 +133,22 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
     const dispatch = can(me.member, 'mealDispatch');
     const packer = can(me.member, 'mealPack');
     if (!regear && !attendance && !dispatch && !packer) return;
+    // 一次拿全部计数（后端只做 count，按权限只算看得到的部分）
     const load = () =>
-      Promise.all([
-        regear ? api<{ counts: Record<string, number> }>('/admin/claims?status=pending&pageSize=1') : null,
-        regear ? api<{ readyToPack: number }>('/admin/cutoffs?status=open') : null,
-        attendance ? api<{ counts: Record<string, number> }>('/admin/attendance-claims?status=pending&pageSize=1') : null,
-        // 饭票只有大管理审批
-        regear && me.member.isAdmin ? api<{ counts: Record<string, number> }>('/admin/meal-tickets?status=pending&pageSize=1') : null,
-        // officer：指派给自己、还没发完的打包单
-        regear || packer ? api<{ packs: Array<{ remaining: number }> }>('/admin/meal-packs?status=open&mine=1') : null,
-        me.member.isAdmin ? api<{ unbatched: { approved: number } }>('/admin/meal-batches') : null,
-        dispatch ? api<{ batches: Array<{ status: string }>; packs: Array<{ assigneeId: string | null }> }>('/admin/meal-dispatch') : null,
-        me.member.isAdmin ? api<{ counts: Record<string, number> }>('/admin/feedback?status=open&pageSize=1') : null,
-      ])
-        .then(([claims, cutoffs, att, meal, packs, batches, dispatchInfo, feedback]) =>
+      api<AdminCounts>('/admin/dashboard?counts=1')
+        .then(d =>
           setCounts({
-            pending: claims?.counts.pending ?? 0,
-            ready: cutoffs?.readyToPack ?? 0,
-            attendance: att?.counts.pending ?? 0,
-            meal: meal?.counts.pending ?? 0,
-            mealPacks: packs?.packs.filter(p => p.remaining > 0).length ?? 0,
-            mealBatches: batches?.unbatched.approved ?? 0,
+            pending: d.regear?.pending ?? 0,
+            ready: d.regear?.readyToCut ?? 0,
+            attendance: d.attendance?.pending ?? 0,
+            // 饭票审批、批次只有大管理
+            meal: d.meal?.pending ?? 0,
+            mealBatches: d.meal?.unbatched ?? 0,
+            // officer：指派给自己、还没发完的打包单
+            mealPacks: regear || packer ? d.myPacks?.packs ?? 0 : 0,
             // 等分包的批次 + 还没指派的打包单
-            mealDispatch: (dispatchInfo?.batches.filter(b => b.status === 'ready').length ?? 0) + (dispatchInfo?.packs.filter(p => !p.assigneeId).length ?? 0),
-            feedback: feedback?.counts.open ?? 0,
+            mealDispatch: (d.dispatch?.readyBatches ?? 0) + (d.dispatch?.unassignedPacks ?? 0),
+            feedback: d.feedback ?? 0,
           })
         )
         .catch(() => undefined);

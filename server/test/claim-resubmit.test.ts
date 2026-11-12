@@ -150,7 +150,7 @@ test('OCB 退回：成员已重报同一次破损 → 不让退；退回后成�
 
   const { member } = await setup('Ocb', 1);
   const report = (itemId: string, hoursAgo = 1) =>
-    createOcbClaim(member, { characterId: 'char-Ocb', items: [{ itemId }], mode: 'points', role: 'DPS', note: null, time: new Date(Date.now() - hoursAgo * 3600_000).toISOString(), evidencePath: null, videoPath: 'v.webm' });
+    createOcbClaim(member, { characterId: 'char-Ocb', items: [{ itemId }], mode: 'points', role: 'DPS', note: null, time: new Date(Date.now() - hoursAgo * 3600_000).toISOString(), videoPath: 'v.webm' });
 
   const first = await report('T8_ARMOR_PLATE_SET1');
   await rejectClaims(admin, [first.id], '录像不清楚');

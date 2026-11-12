@@ -1,14 +1,14 @@
 import prisma from '../db';
 import { notFound } from '../http';
 import { splitItemId } from '../lib/itemNames';
-import { attendanceMatrix } from './attendance';
+import { attendanceMatrix, ctaAttendance } from './attendance';
 import { qualifies } from './battles';
 import { itemLabels, parseItems } from './claims';
 import { getSettings, guildNameOf, ourGuilds } from './settings';
 
 /**
  * 成员统计。数据全部来自已同步的表：
- *   GuildRoster（名单）、BattlePlayer（每场战斗的 K/D/Fame/武器）、Death、Claim、PointsLedger、出勤。
+ *   GuildRoster（名单）、BattlePlayer（每场战斗的 K/D/Fame/武器）、Death、Claim、PointsLedger、出勤（CTA 报名 + 出勤申请）。
  */
 
 type Range = { from: Date | null; to: Date | null };
@@ -24,23 +24,26 @@ export function weaponFamily(itemId: string): string {
 
 export async function overview(range: Range) {
   const settings = await getSettings();
-  const [members, battles, sessions] = await Promise.all([
+  const where = timeWhere('startTime', range);
+  const [members, battles, totals, sessions] = await Promise.all([
     prisma.guildRoster.count({ where: { inGuild: true } }),
-    prisma.battle.findMany({ where: timeWhere('startTime', range), include: { players: true } }),
-    prisma.attendanceSession.count({ where: timeWhere('startTime', range) }),
+    prisma.battle.findMany({ where, select: { id: true, guildPlayers: true, totalPlayers: true } }),
+    prisma.battle.aggregate({ where, _sum: { guildFame: true, guildKills: true, guildDeaths: true } }),
+    // 已结束的 CTA 场次（出勤率的分母）
+    prisma.ctaEvent.count({ where: { status: 'ended', ...where } }),
   ]);
-  const qualifying = battles.filter(b => qualifies(b, settings));
-  const participants = new Set<string>();
-  for (const b of qualifying) for (const p of b.players) participants.add(p.playerId);
-  const fame = battles.reduce((sum, b) => sum + b.guildFame, 0);
+  const qualifying = battles.filter(b => qualifies(b, settings)).map(b => b.id);
+  const participants = qualifying.length
+    ? await prisma.battlePlayer.findMany({ where: { battleId: { in: qualifying } }, distinct: ['playerId'], select: { playerId: true } })
+    : [];
   return {
     members,
-    participants: participants.size,
+    participants: participants.length,
     sessions,
     qualifyingBattles: qualifying.length,
-    pvpFame: fame,
-    kills: battles.reduce((s, b) => s + b.guildKills, 0),
-    deaths: battles.reduce((s, b) => s + b.guildDeaths, 0),
+    pvpFame: totals._sum.guildFame ?? 0,
+    kills: totals._sum.guildKills ?? 0,
+    deaths: totals._sum.guildDeaths ?? 0,
   };
 }
 
@@ -156,7 +159,8 @@ export async function memberDetail(playerId: string, range: Range) {
   for (const b of battles) if (b.weapon) ids.add(b.weapon);
   const labels = await itemLabels(ids);
 
-  const sessions = await prisma.attendanceRecord.findMany({ where: { playerId, session: timeWhere('startTime', range) }, include: { session: true } });
+  const { events, signups } = await ctaAttendance(range, { characterIds: [playerId] });
+  const attendedIds = new Set(signups.map(s => s.eventId));
   const row = matrix.rows[0];
 
   return {
@@ -188,9 +192,10 @@ export async function memberDetail(playerId: string, range: Range) {
       attended: row?.count ?? 0,
       rate: row?.rate ?? 0,
       score: row?.score ?? 0,
-      sessions: sessions
-        .sort((a, b) => b.session.startTime.getTime() - a.session.startTime.getTime())
-        .map(r => ({ id: r.sessionId, name: r.session.name, startTime: r.session.startTime, role: r.role, adjust: r.adjust })),
+      sessions: events
+        .filter(e => attendedIds.has(e.id))
+        .sort((a, b) => b.startTime.getTime() - a.startTime.getTime())
+        .map(e => ({ id: e.id, name: e.title, startTime: e.startTime })),
     },
   };
 }

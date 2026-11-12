@@ -302,10 +302,6 @@ export async function itemLabels(itemIds: Iterable<string>): Promise<Record<stri
 
 /* ------------------------------ 成员：申请 ------------------------------ */
 
-async function memberCharacterIds(memberId: string): Promise<string[]> {
-  return (await prisma.character.findMany({ where: { memberId }, select: { id: true } })).map(c => c.id);
-}
-
 function assertMode(mode: unknown, settings: Settings): ClaimMode {
   if (!CLAIM_MODES.includes(mode as ClaimMode)) throw badRequest('请选择补装方式');
   if (mode === 'items' && !settings.itemsModeEnabled) throw badRequest('暂时只能选「补BA币」');
@@ -508,7 +504,7 @@ export async function createDeathClaim(member: Member, input: { eventId: number;
  */
 export async function createOcbClaim(
   member: Member,
-  input: { characterId: unknown; items: unknown; mode: unknown; role: unknown; note: unknown; time: unknown; evidencePath: string | null; videoPath?: string | null }
+  input: { characterId: unknown; items: unknown; mode: unknown; role: unknown; note: unknown; time: unknown; videoPath?: string | null }
 ) {
   const settings = await getSettings();
   const mode = assertMode(input.mode, settings);
@@ -571,7 +567,6 @@ export async function createOcbClaim(
       estValue: total,
       regearRate: settings.regearRate,
       pointsRate: settings.pointsRate,
-      evidencePath: input.evidencePath,
       videoPath: input.videoPath ?? null,
       eventTime: time,
     },

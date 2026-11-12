@@ -3,16 +3,13 @@ import { config } from './config';
 import { createApp } from './app';
 import { startScheduler } from './jobs/scheduler';
 import { startBot, stopBot } from './bot';
-import { migrateLegacyMealTickets } from './services/mealTickets';
 import { seedFeedbackCategories } from './services/feedback';
 import { sweepUploadTmp } from './lib/uploads';
-import { purgeSiphonBeforeStart } from './services/siphon';
 import { initDb } from './db';
 import { reapplyRulesToOpenClaims } from './services/claims';
 import { getRuleSets } from './services/regearRules';
-import { lockDueEvents, migrateCtaLabels } from './services/cta';
+import { lockDueEvents } from './services/cta';
 import { settleDueAuctions } from './services/auctions';
-import { migrateTreeDemonRole } from './services/settings';
 
 fs.mkdirSync(config.uploadsDir, { recursive: true });
 fs.mkdirSync(config.iconCacheDir, { recursive: true });
@@ -34,11 +31,7 @@ void initDb()
     console.log(`🐗 Boar Army Regear 服务已启动：http://localhost:${config.port}（对外 ${config.publicUrl}）`);
     startScheduler();
     void sweepUploadTmp(0);
-    void migrateLegacyMealTickets().catch(error => console.warn('[meal] 旧饭票迁移失败:', (error as Error).message));
-    void migrateTreeDemonRole().catch(error => console.warn('[settings] 加树人 / 恶魔职责失败:', (error as Error).message));
-    void migrateCtaLabels().catch(error => console.warn('[cta] 标签并进备注失败:', (error as Error).message));
     void seedFeedbackCategories().catch(error => console.warn('[feedback] 默认分类失败:', (error as Error).message));
-    void purgeSiphonBeforeStart().catch(error => console.warn('[siphon] 清除旧记录失败:', (error as Error).message));
     // 待审核申请的规则快照跟上当前规则（规则页加副手列之前提交的申请副手还跟着主手）
     void (async () => {
       for (const set of await getRuleSets()) await reapplyRulesToOpenClaims({ id: 'system', name: '系统' }, set);

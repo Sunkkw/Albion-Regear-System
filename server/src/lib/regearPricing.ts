@@ -1,33 +1,4 @@
-/**
- * Regear 估值 —— 纯函数，不碰网络也不碰数据库。
- *
- * ## 规则（写死，不做成配置：少一个配置就少一个配错的机会）
- *
- *   - 只赔 build 六格：主手 / 副手 / 头 / 身 / 鞋 / 披风
- *     （不含背包、坐骑、药水、食物 —— 这也正是 killboard 上那个 "build" 数字的口径）
- *   - 比例 1 : 1，实付 = 装备总值
- *   - 单件价 = 该物品【当前品质】在六大皇家城 + Caerleon 的 sell_price_min 中位数
- *   - ★ 手工价有两条口径（见 `ITEM_LEVEL_QUALITY`）：
- *       · **整件价**（`quality = 0`）：这件装备不分品质，一个价，对**所有品质**生效；
- *       · **专属品质价**（`quality = 1-5`）：只对该品质生效，优先级高于整件价。
- *     取价顺序：专属品质价 > 整件价 > 行情（行情才做品质降级）
- *   - 缺当前品质报价 → 依次降级 q4→q3→q2→q1 取第一个有货的（并打标记）
- *   - 全品质都无报价 → 不按 0 计，标记出来交管理员手工定价
- *
- * ## 为什么必须是纯函数
- *
- * 「用哪几个城市、品质怎么降级、取整在相加之前还是之后」这些细节会直接改变结果，
- * 而结果就是钱。抽成纯函数才能在测试里用一组固定的价格断言出一个确定的数字
- * （见 test/regearPricing.test.ts 里对真实事件 515058029 → 7,307,605 的断言）。
- */
 
-/**
- * 赔付部位。
- *
- * 五个**核心**部位永远赔；**披风**和**坐骑**各自是服务器设定里的一个独立开关
- * （服主的要求：让每个 Discord 服务器自己决定补不补这两样）。
- */
-export const REGEAR_CORE_SLOTS = ['MainHand', 'OffHand', 'Head', 'Armor', 'Shoes'] as const;
 
 /** 全部可选部位，顺序即展示顺序 */
 export const REGEAR_SLOT_ORDER = [
@@ -49,26 +20,6 @@ export type RegearSlot = (typeof REGEAR_SLOT_ORDER)[number];
  * 坐骑从来没在赔付范围内 —— 所以 `includeCape` 默认 true、`includeMount` 默认 false。
  */
 export const REGEAR_SLOTS = ['MainHand', 'OffHand', 'Head', 'Armor', 'Shoes', 'Cape'] as const;
-
-/**
- * 按服务器设定算出实际参与赔付的部位。
- *
- * 为什么要显式传进来而不是读常量：估值结果直接等于钱，
- * "这个服到底赔不赔披风/坐骑"必须是每次都能追溯的输入，而不是全局状态。
- */
-export function resolveSlots(options: {
-  includeCape?: boolean;
-  includeMount?: boolean;
-} = {}): RegearSlot[] {
-  const includeCape = options.includeCape ?? true;
-  const includeMount = options.includeMount ?? false;
-
-  return REGEAR_SLOT_ORDER.filter(slot => {
-    if (slot === 'Cape') return includeCape;
-    if (slot === 'Mount') return includeMount;
-    return true;
-  });
-}
 
 /**
  * 取价用的城市：六大皇家城 + Caerleon + Brecilien（迷雾城）。
@@ -895,16 +846,4 @@ export function aggregateItemRequirements(
       ...(bucket.unpriced ? { unpriced: true as const } : {}),
     }))
     .sort((a, b) => b.count - a.count || (a.itemId ?? '').localeCompare(b.itemId ?? ''));
-}
-
-/** 千分位金额（面板和 embed 都用它，保证两处格式一致） */
-export function formatSilver(amount: number): string {
-  return amount.toLocaleString('en-US');
-}
-
-/** 15500000 → "15.50m"（列表里太长时用） */
-export function formatSilverShort(amount: number): string {
-  if (amount >= 1_000_000) return `${(amount / 1_000_000).toFixed(2)}m`;
-  if (amount >= 1_000) return `${(amount / 1_000).toFixed(1)}k`;
-  return String(amount);
 }

@@ -252,39 +252,3 @@ export async function syncBattles(options: { maxPages?: number } = {}): Promise<
     throw error;
   }
 }
-
-/** 符合门槛的战斗（出勤确认页用） */
-export async function listQualifyingBattles(range: { from: Date | null; to: Date | null }, includeAll = false) {
-  const settings = await getSettings();
-  const battles = await prisma.battle.findMany({
-    where: {
-      ...(range.from || range.to ? { startTime: { ...(range.from ? { gte: range.from } : {}), ...(range.to ? { lte: range.to } : {}) } } : {}),
-      ...(includeAll
-        ? {}
-        : { guildPlayers: { gt: settings.attendance.minGuildPlayers }, totalPlayers: { gt: settings.attendance.minTotalPlayers } }),
-    },
-    orderBy: { startTime: 'desc' },
-    take: 300,
-    include: { sessions: { include: { session: { select: { id: true, name: true } } } } },
-  });
-  return battles.map(b => ({
-    id: b.id,
-    startTime: b.startTime,
-    endTime: b.endTime,
-    totalPlayers: b.totalPlayers,
-    guildPlayers: b.guildPlayers,
-    guildKills: b.guildKills,
-    guildDeaths: b.guildDeaths,
-    guildFame: b.guildFame,
-    totalKills: b.totalKills,
-    totalFame: b.totalFame,
-    qualifies: qualifies(b, settings),
-    detailSynced: b.detailSynced,
-    sessions: b.sessions.map(s => s.session),
-    url: `https://albiononline.com/killboard/battles/${b.id}?server=live_sgp`,
-  }));
-}
-
-export async function battleRoster(battleId: number) {
-  return prisma.battlePlayer.findMany({ where: { battleId }, orderBy: { killFame: 'desc' } });
-}

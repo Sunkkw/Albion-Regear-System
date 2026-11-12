@@ -36,11 +36,22 @@ const JOBS: Job[] = [
   { name: 'icons', label: '图标预下载到本地', everyMs: 24 * 3600_000, firstDelayMs: 3 * 60_000, auto: config.iconPrefetch, run: () => prefetchIcons() },
   { name: 'uploads', label: `旧截图搬到 COS（本地留 ${config.uploadsLocalDays} 天）`, everyMs: 6 * 3600_000, firstDelayMs: 2 * 60_000, run: () => offloadOldUploads() },
   { name: 'backup', label: '数据库每日备份到 COS', everyMs: 24 * 3600_000, firstDelayMs: msUntilNextUtcHour(BACKUP_UTC_HOUR), run: () => backupToCos() },
+  { name: 'cleanup', label: '清理过期的登录会话和验证码', everyMs: 24 * 3600_000, firstDelayMs: 10 * 60_000, run: () => cleanupExpired() },
   { name: 'disk', label: `磁盘快满（≥${config.diskHighPercent}%）时提前搬到 COS`, everyMs: 30 * 60_000, firstDelayMs: 3 * 60_000, run: () => relieveDiskPressure() },
 ];
 
+/** 过期的会话直接删；验证码过期一天后再删（发码的 60 秒限流只看最近的，留一天方便查问题） */
+async function cleanupExpired() {
+  const now = Date.now();
+  const [sessions, codes] = await Promise.all([
+    prisma.session.deleteMany({ where: { expiresAt: { lt: new Date(now) } } }),
+    prisma.verifyCode.deleteMany({ where: { expiresAt: { lt: new Date(now - 24 * 3600_000) } } }),
+  ]);
+  return { sessions: sessions.count, verifyCodes: codes.count };
+}
+
 /** 这些任务自己不写 JobState，由 runJob 代写 */
-const SELF_MARKED = new Set(['catalog', 'roles', 'uploads', 'icons', 'disk', 'backup']);
+const MARKED_BY_RUNNER = new Set(['catalog', 'roles', 'uploads', 'icons', 'disk', 'backup', 'cleanup']);
 const running = new Set<string>();
 const timers: NodeJS.Timeout[] = [];
 
@@ -51,11 +62,11 @@ async function runJob(job: Job): Promise<unknown> {
   try {
     const result = await job.run();
     console.log(`[job:${job.name}] 完成 ${Date.now() - started}ms`, JSON.stringify(result));
-    if (SELF_MARKED.has(job.name)) await markOk(job.name);
+    if (MARKED_BY_RUNNER.has(job.name)) await markOk(job.name);
     return result;
   } catch (error) {
     console.error(`[job:${job.name}] 失败:`, (error as Error).message);
-    if (SELF_MARKED.has(job.name)) await markFail(job.name, error);
+    if (MARKED_BY_RUNNER.has(job.name)) await markFail(job.name, error);
     return { error: (error as Error).message };
   } finally {
     running.delete(job.name);
@@ -107,6 +118,10 @@ async function schedulePrices() {
 }
 
 export function startScheduler(): void {
+  // 已经删掉的任务留下的 JobState 行（比如 mealChests）：清掉
+  void prisma.jobState
+    .deleteMany({ where: { name: { notIn: [...JOBS.map(j => j.name), 'prices'] } } })
+    .catch(error => console.warn('[jobs] 清理旧任务状态失败:', (error as Error).message));
   if (!config.syncEnabled) {
     console.log('[jobs] SYNC_ENABLED=0，后台同步已关闭');
     return;
@@ -134,10 +149,6 @@ async function catchUpBackup() {
   const timer = setTimeout(() => void runJob(job), 5 * 60_000);
   timer.unref?.();
   timers.push(timer);
-}
-
-export function stopScheduler(): void {
-  for (const timer of timers) clearTimeout(timer);
 }
 
 /** 管理后台「立即运行」 */

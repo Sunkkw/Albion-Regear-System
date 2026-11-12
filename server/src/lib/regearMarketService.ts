@@ -1,5 +1,5 @@
 import prisma from '../db';
-import type { AlbionRegion } from './killboardLink';
+import type { AlbionRegion } from './albionRegion';
 import {
   buildPriceIndex,
   MarketPriceRow,
@@ -195,23 +195,6 @@ function getHistoryWindowDays(): number {
   return 0;
 }
 
-/**
- * 历史价超过多少天才要求 officer **人工定价**（默认 **30 天**；`0` = 关掉这条检查）。
- * 环境变量 `REGEAR_PRICE_MANUAL_AFTER_DAYS` 可覆盖。
- *
- * ⚠️ 2026-09-29 用户要求：**所有数据过期口径统一为 30 天**，所以这里从 7 改成了 30
- *    （和 `REGEAR_PRICE_HISTORY_DAYS`、`REGEAR_MANUAL_PRICE_DAYS` 一致）。
- *    效果：30 天以内的历史价直接采用、不再弹"需要人工定价"；
- *    超过 30 天才会请管理员确认 —— 既不会天天打断审核，又不会拿三个月前的价去赔。
- */
-export function getManualAfterDays(): number {
-  const raw = process.env.REGEAR_PRICE_MANUAL_AFTER_DAYS?.trim();
-  if (raw === '0') return 0;
-  const parsed = Number(raw);
-  if (Number.isFinite(parsed) && parsed >= 0) return Math.min(Math.floor(parsed), 90);
-  return 30;
-}
-
 /** AODP `/api/v2/stats/history` 的一行：一个物品 × 一个城市 × 一个品质，带一串时间桶 */
 interface AodpHistoryRow {
   item_id: string;
@@ -285,11 +268,6 @@ export function pickLatestHistoryRows(
  */
 const HISTORY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const historyCache = new Map<string, { at: number; rows: MarketPriceRow[] }>();
-
-/** 单测用：清掉历史价缓存 */
-export function __resetHistoryCacheForTests(): void {
-  historyCache.clear();
-}
 
 /** 向 AODP 要历史挂单价（**只对"没有当前挂单"的那几件要**） */
 async function fetchHistoryFromAodp(
@@ -616,18 +594,4 @@ export async function refreshItemsNow(region: AlbionRegion, rawItemIds: string[]
     )
   );
   return rows.length;
-}
-
-/** 清掉价格数据（运维/排查用） */
-export async function clearPriceCache(
-  region?: AlbionRegion,
-  generation?: number
-): Promise<number> {
-  const result = await prisma.priceCache.deleteMany({
-    where: {
-      ...(region ? { region } : {}),
-      ...(generation === undefined ? {} : { generation }),
-    },
-  });
-  return result.count;
 }

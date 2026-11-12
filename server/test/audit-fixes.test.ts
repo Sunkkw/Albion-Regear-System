@@ -249,3 +249,71 @@ test('CSV：用户填的公式当文字导出，数字不动', async () => {
   assert.equal(neutralizeFormula('-1.5'), '-1.5');
   assert.equal(neutralizeFormula('Piggy'), 'Piggy');
 });
+
+test('上传文件：普通成员能看拍卖图片（拍卖关掉就不行），别人的截图仍然不行', async () => {
+  const { default: prisma } = await import('../src/db');
+  const { canViewUpload } = await import('../src/services/uploadAccess');
+  const { updateSettings } = await import('../src/services/settings');
+  const seller = await prisma.member.create({ data: { displayName: 'Seller', isAdmin: true } });
+  const viewer = await prisma.member.create({ data: { displayName: 'Viewer' } });
+  const rel = 'auction/2026-11/pic.webp';
+  await prisma.auction.create({
+    data: { title: 'x', imagesJson: JSON.stringify([rel]), mode: 'open', startPrice: 1, endTime: new Date(Date.now() + 3600_000), sellerId: seller.id, proceedsTo: 'guild' },
+  });
+
+  await updateSettings({ auctionsEnabled: true }, admin.id);
+  assert.equal(await canViewUpload(viewer, rel), true);
+  assert.equal(await canViewUpload(viewer, 'auction/2026-11/other.webp'), false);
+  assert.equal(await canViewUpload(viewer, 'ocb/2026-11/secret.webp'), false);
+  await updateSettings({ auctionsEnabled: false }, admin.id);
+  assert.equal(await canViewUpload(viewer, rel), false);
+  assert.equal(await canViewUpload(seller, rel), true);
+});
+
+test('出勤率按 CTA：分母 = 已结束场次；占了位置才算，待定 / 缺勤 / 没结束的不算', async () => {
+  const { default: prisma } = await import('../src/db');
+  const { attendanceMatrix, ctaAttendance, myScoreRank, scoreRanking } = await import('../src/services/attendance');
+  const m = await prisma.member.create({ data: { displayName: 'CtaGuy' } });
+  const other = await prisma.member.create({ data: { displayName: 'CtaOther' } });
+  await prisma.character.create({ data: { id: 'char-cta', name: 'CtaChar', memberId: m.id } });
+  const t0 = new Date('2031-01-01T18:00:00Z'); // 远离同文件其他测试的数据
+  const mk = async (status: string, hours: number) =>
+    prisma.ctaEvent.create({ data: { code: `c${status}${hours}`.slice(0, 12), title: `${status}-${hours}`, startTime: new Date(t0.getTime() + hours * 3600_000), status, createdBy: 'x' } });
+  const slot = (eventId: string, position: number) => prisma.ctaSlot.create({ data: { eventId, team: 0, position, role: 'Tank' } });
+  const sign = (eventId: string, memberId: string, characterId: string, slotId: string | null, extra: Record<string, unknown> = {}) =>
+    prisma.ctaSignup.create({ data: { eventId, memberId, characterId, characterName: characterId === 'char-cta' ? 'CtaChar' : 'Other', slotId, ...extra } });
+
+  const e1 = await mk('ended', 0);
+  const e2 = await mk('ended', 1);
+  const e3 = await mk('ended', 2);
+  const open = await mk('open', 3);
+  await sign(e1.id, m.id, 'char-cta', (await slot(e1.id, 1)).id);
+  await sign(e2.id, m.id, 'char-cta', null, { tentative: true });
+  await sign(e3.id, m.id, 'char-cta', (await slot(e3.id, 1)).id, { awardMark: 'absent' });
+  await sign(e3.id, other.id, 'char-other', (await slot(e3.id, 2)).id, { awardMark: 'skip' });
+  await sign(open.id, m.id, 'char-cta', (await slot(open.id, 1)).id);
+
+  const range = { from: t0, to: null };
+  const mine = await ctaAttendance(range, { memberId: m.id });
+  assert.equal(mine.events.length, 3);
+  assert.deepEqual(mine.signups.map(s => s.eventId), [e1.id]);
+
+  const matrix = await attendanceMatrix(range, { playerIds: ['char-cta', 'char-other'] });
+  const row = (id: string) => matrix.rows.find(r => r.playerId === id)!;
+  assert.equal(matrix.sessions.length, 3);
+  assert.equal(row('char-cta').count, 1);
+  assert.equal(row('char-cta').rate, 33.3);
+  assert.equal(row('char-other').count, 1);
+
+  // 看板的轻量名次和完整排行口径一致
+  await prisma.attendanceClaim.createMany({
+    data: [
+      { memberId: m.id, characterId: 'char-cta', characterName: 'CtaChar', kind: 'ZVZ', score: 3, status: 'approved', eventTime: t0 },
+      { memberId: other.id, characterId: 'char-other', characterName: 'Other', kind: 'ZVZ', score: 5, status: 'approved', eventTime: t0 },
+    ] as never,
+  });
+  const full = await scoreRanking(range, m.id);
+  const light = await myScoreRank(range, m.id);
+  assert.deepEqual(light, { score: full.myScore, rank: full.myRank, total: full.ranking.length });
+  assert.equal(light.rank, 2);
+});

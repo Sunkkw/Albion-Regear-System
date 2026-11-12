@@ -55,18 +55,7 @@ import {
   updateFeedbackCategory,
 } from '../services/feedback';
 import { adjustPoints, balances, batchAdjustPoints, deathPointsDaily, guildMemberFilter, ledger, ledgerWhere, memberLedger, reverseEntry, type LedgerFilters } from '../services/points';
-import { battleRoster, listQualifyingBattles, syncBattleDetail } from '../services/battles';
-import {
-  addRecord,
-  attendanceMatrix,
-  createSession,
-  deleteSession,
-  getSession,
-  listSessions,
-  removeRecord,
-  updateRecord,
-  updateSession,
-} from '../services/attendance';
+import { attendanceMatrix } from '../services/attendance';
 import {
   approveAttendanceClaims,
   approvedByKind,
@@ -105,7 +94,6 @@ import {
   setAwardPerson,
   undoAward,
   createEvent,
-  exportRows,
   getTemplate,
   listEvents,
   listPins,
@@ -121,7 +109,6 @@ import {
   updateEventSlots,
   updateSlot,
   markSignup,
-  weaponLibrary,
 } from '../services/cta';
 import { lastCtaChannels, publishEvent, repost } from '../services/ctaBot';
 import { exportWorkbook } from '../services/ctaExport';
@@ -133,7 +120,7 @@ const router = Router();
 router.use(requireAdminPath);
 
 /** 管理看板：任意一种管理权限都能进，按权限只给能看的项 */
-router.get('/dashboard', route(req => adminDashboard(req.member!)));
+router.get('/dashboard', route(req => adminDashboard(req.member!, { countsOnly: req.query.counts === '1' })));
 router.get('/dashboard/charts', route(req => adminCharts(req.member!, chartUnit(req.query.unit))));
 
 const q = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
@@ -314,7 +301,7 @@ router.get(
   route(async (req, res) => {
     const rows = await prisma.pointsLedger.findMany({ where: ledgerWhere(await ledgerFilters(req.query as Record<string, unknown>)), include: { member: true }, orderBy: { createdAt: 'desc' }, take: 50_000 });
     const actors = new Map((await prisma.member.findMany({ where: { id: { in: [...new Set(rows.map(r => r.createdBy).filter((id): id is string => Boolean(id)))] } } })).map(m => [m.id, m.displayName]));
-    const kinds: Record<string, string> = { claim: '补装入账', manual: '手动调整', redeem: '兑现', reversal: '冲正' };
+    const kinds: Record<string, string> = { claim: '补装入账', manual: '手动调整', redeem: '兑现', reversal: '冲正', auction: '拍卖' };
     sendCsv(
       res,
       'points-ledger.csv',
@@ -483,56 +470,6 @@ router.post(
 
 /* ============================== 战斗 / 出勤 / 分数 ============================== */
 
-router.get('/battles', route(async req => ({ battles: await listQualifyingBattles(parseRange(req.query as Record<string, unknown>), req.query.all === '1') })));
-router.get('/battles/:id/players', route(async req => ({ players: await battleRoster(int(req.params.id, '战斗 ID')) })));
-router.post(
-  '/battles/:id/sync',
-  route(async req => {
-    await syncBattleDetail(int(req.params.id, '战斗 ID'));
-    await audit(actorOf(req), 'battle.sync', req.params.id);
-    return { ok: true };
-  })
-);
-
-router.get('/attendance/sessions', route(async req => ({ sessions: await listSessions(parseRange(req.query as Record<string, unknown>)) })));
-router.post(
-  '/attendance/sessions',
-  route(async req => {
-    if (!Array.isArray(req.body?.battleIds)) throw badRequest('battleIds 必须是数组');
-    const session = await createSession(actorOf(req), {
-      battleIds: req.body.battleIds.map((id: unknown) => int(id, '战斗 ID')),
-      name: q(req.body?.name),
-      kind: q(req.body?.kind),
-    });
-    return { id: session.id };
-  })
-);
-router.get('/attendance/sessions/:id', route(req => getSession(req.params.id)));
-router.patch(
-  '/attendance/sessions/:id',
-  route(async req => {
-    const body = req.body ?? {};
-    await updateSession(actorOf(req), req.params.id, {
-      name: body.name,
-      kind: body.kind === undefined ? undefined : body.kind || null,
-      note: body.note,
-    });
-    return { ok: true };
-  })
-);
-router.delete('/attendance/sessions/:id', route(async req => (await deleteSession(actorOf(req), req.params.id), { ok: true })));
-router.post('/attendance/sessions/:id/records', route(async req => (await addRecord(actorOf(req), req.params.id, str(req.body?.name, '角色名', { max: 20 }), q(req.body?.role) ?? null), { ok: true })));
-router.delete('/attendance/sessions/:id/records/:playerId', route(async req => (await removeRecord(actorOf(req), req.params.id, req.params.playerId), { ok: true })));
-router.patch(
-  '/attendance/sessions/:id/records/:playerId',
-  route(async req => {
-    const body = req.body ?? {};
-    await updateRecord(actorOf(req), req.params.id, req.params.playerId, {
-      role: body.role === undefined ? undefined : body.role || null,
-    });
-    return { ok: true };
-  })
-);
 router.get('/attendance/player/:playerId', route(req => playerScoreBreakdown(req.params.playerId, parseRange(req.query as Record<string, unknown>))));
 router.get('/attendance/matrix', route(req => attendanceMatrix(parseRange(req.query as Record<string, unknown>))));
 /** 出勤分数页：手动加分（可以一次给多人加，负数 = 扣分） */
@@ -557,19 +494,6 @@ router.get(
     sendCsv(res, 'attendance.csv', header, rows);
   })
 );
-router.get(
-  '/attendance/sessions/:id/export',
-  route(async (req, res) => {
-    const session = await getSession(req.params.id);
-    sendCsv(
-      res,
-      `${session.name}-roster.csv`,
-      ['角色', '成员', '职责', '来源'],
-      session.records.map(r => [r.name, r.memberName ?? '', r.role ?? '', r.source === 'manual' ? '手动' : '战斗'])
-    );
-  })
-);
-
 /* ============================== 出勤申请（批准） ============================== */
 
 function attendanceClaimFilters(query: Record<string, unknown>) {
@@ -698,8 +622,9 @@ router.post('/meal-packs/:id/cancel', route(async req => (requireDispatch(req.me
 router.post(
   '/meal-packs/:id/missing',
   route(async req => {
-    // given = 实发数量；旧客户端只传 missing（true = 0，false = 全发）
-    const given = req.body?.given !== undefined ? int(req.body.given, '数量', { min: 0, max: 9999 }) : req.body?.missing ? 0 : 9999;
+    // given = 实发数量（必填：int() 把空当 0，不能让漏传变成「一件没发」）
+    if (req.body?.given === undefined || req.body.given === '') throw badRequest('请填写实发数量');
+    const given = int(req.body.given, '数量', { min: 0, max: 9999 });
     await setMealItemGiven(actorOf(req), req.params.id, str(req.body?.ticketId, 'ticketId'), int(req.body?.index, 'index', { min: 0, max: 100 }), given, canDispatch(req.member));
     return { ok: true };
   })
@@ -958,7 +883,6 @@ router.get(
 /* ============================== CTA 报名（出勤统计权限） ============================== */
 
 router.get('/cta/channels', route(async req => ({ ...((await botChannels(req.query.refresh === '1')) as object), last: await lastCtaChannels() })));
-router.get('/cta/weapons', route(() => weaponLibrary()));
 router.get('/cta/templates', route(async () => ({ templates: await listTemplates() })));
 router.get('/cta/templates/:id', route(req => getTemplate(req.params.id)));
 router.post('/cta/templates', route(req => saveTemplate(actorOf(req), null, req.body ?? {})));
@@ -1023,13 +947,6 @@ router.get(
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="cta.xlsx"; filename*=UTF-8''${encodeURIComponent(filename)}`);
     res.send(buffer);
-  })
-);
-router.get(
-  '/cta/events/:id/export',
-  route(async (req, res) => {
-    const [header, ...rows] = await exportRows(req.params.id);
-    sendCsv(res, `cta-${req.params.id}.csv`, header.map(String), rows);
   })
 );
 

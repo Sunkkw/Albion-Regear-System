@@ -13,13 +13,13 @@ import { memberLedger } from '../services/points';
 import { bsTag, getSettings, ourGuilds } from '../services/settings';
 import { searchCatalog } from '../services/catalog';
 import { listBuilds } from '../services/builds';
-import { attendanceMatrix, scoreRanking } from '../services/attendance';
+import { ctaAttendance, scoreRanking } from '../services/attendance';
 import { memberDashboard } from '../services/dashboard';
 import { chartUnit, memberCharts } from '../services/dashboardCharts';
 import { attendanceCharacterIds, ATTENDANCE_ROWS_MAX, createAttendanceClaim, createAttendanceClaims, myAttendanceClaims, playerScoreBreakdown, withdrawAttendanceClaim } from '../services/attendanceClaims';
 import { battleReport } from '../services/battleReport';
 import { ocbUpload, saveUpload, upload, uploadMany } from '../lib/uploads';
-import { OCB_EVIDENCE_MAX_BYTES, OCB_VIDEO_MAX_BYTES, OCB_VIDEO_MAX_SECONDS } from '../lib/ocbClaim';
+import { OCB_VIDEO_MAX_BYTES, OCB_VIDEO_MAX_SECONDS } from '../lib/ocbClaim';
 import { transcodeClip } from '../lib/videoTranscode';
 import { platformConfigured } from '../auth/platforms';
 import { finishLinkKook, setPassword, startLinkKook } from '../services/accounts';
@@ -169,12 +169,10 @@ router.post(
   '/claims/ocb',
   ocbUpload,
   route(async req => {
-    // 录像必填（成员浏览器里压成的 WebM）；截图已经不用了，旧页面还传的话照收
+    // 录像必填（成员浏览器里压成的 WebM）
     const files = (req.files ?? {}) as Record<string, Express.Multer.File[] | undefined>;
-    const evidence = files.evidence?.[0];
     const video = files.video?.[0];
     if (!video) throw badRequest('请上传录像');
-    if (evidence && evidence.size > OCB_EVIDENCE_MAX_BYTES) throw badRequest('请上传截图（png / jpg / webp，最大 8MB）');
 
     let items: unknown;
     try {
@@ -200,7 +198,6 @@ router.post(
 
     // 校验不过就删掉刚落盘的文件，不留垃圾
     const savedVideo = await saveUpload(clip, 'ocb');
-    const savedEvidence = evidence ? await saveUpload(evidence, 'ocb') : null;
     try {
       const claim = await createOcbClaim(req.member!, {
         characterId: req.body?.characterId,
@@ -209,13 +206,11 @@ router.post(
         role: req.body?.role,
         note: req.body?.note,
         time: req.body?.time,
-        evidencePath: savedEvidence?.name ?? null,
         videoPath: savedVideo.name,
       });
       return { claim: { id: claim.id, status: claim.status } };
     } catch (error) {
       await fs.promises.unlink(savedVideo.abs).catch(() => undefined);
-      if (savedEvidence) await fs.promises.unlink(savedEvidence.abs).catch(() => undefined);
       throw error;
     }
   })
@@ -249,21 +244,23 @@ router.get('/points', route(req => memberLedger(req.member!.id)));
 router.get(
   '/attendance',
   route(async req => {
-    const characters = await prisma.character.findMany({ where: { memberId: req.member!.id } });
-    const ids = characters.map(c => c.id);
     const range = parseRange(req.query as Record<string, unknown>);
-    const matrix = await attendanceMatrix(range, { playerIds: ids });
-    const records = await prisma.attendanceRecord.findMany({
-      where: { playerId: { in: ids }, ...(range.from ? { session: { startTime: { gte: range.from } } } : {}) },
-      include: { session: true },
-    });
+    const characters = await prisma.character.findMany({ where: { memberId: req.member!.id }, select: { id: true } });
+    const [{ events, signups }, score] = await Promise.all([
+      ctaAttendance(range, { memberId: req.member!.id }),
+      prisma.attendanceClaim.aggregate({
+        where: { status: 'approved', characterId: { in: characters.map(c => c.id) }, ...(range.from || range.to ? { eventTime: { ...(range.from ? { gte: range.from } : {}), ...(range.to ? { lte: range.to } : {}) } } : {}) },
+        _sum: { score: true },
+      }),
+    ]);
+    const mine = new Map(signups.map(s => [s.eventId, s.characterName]));
     return {
-      totalSessions: matrix.sessions.length,
-      score: Math.round(matrix.rows.reduce((sum, r) => sum + r.score, 0) * 100) / 100,
-      rows: matrix.rows,
-      records: records
-        .sort((a, b) => b.session.startTime.getTime() - a.session.startTime.getTime())
-        .map(r => ({ sessionId: r.sessionId, name: r.session.name, kind: r.session.kind, startTime: r.session.startTime, character: r.name, role: r.role })),
+      total: events.length,
+      attended: mine.size,
+      score: Math.round((score._sum.score ?? 0) * 100) / 100,
+      events: events
+        .map(e => ({ id: e.id, title: e.title, startTime: e.startTime, character: mine.get(e.id) ?? null }))
+        .sort((x, y) => y.startTime.getTime() - x.startTime.getTime()),
     };
   })
 );

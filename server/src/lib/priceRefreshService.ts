@@ -1,8 +1,8 @@
 import prisma from '../db';
-import type { AlbionRegion } from './killboardLink';
+import type { AlbionRegion } from './albionRegion';
 import { PRICE_CITIES } from './regearPricing';
 import { getAodpBase } from './regearMarketService';
-import { ALL_REGIONS } from './killboardLink';
+import { ALL_REGIONS } from './albionRegion';
 
 /**
  * 市场价「全量快照」的下载器。
@@ -192,10 +192,6 @@ export interface RefreshResult {
 
 /** 正在刷新的服务器（进程内互斥，避免同一台被两个调度同时下） */
 const inFlightRegions = new Set<AlbionRegion>();
-
-export function isRefreshRunning(region?: AlbionRegion): boolean {
-  return region ? inFlightRegions.has(region) : inFlightRegions.size > 0;
-}
 
 /**
  * 刷新一个服务器的全量价格。
@@ -475,42 +471,6 @@ async function runRefresh(
     activeGeneration: buildingGeneration,
     throttled,
   };
-}
-
-/**
- * 串行刷新多个服务器。
- *
- * 刻意串行而不是并行：两个服同时下会一起消耗 AODP 的限额，而串行的总耗时也就几分钟。
- */
-export async function refreshRegions(
-  regions: readonly AlbionRegion[],
-  options: { resume?: boolean } = {}
-): Promise<RefreshResult[]> {
-  const results: RefreshResult[] = [];
-  for (const region of regions) {
-    results.push(await refreshRegion(region, options));
-  }
-  return results;
-}
-
-/** 开关某个服务器的自动下载 */
-export async function setSnapshotEnabled(region: AlbionRegion, enabled: boolean) {
-  await ensureState(region);
-  return prisma.priceSnapshotState.update({ where: { region }, data: { enabled } });
-}
-
-/**
- * 哪些服务器开启了每日下载。
- *
- * 同 `listStates`：先补齐三行再查，否则"默认只开亚服"不会生效（见那里的说明）。
- */
-export async function getEnabledRegions(): Promise<AlbionRegion[]> {
-  for (const region of ALL_REGIONS) {
-    await ensureState(region);
-  }
-
-  const states = await prisma.priceSnapshotState.findMany({ where: { enabled: true } });
-  return states.map(state => state.region as AlbionRegion);
 }
 
 /* ----------------------------- 工具 ----------------------------- */
