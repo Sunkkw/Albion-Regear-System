@@ -6,6 +6,8 @@ import { discordButtons, discordEdit, discordSend } from '../bot/discordRest';
 import { kmdEscape, kookCard, kookEdit, kookMention, kookSend } from '../bot/kookRest';
 import type { BotPlatform, ButtonClick } from '../bot/events';
 import { audit, type Actor } from './audit';
+import { channelLang, clickerLang, type Texts } from './botLang';
+import type { Lang } from '../lib/lang';
 
 /**
  * 抽奖：一个抽奖同时发到 DC 和 KOOK 的频道，两边点「🎉 参与」按钮，共用一份名单。
@@ -23,49 +25,67 @@ type WinnerView = { platform: string; platformUserId: string; name: string };
 
 /* ------------------------------ 卡片 ------------------------------ */
 
+/** 卡片 / 开奖公告发在频道里，用服务器设的语言；参与的回复用点击人的语言 */
+const T = {
+  title: { zh: '🎉 抽奖：', en: '🎉 Giveaway: ', ko: '🎉 추첨: ' },
+  hint: { zh: '点下面的按钮参与 · **DC 和 KOOK 一起抽**', en: 'Press the button below to enter · **DC and KOOK draw together**', ko: '아래 버튼을 눌러 참여하세요 · **DC와 KOOK 함께 추첨**' },
+  winnerCount: { zh: '🏆 中奖人数：', en: '🏆 Winners: ', ko: '🏆 당첨 인원: ' },
+  ended: { zh: '⏰ 已结束：', en: '⏰ Ended: ', ko: '⏰ 종료: ' },
+  ends: { zh: '⏰ 结束：', en: '⏰ Ends: ', ko: '⏰ 종료: ' },
+  entries: { zh: '👥 参与：**{0}** 人', en: '👥 Entries: **{0}**', ko: '👥 참여: **{0}**명' },
+  won: { zh: '🎉 中奖：', en: '🎉 Winners: ', ko: '🎉 당첨: ' },
+  nobody: { zh: '😶 没有人参与，无人中奖', en: '😶 No one entered, no winners', ko: '😶 참여자가 없어 당첨자가 없습니다' },
+  cancelled: { zh: '❌ 抽奖已取消', en: '❌ Giveaway cancelled', ko: '❌ 추첨이 취소되었습니다' },
+  join: { zh: '参与', en: 'Enter', ko: '참여' },
+  closed: { zh: '已结束', en: 'Ended', ko: '종료' },
+} satisfies Record<string, Texts>;
+
+const sep = (lang: Lang) => (lang === 'zh' ? '、' : ', ');
+const paren = (lang: Lang, text: string) => (lang === 'zh' ? `（${text}）` : ` (${text})`);
+
 const unix = (date: Date) => Math.floor(date.getTime() / 1000);
 const entryName = (e: Pick<GiveawayEntry, 'gameName' | 'platformName'>) => e.gameName || e.platformName;
 
-export function discordCard(g: Giveaway, count: number, winners: WinnerView[] = []) {
+export function discordCard(g: Giveaway, count: number, winners: WinnerView[] = [], lang: Lang = 'zh') {
   const ended = g.status !== 'active';
   const lines = [
     g.description ? `${g.description}\n` : '',
-    ended ? '' : '点下面的按钮参与 · **DC 和 KOOK 一起抽**',
-    `🏆 中奖人数：**${g.winnerCount}**`,
-    ended ? `⏰ 已结束：<t:${unix(g.endedAt ?? g.endTime)}:f>` : `⏰ 结束：<t:${unix(g.endTime)}:R>（<t:${unix(g.endTime)}:f>）`,
-    `👥 参与：**${count}** 人`,
+    ended ? '' : T.hint[lang],
+    `${T.winnerCount[lang]}**${g.winnerCount}**`,
+    ended ? `${T.ended[lang]}<t:${unix(g.endedAt ?? g.endTime)}:f>` : `${T.ends[lang]}<t:${unix(g.endTime)}:R>${paren(lang, `<t:${unix(g.endTime)}:f>`)}`,
+    T.entries[lang].replace('{0}', String(count)),
   ];
-  if (g.status === 'ended') lines.push('', winners.length ? `🎉 中奖：${winners.map(w => `**${w.name}**（${PLATFORM_LABEL[w.platform]}）`).join('、')}` : '😶 没有人参与，无人中奖');
-  if (g.status === 'cancelled') lines.push('', '❌ 抽奖已取消');
+  if (g.status === 'ended') lines.push('', winners.length ? `${T.won[lang]}${winners.map(w => `**${w.name}**${paren(lang, PLATFORM_LABEL[w.platform])}`).join(sep(lang))}` : T.nobody[lang]);
+  if (g.status === 'cancelled') lines.push('', T.cancelled[lang]);
   return {
-    embeds: [{ title: `🎉 抽奖：${g.prize}`, description: lines.filter((l, i) => l || i > 0).join('\n'), color: ended ? 0x64748b : 0xe74c3c }],
-    components: discordButtons([{ customId: `${JOIN_PREFIX}${g.id}`, label: ended ? '已结束' : '参与', emoji: '🎉', disabled: ended }]),
+    embeds: [{ title: `${T.title[lang]}${g.prize}`, description: lines.filter((l, i) => l || i > 0).join('\n'), color: ended ? 0x64748b : 0xe74c3c }],
+    components: discordButtons([{ customId: `${JOIN_PREFIX}${g.id}`, label: ended ? T.closed[lang] : T.join[lang], emoji: '🎉', disabled: ended }]),
   };
 }
 
-export function kookGiveawayCard(g: Giveaway, count: number, winners: WinnerView[] = []) {
+export function kookGiveawayCard(g: Giveaway, count: number, winners: WinnerView[] = [], lang: Lang = 'zh') {
   const ended = g.status !== 'active';
-  const modules: unknown[] = [{ type: 'header', text: { type: 'plain-text', content: `🎉 抽奖：${g.prize}`.slice(0, 100) } }];
+  const modules: unknown[] = [{ type: 'header', text: { type: 'plain-text', content: `${T.title[lang]}${g.prize}`.slice(0, 100) } }];
   if (g.description) modules.push({ type: 'section', text: { type: 'kmarkdown', content: kmdEscape(g.description) } });
   modules.push({
     type: 'section',
     text: {
       type: 'kmarkdown',
-      content: [ended ? '' : '点下面的按钮参与 · **DC 和 KOOK 一起抽**', `🏆 中奖人数：**${g.winnerCount}**`, `👥 参与：**${count}** 人`].filter(Boolean).join('\n'),
+      content: [ended ? '' : T.hint[lang], `${T.winnerCount[lang]}**${g.winnerCount}**`, T.entries[lang].replace('{0}', String(count))].filter(Boolean).join('\n'),
     },
   });
   if (!ended) modules.push({ type: 'countdown', mode: 'day', endTime: g.endTime.getTime() });
   if (g.status === 'ended') {
     modules.push({
       type: 'section',
-      text: { type: 'kmarkdown', content: winners.length ? `🎉 中奖：${winners.map(w => `**${kmdEscape(w.name)}**（${PLATFORM_LABEL[w.platform]}）`).join('、')}` : '😶 没有人参与，无人中奖' },
+      text: { type: 'kmarkdown', content: winners.length ? `${T.won[lang]}${winners.map(w => `**${kmdEscape(w.name)}**${paren(lang, PLATFORM_LABEL[w.platform])}`).join(sep(lang))}` : T.nobody[lang] },
     });
   }
-  if (g.status === 'cancelled') modules.push({ type: 'section', text: { type: 'kmarkdown', content: '❌ 抽奖已取消' } });
+  if (g.status === 'cancelled') modules.push({ type: 'section', text: { type: 'kmarkdown', content: T.cancelled[lang] } });
   if (!ended) {
     modules.push({
       type: 'action-group',
-      elements: [{ type: 'button', theme: 'primary', value: `${JOIN_PREFIX}${g.id}`, click: 'return-val', text: { type: 'plain-text', content: '🎉 参与' } }],
+      elements: [{ type: 'button', theme: 'primary', value: `${JOIN_PREFIX}${g.id}`, click: 'return-val', text: { type: 'plain-text', content: `🎉 ${T.join[lang]}` } }],
     });
   }
   return kookCard(modules, ended ? 'secondary' : 'warning');
@@ -97,8 +117,9 @@ export async function refreshCards(giveawayId: string) {
   const [count, winners] = await Promise.all([prisma.giveawayEntry.count({ where: { giveawayId } }), winnersOf(giveawayId)]);
   for (const post of g.posts) {
     try {
-      if (post.platform === 'discord') await discordEdit(post.channelId, post.messageId, discordCard(g, count, winners));
-      else await kookEdit(post.messageId, kookGiveawayCard(g, count, winners));
+      // 卡片都发在主服务器的频道（频道下拉只列主服务器的）
+      if (post.platform === 'discord') await discordEdit(post.channelId, post.messageId, discordCard(g, count, winners, await channelLang('discord')));
+      else await kookEdit(post.messageId, kookGiveawayCard(g, count, winners, await channelLang('kook')));
     } catch (error) {
       console.warn(`[giveaway] 更新 ${post.platform} 卡片失败:`, (error as Error).message);
     }
@@ -162,7 +183,7 @@ export async function createGiveaway(actor: Actor, input: CreateGiveawayInput) {
   const posts: Array<{ platform: string; channelId: string; messageId: string }> = [];
   if (discordChannelId) {
     try {
-      const msg = await discordSend(discordChannelId, discordCard(g, 0));
+      const msg = await discordSend(discordChannelId, discordCard(g, 0, [], await channelLang('discord')));
       posts.push({ platform: 'discord', channelId: discordChannelId, messageId: msg.id });
     } catch (error) {
       errors.push(`DC：${(error as Error).message}`);
@@ -170,7 +191,7 @@ export async function createGiveaway(actor: Actor, input: CreateGiveawayInput) {
   }
   if (kookChannelId) {
     try {
-      const msgId = await kookSend(kookChannelId, 10, kookGiveawayCard(g, 0));
+      const msgId = await kookSend(kookChannelId, 10, kookGiveawayCard(g, 0, [], await channelLang('kook')));
       posts.push({ platform: 'kook', channelId: kookChannelId, messageId: msgId });
     } catch (error) {
       errors.push(`KOOK：${(error as Error).message}`);
@@ -188,17 +209,21 @@ export async function createGiveaway(actor: Actor, input: CreateGiveawayInput) {
 /* ------------------------------ 参与 ------------------------------ */
 
 /** 点「参与」。返回给点击者看的提示 */
-export async function joinGiveaway(click: Pick<ButtonClick, 'platform' | 'userId' | 'userName' | 'value'>): Promise<string> {
+export async function joinGiveaway(click: Pick<ButtonClick, 'platform' | 'userId' | 'userName' | 'value'> & { guildId?: string | null }): Promise<string> {
+  const lang = await clickerLang(click);
   const giveawayId = click.value.slice(JOIN_PREFIX.length);
   const g = await prisma.giveaway.findUnique({ where: { id: giveawayId } });
-  if (!g) return '❌ 这个抽奖不存在了';
-  if (g.status !== 'active' || g.endTime.getTime() <= Date.now()) return '⏰ 这个抽奖已经结束了';
+  if (!g) return ({ zh: '❌ 这个抽奖不存在了', en: '❌ This giveaway no longer exists', ko: '❌ 이 추첨은 더 이상 없습니다' } as Texts)[lang];
+  if (g.status !== 'active' || g.endTime.getTime() <= Date.now()) return ({ zh: '⏰ 这个抽奖已经结束了', en: '⏰ This giveaway has ended', ko: '⏰ 이 추첨은 이미 끝났습니다' } as Texts)[lang];
 
   const who = await identityFor(click.platform, click.userId);
   const shown = who.gameName ?? click.userName;
   const already = (existing: GiveawayEntry | null) => {
-    const where = existing && existing.platform !== click.platform ? `（你已经在 ${PLATFORM_LABEL[existing.platform]} 参与了）` : '';
-    return `✅ 你已经参与过了${where}，游戏 ID：${existing ? entryName(existing) : shown}`;
+    const other = existing && existing.platform !== click.platform ? PLATFORM_LABEL[existing.platform] : null;
+    const name = existing ? entryName(existing) : shown;
+    if (lang === 'en') return `✅ You've already entered${other ? ` (on ${other})` : ''}. Game ID: ${name}`;
+    if (lang === 'ko') return `✅ 이미 참여했습니다${other ? ` (${other}에서 참여함)` : ''}. 게임 ID: ${name}`;
+    return `✅ 你已经参与过了${other ? `（你已经在 ${other} 参与了）` : ''}，游戏 ID：${name}`;
   };
   // 同一个人注册网站前参与的是 "discord:<id>" / "kook:<id>"，注册后是 "member:<id>"：几种身份都算参与过
   const linked = who.memberId ? await prisma.member.findUnique({ where: { id: who.memberId }, select: { discordId: true, kookId: true } }) : null;
@@ -224,6 +249,8 @@ export async function joinGiveaway(click: Pick<ButtonClick, 'platform' | 'userId
     return already(await prisma.giveawayEntry.findUnique({ where: { giveawayId_identity: { giveawayId, identity: who.identity } } }));
   }
   refreshSoon(giveawayId);
+  if (lang === 'en') return `🎉 You're in! Game ID: ${shown}${who.gameName ? '' : ' (no character linked on the regear site, showing your nickname)'}`;
+  if (lang === 'ko') return `🎉 참여 완료! 게임 ID: ${shown}${who.gameName ? '' : ' (리기어 사이트에 캐릭터를 연결하지 않아 닉네임으로 표시됩니다)'}`;
   return `🎉 参与成功！游戏 ID：${shown}${who.gameName ? '' : '（没在补装网站绑定角色，显示的是昵称）'}`;
 }
 
@@ -240,20 +267,30 @@ export function pickWinners<T>(pool: T[], n: number, random: (max: number) => nu
 }
 
 async function announce(g: FullGiveaway, winners: WinnerView[], reroll: boolean) {
-  const head = (prize: string) => (reroll ? `🔁 **${prize}** 重抽结果：` : `🎉 **${prize}** 开奖啦！`);
+  const head = (prize: string, lang: Lang) =>
+    ({
+      zh: reroll ? `🔁 **${prize}** 重抽结果：` : `🎉 **${prize}** 开奖啦！`,
+      en: reroll ? `🔁 **${prize}** reroll: ` : `🎉 **${prize}** winners are in! `,
+      ko: reroll ? `🔁 **${prize}** 재추첨 결과: ` : `🎉 **${prize}** 추첨 결과! `,
+    })[lang];
+  const body = (names: string[], lang: Lang) =>
+    names.length
+      ? ({ zh: `恭喜 ${names.join('、')}！`, en: `Congratulations ${names.join(', ')}!`, ko: `${names.join(', ')} 님 축하합니다!` })[lang]
+      : ({ zh: '没有人参与，无人中奖。', en: 'No one entered, no winners.', ko: '참여자가 없어 당첨자가 없습니다.' })[lang];
   for (const post of g.posts) {
     try {
       if (post.platform === 'discord') {
-        const names = winners.map(w => (w.platform === 'discord' ? `<@${w.platformUserId}>（${w.name}）` : `**${w.name}**（KOOK）`));
+        const lang = await channelLang('discord');
+        const names = winners.map(w => (w.platform === 'discord' ? `<@${w.platformUserId}>${paren(lang, w.name)}` : `**${w.name}**${paren(lang, 'KOOK')}`));
         await discordSend(post.channelId, {
-          content: winners.length ? `${head(g.prize)}恭喜 ${names.join('、')}！` : `${head(g.prize)}没有人参与，无人中奖。`,
+          content: `${head(g.prize, lang)}${body(names, lang)}`,
           allowed_mentions: { users: winners.filter(w => w.platform === 'discord').map(w => w.platformUserId) },
           message_reference: { message_id: post.messageId, fail_if_not_exists: false },
         });
       } else {
-        const names = winners.map(w => (w.platform === 'kook' ? `${kookMention(w.platformUserId)}（${kmdEscape(w.name)}）` : `**${kmdEscape(w.name)}**（DC）`));
-        const prize = kmdEscape(g.prize);
-        await kookSend(post.channelId, 9, winners.length ? `${head(prize)}恭喜 ${names.join('、')}！` : `${head(prize)}没有人参与，无人中奖。`, { quote: post.messageId });
+        const lang = await channelLang('kook');
+        const names = winners.map(w => (w.platform === 'kook' ? `${kookMention(w.platformUserId)}${paren(lang, kmdEscape(w.name))}` : `**${kmdEscape(w.name)}**${paren(lang, 'DC')}`));
+        await kookSend(post.channelId, 9, `${head(kmdEscape(g.prize), lang)}${body(names, lang)}`, { quote: post.messageId });
       }
     } catch (error) {
       console.warn(`[giveaway] ${post.platform} 开奖公告失败:`, (error as Error).message);

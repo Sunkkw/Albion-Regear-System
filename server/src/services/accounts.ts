@@ -2,6 +2,7 @@ import type { Member } from '@prisma/client';
 import prisma from '../db';
 import { badRequest, HttpError } from '../http';
 import { config } from '../config';
+import { currentLang } from '../lib/lang';
 import { allow, hashCode, hashPassword, newCode, newTempPassword, validatePassword, validateUsername, verifyPassword } from '../auth/password';
 import { accessFields, checkAccess, refreshAccess, syncRoleTags } from '../auth/session';
 import { kookSendDirectMessage, kookUserProfile } from '../auth/platforms';
@@ -52,9 +53,20 @@ async function sendCode(purpose: Purpose, kookId: string, payload: Record<string
   const record = await prisma.verifyCode.create({
     data: { purpose, kookId, codeHash: hashCode(code), payloadJson: JSON.stringify(payload), expiresAt: new Date(Date.now() + CODE_TTL_MS) },
   });
-  const action = purpose === 'register' ? '注册' : purpose === 'reset' ? '重置密码' : '连接 KOOK 账号';
+  // 这个人正在网站上操作：验证码私信用他网页现在的语言
+  const lang = currentLang();
+  const action = {
+    zh: purpose === 'register' ? '注册' : purpose === 'reset' ? '重置密码' : '连接 KOOK 账号',
+    en: purpose === 'register' ? 'registering' : purpose === 'reset' ? 'resetting your password' : 'linking your KOOK account',
+    ko: purpose === 'register' ? '회원가입' : purpose === 'reset' ? '비밀번호 재설정' : 'KOOK 계정 연결',
+  }[lang];
+  const text = {
+    zh: `【Boar Army Regear】你正在${action}，验证码：${code}（10 分钟内有效）。不是你本人操作请忽略。`,
+    en: `[Boar Army Regear] You are ${action}. Verification code: ${code} (valid for 10 minutes). If this wasn't you, ignore this message.`,
+    ko: `[Boar Army Regear] ${action} 인증 코드: ${code} (10분 동안 유효). 본인이 요청하지 않았다면 무시하세요.`,
+  }[lang];
   try {
-    await kookSendDirectMessage(kookId, `【Boar Army Regear】你正在${action}，验证码：${code}（10 分钟内有效）。不是你本人操作请忽略。`);
+    await kookSendDirectMessage(kookId, text);
   } catch (error) {
     await prisma.verifyCode.delete({ where: { id: record.id } }).catch(() => undefined);
     console.warn('[accounts] 发送验证码失败:', (error as Error).message);

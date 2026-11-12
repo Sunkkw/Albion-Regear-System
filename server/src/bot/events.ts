@@ -4,6 +4,9 @@
  *   - ChatMessage：频道里有人发了消息（Bot / Webhook 发的已经过滤掉）
  */
 
+import { translateError } from '../lib/i18nErrors';
+import { clickerLang } from '../services/botLang';
+
 export type BotPlatform = 'discord' | 'kook';
 
 export interface ReplyButton {
@@ -66,7 +69,8 @@ export async function dispatchButton(handlers: BotHandlers, click: ButtonClick):
     await handler(click);
   } catch (error) {
     console.error(`[bot:${click.platform}] 按钮 ${click.value} 出错:`, (error as Error).message);
-    await click.reply(`❌ ${(error as Error).message || '出错了，稍后再试'}`).catch(() => undefined);
+    const lang = await clickerLang(click).catch(() => 'zh' as const);
+    await click.reply(`❌ ${translateError((error as Error).message || '出错了，稍后再试', lang)}`).catch(() => undefined);
   }
   return true;
 }

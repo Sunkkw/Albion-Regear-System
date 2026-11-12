@@ -390,3 +390,33 @@ test('消息互通：KOOK → DC 走 Webhook，DC → KOOK 文字 + 图片', asy
   await handleBridgeMessage({ platform: 'discord', guildId: GUILD, channelId: '519999999999999999', messageId: 'x', authorId: '7', authorName: 'Sun', avatarUrl: null, text: 'hi', attachments: [] });
   assert.equal(kk.length, 0);
 });
+
+/* ------------------------------ 机器人语言 ------------------------------ */
+
+test('机器人语言：频道卡片按服务器设的语言，按钮回复按点击人的语言（没选过跟服务器）', async () => {
+  const { default: prisma } = await import('../src/db');
+  const { updateSettings } = await import('../src/services/settings');
+  const { createGiveaway, joinGiveaway } = await import('../src/services/giveaways');
+  const settings = await import('../src/services/settings');
+  const before = await settings.getSettings();
+  await updateSettings({ discord: { ...before.discord, language: 'ko' }, kook: { ...before.kook, language: 'en' } }, 'admin');
+  await new Promise(r => setTimeout(r, 5_100)); // 设置缓存 5 秒
+  try {
+    const { id } = await createGiveaway({ id: 'admin', name: 'Admin' }, { prize: 'Lang', winnerCount: 1, durationMinutes: 60, discordChannelId: '500000000000000001', kookChannelId: '2002' });
+    const dcPost = [...dc].reverse().find(c => c.method === 'POST' && c.path === '/channels/500000000000000001/messages');
+    assert.match(dcPost!.body.embeds[0].title, /추첨: Lang/);
+    assert.equal(dcPost!.body.components[0].components[0].label, '참여');
+    const kkPost = [...kk].reverse().find(c => c.path === '/api/v3/message/create' && c.body.type === 10);
+    assert.match(kkPost!.body.content, /Giveaway: Lang/);
+
+    const value = `gw:join:${id}`;
+    // 没登录过网站：跟服务器（DC = 韩文，KOOK = 英文）
+    assert.match(await joinGiveaway({ platform: 'discord', userId: '700000000000000077', userName: 'kim', value, guildId: GUILD }), /참여 완료/);
+    assert.match(await joinGiveaway({ platform: 'kook', userId: '7077', userName: 'joe', value }), /You're in!/);
+    // 在网站选了中文的人，在韩文服务器点也是中文
+    await prisma.member.create({ data: { displayName: 'Zh', discordId: '700000000000000078', language: 'zh' } });
+    assert.match(await joinGiveaway({ platform: 'discord', userId: '700000000000000078', userName: 'zh', value, guildId: GUILD }), /参与成功/);
+  } finally {
+    await updateSettings({ discord: before.discord, kook: before.kook }, 'admin');
+  }
+});

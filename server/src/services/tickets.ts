@@ -6,7 +6,9 @@ import { badRequest, notFound } from '../http';
 import { discordApi, discordBotUserId, discordButtons, discordSend, PERM, perms } from '../bot/discordRest';
 import type { ButtonClick } from '../bot/events';
 import { audit, type Actor } from './audit';
-import { getSettings, type Settings } from './settings';
+import { getSettings, serverLanguage, type Settings } from './settings';
+import { channelLang, clickerLang, type Texts } from './botLang';
+import type { Lang } from '../lib/lang';
 
 /**
  * Ticket（只做 Discord）：
@@ -24,6 +26,35 @@ export const CONFIRM_PREFIX = 'tk:confirm:';
 
 const pad = (n: number) => String(n).padStart(4, '0');
 
+/** 机器人的固定文字：频道里的消息用服务器设的语言，只给点击人看的回复用点击人的语言。{0} {1} 按顺序替换 */
+const T = {
+  discordOnly: { zh: 'Ticket 只能在 Discord 里开', en: 'Tickets can only be opened on Discord', ko: '티켓은 Discord에서만 열 수 있습니다' },
+  noCategory: { zh: '❌ 管理员还没设置 Ticket 分类', en: '❌ An admin has not set the ticket category yet', ko: '❌ 관리자가 아직 티켓 카테고리를 설정하지 않았습니다' },
+  hasOpen: { zh: '你已经有一个没归档的 Ticket：{0}', en: 'You already have an open ticket: {0}', ko: '아직 보관되지 않은 티켓이 있습니다: {0}' },
+  opened: { zh: '{0} 开了一个 Ticket。', en: '{0} opened a ticket.', ko: '{0} 님이 티켓을 열었습니다.' },
+  archive: { zh: '归档', en: 'Archive', ko: '보관' },
+  openedReply: { zh: '✅ 已经为你开好了：{0}', en: '✅ Your ticket is ready: {0}', ko: '✅ 티켓이 열렸습니다: {0}' },
+  notFound: { zh: '❌ 找不到这个 Ticket', en: '❌ Ticket not found', ko: '❌ 이 티켓을 찾을 수 없습니다' },
+  alreadyArchived: { zh: '这个 Ticket 已经归档了', en: 'This ticket is already archived', ko: '이 티켓은 이미 보관되었습니다' },
+  noPermission: { zh: '只有开单人和管理员能归档', en: 'Only the ticket opener and admins can archive it', ko: '티켓을 연 사람과 관리자만 보관할 수 있습니다' },
+  confirm: {
+    zh: '确定要归档 Ticket #{0} 吗？归档后频道变成只读，移到「已归档」分类。',
+    en: 'Archive ticket #{0}? The channel becomes read-only and moves to the archive category.',
+    ko: '티켓 #{0}을(를) 보관할까요? 보관하면 채널이 읽기 전용이 되고 보관 카테고리로 옮겨집니다.',
+  },
+  confirmButton: { zh: '确认归档', en: 'Confirm archive', ko: '보관 확인' },
+  archivedNote: { zh: '🔒 已由 **{0}** 归档，频道现在是只读的。', en: '🔒 Archived by **{0}**. This channel is now read-only.', ko: '🔒 **{0}** 님이 보관했습니다. 이제 이 채널은 읽기 전용입니다.' },
+  archivedReply: { zh: '✅ Ticket #{0} 已归档', en: '✅ Ticket #{0} archived', ko: '✅ 티켓 #{0} 보관 완료' },
+  logTitle: { zh: '🔒 Ticket #{0} 已归档', en: '🔒 Ticket #{0} archived', ko: '🔒 티켓 #{0} 보관됨' },
+  log: {
+    zh: '分类：{0}\n开单：{1}\n归档：{2}\n消息：{3} 条\n频道：{4}\n记录：{5}',
+    en: 'Category: {0}\nOpened by: {1}\nArchived by: {2}\nMessages: {3}\nChannel: {4}\nTranscript: {5}',
+    ko: '분류: {0}\n연 사람: {1}\n보관: {2}\n메시지: {3}개\n채널: {4}\n기록: {5}',
+  },
+} satisfies Record<string, Texts>;
+
+const t = (lang: Lang, key: keyof typeof T, ...args: Array<string | number>) => args.reduce<string>((text, arg, i) => text.replace(`{${i}}`, String(arg)), T[key][lang]);
+
 function staffRoles(settings: Settings) {
   return settings.tickets.staffRoleIds.length ? settings.tickets.staffRoleIds : settings.discord.adminRoleIds;
 }
@@ -31,10 +62,10 @@ function staffRoles(settings: Settings) {
 /* ------------------------------ 面板 ------------------------------ */
 
 export function panelMessage(settings: Settings) {
-  const t = settings.tickets;
+  const cfg = settings.tickets;
   return {
-    embeds: [{ title: t.panelTitle, description: t.panelText || undefined, color: 0xf59e0b }],
-    components: discordButtons(t.buttons.map((label, i) => ({ customId: `${OPEN_PREFIX}${i}`, label, style: i === 0 ? 1 : 2, emoji: i === 0 ? '📩' : undefined }))),
+    embeds: [{ title: cfg.panelTitle, description: cfg.panelText || undefined, color: 0xf59e0b }],
+    components: discordButtons(cfg.buttons.map((label, i) => ({ customId: `${OPEN_PREFIX}${i}`, label, style: i === 0 ? 1 : 2, emoji: i === 0 ? '📩' : undefined }))),
   };
 }
 
@@ -64,11 +95,12 @@ export function ticketOverwrites(input: { guildId: string; openerId: string; sta
 }
 
 export async function openTicket(click: ButtonClick) {
-  if (click.platform !== 'discord' || !click.guildId) return click.reply('Ticket 只能在 Discord 里开');
+  const lang = await clickerLang(click);
+  if (click.platform !== 'discord' || !click.guildId) return click.reply(t(lang, 'discordOnly'));
   const settings = await getSettings();
-  const t = settings.tickets;
-  if (!t.categoryId) return click.reply('❌ 管理员还没设置 Ticket 分类');
-  const category = t.buttons[Number(click.value.slice(OPEN_PREFIX.length))] ?? t.buttons[0];
+  const cfg = settings.tickets;
+  if (!cfg.categoryId) return click.reply(t(lang, 'noCategory'));
+  const category = cfg.buttons[Number(click.value.slice(OPEN_PREFIX.length))] ?? cfg.buttons[0];
 
   const existing = await prisma.ticket.findFirst({ where: { openerId: click.userId, status: 'open' } });
   if (existing) {
@@ -77,7 +109,7 @@ export async function openTicket(click: ButtonClick) {
       () => true,
       error => !/Discord 404/.test((error as Error).message)
     );
-    if (alive) return click.reply(`你已经有一个没归档的 Ticket：<#${existing.channelId}>`);
+    if (alive) return click.reply(t(lang, 'hasOpen', `<#${existing.channelId}>`));
     await prisma.ticket.update({ where: { id: existing.id }, data: { status: 'archived', archivedAt: new Date(), archivedBy: '（频道已被删除）' } });
   }
 
@@ -90,7 +122,7 @@ export async function openTicket(click: ButtonClick) {
     {
       name: `ticket-${pad(number)}`,
       type: 0,
-      parent_id: t.categoryId,
+      parent_id: cfg.categoryId,
       topic: `${category} · ${click.userName}`,
       permission_overwrites: ticketOverwrites({ guildId: click.guildId, openerId: click.userId, staffRoleIds: staff, botId: discordBotUserId(), archived: false }),
     },
@@ -109,15 +141,17 @@ export async function openTicket(click: ButtonClick) {
     throw error;
   }
 
-  const pings = [`<@${click.userId}>`, ...(t.pingStaff ? staff.map(r => `<@&${r}>`) : [])].join(' ');
+  // 新频道里的消息大家都看得到：用服务器的语言
+  const here = await channelLang('discord', click.guildId);
+  const pings = [`<@${click.userId}>`, ...(cfg.pingStaff ? staff.map(r => `<@&${r}>`) : [])].join(' ');
   await discordSend(channel.id, {
     content: pings,
-    embeds: [{ title: `🎫 Ticket #${pad(number)} · ${category}`, description: `${click.userName} 开了一个 Ticket。\n\n${t.welcomeText}`, color: 0xf59e0b }],
-    components: discordButtons([{ customId: `${CLOSE_PREFIX}${ticket.id}`, label: '归档', emoji: '🔒', style: 2 }]),
-    allowed_mentions: { users: [click.userId], roles: t.pingStaff ? staff : [] },
+    embeds: [{ title: `🎫 Ticket #${pad(number)} · ${category}`, description: `${t(here, 'opened', click.userName)}\n\n${cfg.welcomeText}`, color: 0xf59e0b }],
+    components: discordButtons([{ customId: `${CLOSE_PREFIX}${ticket.id}`, label: t(here, 'archive'), emoji: '🔒', style: 2 }]),
+    allowed_mentions: { users: [click.userId], roles: cfg.pingStaff ? staff : [] },
   });
   await audit({ id: member?.id ?? `discord:${click.userId}`, name: click.userName }, 'ticket.open', ticket.id, { number, category });
-  await click.reply(`✅ 已经为你开好了：<#${channel.id}>`);
+  await click.reply(t(lang, 'openedReply', `<#${channel.id}>`));
 }
 
 /* ------------------------------ 归档 ------------------------------ */
@@ -129,11 +163,12 @@ function canClose(click: ButtonClick, ticket: { openerId: string }, settings: Se
 }
 
 export async function requestClose(click: ButtonClick) {
+  const lang = await clickerLang(click);
   const ticket = await prisma.ticket.findUnique({ where: { id: click.value.slice(CLOSE_PREFIX.length) } });
-  if (!ticket) return click.reply('❌ 找不到这个 Ticket');
-  if (ticket.status !== 'open') return click.reply('这个 Ticket 已经归档了');
-  if (!canClose(click, ticket, await getSettings())) return click.reply('只有开单人和管理员能归档');
-  await click.reply(`确定要归档 Ticket #${pad(ticket.number)} 吗？归档后频道变成只读，移到「已归档」分类。`, [{ value: `${CONFIRM_PREFIX}${ticket.id}`, label: '确认归档', danger: true }]);
+  if (!ticket) return click.reply(t(lang, 'notFound'));
+  if (ticket.status !== 'open') return click.reply(t(lang, 'alreadyArchived'));
+  if (!canClose(click, ticket, await getSettings())) return click.reply(t(lang, 'noPermission'));
+  await click.reply(t(lang, 'confirm', pad(ticket.number)), [{ value: `${CONFIRM_PREFIX}${ticket.id}`, label: t(lang, 'confirmButton'), danger: true }]);
 }
 
 interface DiscordMessage {
@@ -219,7 +254,7 @@ export async function archiveTicket(id: string, by: { name: string; actorId?: st
 
   try {
     const settings = await getSettings();
-    const t = settings.tickets;
+    const cfg = settings.tickets;
     const messages = await fetchAllMessages(ticket.channelId);
     const html = renderTranscript(ticket, messages, by.name);
     const rel = `${new Date().toISOString().slice(0, 7)}/ticket-${pad(ticket.number)}.html`;
@@ -227,24 +262,25 @@ export async function archiveTicket(id: string, by: { name: string; actorId?: st
     await fs.promises.writeFile(path.join(config.ticketsDir, rel), html);
 
     const channel = await discordApi<{ guild_id: string; parent_id?: string | null }>('GET', `/channels/${ticket.channelId}`);
-    if (t.archiveCategoryId && channel.parent_id !== t.archiveCategoryId) await makeRoomInArchive(channel.guild_id, t.archiveCategoryId, by);
+    if (cfg.archiveCategoryId && channel.parent_id !== cfg.archiveCategoryId) await makeRoomInArchive(channel.guild_id, cfg.archiveCategoryId, by);
     await discordApi(
       'PATCH',
       `/channels/${ticket.channelId}`,
       {
         name: `closed-${pad(ticket.number)}`,
-        ...(t.archiveCategoryId ? { parent_id: t.archiveCategoryId } : {}),
+        ...(cfg.archiveCategoryId ? { parent_id: cfg.archiveCategoryId } : {}),
         permission_overwrites: ticketOverwrites({ guildId: channel.guild_id, openerId: ticket.openerId, staffRoleIds: staffRoles(settings), botId: discordBotUserId(), archived: true }),
       },
       { reason: `Ticket #${ticket.number} 归档 · ${by.name}` }
     );
-    await discordSend(ticket.channelId, { content: `🔒 已由 **${by.name}** 归档，频道现在是只读的。` });
-    if (t.logChannelId) {
-      await discordSend(t.logChannelId, {
+    const here = serverLanguage(settings, 'discord', channel.guild_id);
+    await discordSend(ticket.channelId, { content: t(here, 'archivedNote', by.name) });
+    if (cfg.logChannelId) {
+      await discordSend(cfg.logChannelId, {
         embeds: [
           {
-            title: `🔒 Ticket #${pad(ticket.number)} 已归档`,
-            description: `分类：${ticket.category}\n开单：${ticket.openerName}（<@${ticket.openerId}>）\n归档：${by.name}\n消息：${messages.length} 条\n频道：<#${ticket.channelId}>\n记录：${config.publicUrl}/admin/tickets?id=${ticket.id}`,
+            title: t(here, 'logTitle', pad(ticket.number)),
+            description: t(here, 'log', ticket.category, `${ticket.openerName} (<@${ticket.openerId}>)`, by.name, messages.length, `<#${ticket.channelId}>`, `${config.publicUrl}/admin/tickets?id=${ticket.id}`),
             color: 0x64748b,
           },
         ],
@@ -260,12 +296,13 @@ export async function archiveTicket(id: string, by: { name: string; actorId?: st
 }
 
 export async function confirmClose(click: ButtonClick) {
+  const lang = await clickerLang(click);
   const id = click.value.slice(CONFIRM_PREFIX.length);
   const ticket = await prisma.ticket.findUnique({ where: { id } });
-  if (!ticket) return click.reply('❌ 找不到这个 Ticket');
-  if (!canClose(click, ticket, await getSettings())) return click.reply('只有开单人和管理员能归档');
+  if (!ticket) return click.reply(t(lang, 'notFound'));
+  if (!canClose(click, ticket, await getSettings())) return click.reply(t(lang, 'noPermission'));
   await archiveTicket(id, { name: click.userName });
-  await click.reply(`✅ Ticket #${pad(ticket.number)} 已归档`);
+  await click.reply(t(lang, 'archivedReply', pad(ticket.number)));
 }
 
 export async function handleTicketButton(click: ButtonClick) {

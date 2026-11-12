@@ -1,5 +1,6 @@
 import prisma from '../db';
 import { badRequest } from '../http';
+import { isLang, type Lang } from '../lib/lang';
 
 /**
  * 系统设置。全部在管理后台改，代码里只放默认值。
@@ -28,6 +29,8 @@ export interface PlatformSettings {
   mealPackRoleIds?: string[];
   /** 成员标签对应的身份组（7.3 / 8.3 Regear）：配了就按身份组自动加 / 去标签 */
   tagRoleIds: Record<string, string[]>;
+  /** 机器人在这个服务器频道里发的公开消息（CTA / 抽奖卡片、开奖、Ticket、/time）用什么语言；没设 = 中文 */
+  language?: Lang;
 }
 
 /** 其他服务器（友会自己的 DC / KOOK）：和主服务器一样按身份组判成员 / 权限，任一服务器命中即可 */
@@ -260,6 +263,12 @@ export function platformServers(settings: Settings, platform: 'discord' | 'kook'
   return [settings[platform], ...(settings.extraServers ?? []).filter(s => s.platform === platform)].filter(s => s.guildId);
 }
 
+/** 机器人在这个服务器发公开消息用的语言。不知道是哪个服务器（或没配）→ 这个平台主服务器的语言 */
+export function serverLanguage(settings: Settings, platform: 'discord' | 'kook', guildId?: string | null): Lang {
+  const server = (guildId && platformServers(settings, platform).find(s => s.guildId === guildId)) || settings[platform];
+  return isLang(server.language) ? server.language : 'zh';
+}
+
 /** 有没有配任何服务器 */
 export function anyServerConfigured(settings: Settings): boolean {
   return platformServers(settings, 'discord').length > 0 || platformServers(settings, 'kook').length > 0;
@@ -329,6 +338,7 @@ function platform(value: unknown, name: string): PlatformSettings {
     tagRoleIds: Object.fromEntries(
       ROLE_TAGS.map(tag => [tag, ids(((raw.tagRoleIds ?? {}) as Record<string, unknown>)[tag], `${name} ${tag} Regear 身份组`)])
     ),
+    language: isLang(raw.language) ? raw.language : 'zh',
   };
 }
 

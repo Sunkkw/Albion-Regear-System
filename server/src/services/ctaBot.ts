@@ -10,6 +10,7 @@ import { isLang, withLang, type Lang } from '../lib/lang';
 import { audit, type Actor } from './audit';
 import { BS_FILL, updateEvent, ctaBus, joinSlot, joinTentative, leaveEvent, setEventStatus, signupCharacters, SlotTakenError, weaponNames, type CtaChange } from './cta';
 import { getSettings, roleDisplayName } from './settings';
+import { channelLang, type Texts } from './botLang';
 
 /**
  * CTA 公告卡片（DC / KOOK）+ 卡片上的快速报名（方案第 10 节）。
@@ -51,13 +52,13 @@ interface CardStats {
   total: number;
 }
 
-async function cardStats(event: CtaEvent): Promise<CardStats> {
+async function cardStats(event: CtaEvent, lang: Lang = 'zh'): Promise<CardStats> {
   const slots = await prisma.ctaSlot.findMany({ where: { eventId: event.id }, select: { team: true, bsGroup: true, signup: { select: { id: true } } } });
   const names = customTeamNames(event);
   const count = slots.reduce((max, s) => Math.max(max, s.team + 1), 0);
   const teams = Array.from({ length: count }, (_, i) => {
     const inTeam = slots.filter(s => s.team === i);
-    return { name: teamName(i, names[i], 'zh'), filled: inTeam.filter(s => s.signup).length, total: inTeam.length, bs: inTeam.length > 0 && Boolean(inTeam[0].bsGroup) };
+    return { name: teamName(i, names[i], lang), filled: inTeam.filter(s => s.signup).length, total: inTeam.length, bs: inTeam.length > 0 && Boolean(inTeam[0].bsGroup) };
   }).filter(t => !t.bs);
   // BS 只从专用链接报名，卡片上每个分组合成一行（8 队全列出来卡片太长）
   const bsGroups = [...new Set(slots.flatMap(s => (s.bsGroup ? [s.bsGroup] : [])))];
@@ -73,23 +74,40 @@ const bar = (filled: number, total: number) => {
   return '▰'.repeat(n) + '▱'.repeat(10 - n);
 };
 
-const STATUS_LINE: Record<string, string> = { open: '🟢 报名中 · Open', locked: '🔒 已锁定 · Locked', ended: '🏁 已结束 · Ended', cancelled: '❌ 已取消 · Cancelled' };
+/** 卡片上的固定文字（卡片发在频道里，用服务器设的语言） */
+const CARD: Record<string, Texts> = {
+  open: { zh: '🟢 报名中', en: '🟢 Open', ko: '🟢 모집 중' },
+  locked: { zh: '🔒 已锁定', en: '🔒 Locked', ko: '🔒 잠김' },
+  ended: { zh: '🏁 已结束', en: '🏁 Ended', ko: '🏁 종료' },
+  cancelled: { zh: '❌ 已取消', en: '❌ Cancelled', ko: '❌ 취소됨' },
+  join: { zh: '报名 / 换位置', en: 'Join / Switch', ko: '신청 / 자리 변경' },
+  mine: { zh: '我的报名', en: 'My sign-up', ko: '내 신청' },
+  sheet: { zh: '打开报名表', en: 'Open sheet', ko: '신청표 열기' },
+  closes: { zh: '报名截止', en: 'Sign-up closes', ko: '신청 마감' },
+};
 
-function cardButtons(event: CtaEvent) {
+/** KOOK 不能按看的人显示本地时间：中文按北京时间，韩文按韩国时间，英文按 UTC */
+const KOOK_ZONE: Record<Lang, { offset: number; label: string }> = {
+  zh: { offset: 8, label: '北京时间 UTC+8' },
+  en: { offset: 0, label: 'UTC' },
+  ko: { offset: 9, label: '한국 시간 UTC+9' },
+};
+
+function cardButtons(event: CtaEvent, lang: Lang) {
   const open = event.status === 'open';
   return [
-    ...(open ? [{ customId: `cta:j:${event.id}`, label: '报名 / 换位置 · Join', emoji: '📝', style: 1 as const }] : []),
-    ...(event.status === 'open' || event.status === 'locked' ? [{ customId: `cta:m:${event.id}`, label: '我的报名 · Mine', emoji: '👤', style: 2 as const }] : []),
-    { url: ctaLink(event), label: '打开报名表 · Open sheet', emoji: '🔗' },
+    ...(open ? [{ customId: `cta:j:${event.id}`, label: CARD.join[lang], emoji: '📝', style: 1 as const }] : []),
+    ...(event.status === 'open' || event.status === 'locked' ? [{ customId: `cta:m:${event.id}`, label: CARD.mine[lang], emoji: '👤', style: 2 as const }] : []),
+    { url: ctaLink(event), label: CARD.sheet[lang], emoji: '🔗' },
   ];
 }
 
-export function discordCtaCard(event: CtaEvent, stats: CardStats) {
+export function discordCtaCard(event: CtaEvent, stats: CardStats, lang: Lang = 'zh') {
   const lines = [
     event.note ? `${event.note}\n` : '',
-    STATUS_LINE[event.status] ?? '',
-    `⏰ <t:${unix(event.startTime)}:F>（<t:${unix(event.startTime)}:R>）`,
-    event.status === 'open' && event.closeAt ? `📝 报名截止 <t:${unix(event.closeAt)}:R>` : '',
+    CARD[event.status]?.[lang] ?? '',
+    `⏰ <t:${unix(event.startTime)}:F>${lang === 'zh' ? `（<t:${unix(event.startTime)}:R>）` : ` (<t:${unix(event.startTime)}:R>)`}`,
+    event.status === 'open' && event.closeAt ? `📝 ${CARD.closes[lang]} <t:${unix(event.closeAt)}:R>` : '',
     '',
     ...stats.teams.map(t => `**${t.name}** \`${bar(t.filled, t.total)}\` ${t.filled}/${t.total}`),
     '',
@@ -98,15 +116,16 @@ export function discordCtaCard(event: CtaEvent, stats: CardStats) {
   const active = event.status === 'open' || event.status === 'locked';
   return {
     embeds: [{ title: `⚔️ ${event.title}`, url: ctaLink(event), description: lines.filter((l, i, all) => l || (i > 0 && all[i - 1])).join('\n'), color: event.status === 'open' ? 0xe0a33a : active ? 0xf59e0b : 0x64748b }],
-    components: discordButtons(cardButtons(event)),
+    components: discordButtons(cardButtons(event, lang)),
   };
 }
 
-export function kookCtaCard(event: CtaEvent, stats: CardStats) {
+export function kookCtaCard(event: CtaEvent, stats: CardStats, lang: Lang = 'zh') {
   const modules: unknown[] = [{ type: 'header', text: { type: 'plain-text', content: `⚔️ ${event.title}`.slice(0, 100) } }];
   if (event.note) modules.push({ type: 'section', text: { type: 'kmarkdown', content: kmdEscape(event.note) } });
-  const when = new Date(event.startTime.getTime() + 8 * 3600_000).toISOString().slice(5, 16).replace('T', ' ');
-  modules.push({ type: 'section', text: { type: 'kmarkdown', content: [STATUS_LINE[event.status] ?? '', `⏰ ${when}（北京时间 UTC+8）`].join('\n') } });
+  const zone = KOOK_ZONE[lang];
+  const when = new Date(event.startTime.getTime() + zone.offset * 3600_000).toISOString().slice(5, 16).replace('T', ' ');
+  modules.push({ type: 'section', text: { type: 'kmarkdown', content: [CARD[event.status]?.[lang] ?? '', lang === 'zh' ? `⏰ ${when}（${zone.label}）` : `⏰ ${when} (${zone.label})`].join('\n') } });
   if (event.status === 'open' && event.closeAt) modules.push({ type: 'countdown', mode: 'hour', endTime: event.closeAt.getTime() });
   modules.push({
     type: 'section',
@@ -114,7 +133,7 @@ export function kookCtaCard(event: CtaEvent, stats: CardStats) {
   });
   modules.push({
     type: 'action-group',
-    elements: cardButtons(event).map(b =>
+    elements: cardButtons(event, lang).map(b =>
       'url' in b && b.url
         ? { type: 'button', theme: 'secondary', click: 'link', value: b.url, text: { type: 'plain-text', content: `${b.emoji} ${b.label}` } }
         : { type: 'button', theme: b.style === 1 ? 'primary' : 'secondary', click: 'return-val', value: (b as { customId: string }).customId, text: { type: 'plain-text', content: `${b.emoji} ${b.label}` } }
@@ -135,12 +154,12 @@ export async function publishEvent(actor: Actor, id: string, input: { discordCha
 }
 
 export async function postCards(event: CtaEvent, discordChannelId: string, kookChannelId: string): Promise<string[]> {
-  const stats = await cardStats(event);
   const warnings: string[] = [];
   const posts: Array<{ platform: string; channelId: string; messageId: string }> = [];
   if (discordChannelId) {
     try {
-      const msg = await discordSend(discordChannelId, discordCtaCard(event, stats));
+      const lang = await channelLang('discord');
+      const msg = await discordSend(discordChannelId, discordCtaCard(event, await cardStats(event, lang), lang));
       posts.push({ platform: 'discord', channelId: discordChannelId, messageId: msg.id });
     } catch (error) {
       warnings.push(`DC：${(error as Error).message}`);
@@ -148,7 +167,8 @@ export async function postCards(event: CtaEvent, discordChannelId: string, kookC
   }
   if (kookChannelId) {
     try {
-      posts.push({ platform: 'kook', channelId: kookChannelId, messageId: await kookSend(kookChannelId, 10, kookCtaCard(event, stats)) });
+      const lang = await channelLang('kook');
+      posts.push({ platform: 'kook', channelId: kookChannelId, messageId: await kookSend(kookChannelId, 10, kookCtaCard(event, await cardStats(event, lang), lang)) });
     } catch (error) {
       warnings.push(`KOOK：${(error as Error).message}`);
     }
@@ -172,11 +192,14 @@ export async function repost(actor: Actor, id: string, input: { discordChannelId
 export async function refreshCards(eventId: string) {
   const event = await prisma.ctaEvent.findUnique({ where: { id: eventId }, include: { posts: true } });
   if (!event || !event.posts.length) return;
-  const stats = await cardStats(event);
+  // 卡片都发在主服务器的频道（频道下拉只列主服务器的），按那边的语言刷新
   for (const post of event.posts) {
     try {
-      if (post.platform === 'discord') await discordEdit(post.channelId, post.messageId, discordCtaCard(event, stats));
-      else await kookEdit(post.messageId, kookCtaCard(event, stats));
+      const platform = post.platform === 'discord' ? 'discord' : 'kook';
+      const lang = await channelLang(platform);
+      const stats = await cardStats(event, lang);
+      if (platform === 'discord') await discordEdit(post.channelId, post.messageId, discordCtaCard(event, stats, lang));
+      else await kookEdit(post.messageId, kookCtaCard(event, stats, lang));
     } catch (error) {
       console.warn(`[cta] 更新 ${post.platform} 卡片失败:`, (error as Error).message);
     }
@@ -207,10 +230,11 @@ export async function lastCtaChannels() {
 type Who = { member: Member; lang: Lang };
 
 /** 点按钮的平台账号 → 网站成员。对不上 / 不是成员 → null */
-async function whoClicked(platform: BotPlatform, userId: string): Promise<Who | null> {
+async function whoClicked(platform: BotPlatform, userId: string, guildId: string | null): Promise<Who | null> {
   const member = await prisma.member.findFirst({ where: platform === 'discord' ? { discordId: userId } : { kookId: userId } });
   if (!member || (!member.isMember && !member.isAdmin)) return null;
-  return { member, lang: isLang(member.language) ? member.language : 'zh' };
+  // 没在网站选过语言 → 跟服务器的语言
+  return { member, lang: isLang(member.language) ? member.language : await channelLang(platform, guildId) };
 }
 
 /** 回复文字：代码里写中文，按成员语言用错误信息那张表翻译（缺的原样） */
@@ -236,14 +260,13 @@ function sheetButton(event: CtaEvent, lang: Lang): ReplyButton {
 
 export async function handleCtaButton(click: ButtonClick): Promise<void> {
   const [, action, eventId, role, weaponKey] = click.value.split(':');
-  const who = await whoClicked(click.platform, click.userId);
+  const who = await whoClicked(click.platform, click.userId, click.guildId);
   const event = eventId ? await loadOpenish(eventId) : null;
-  if (!event || event.status === 'draft') return click.reply('❌ 这个报名不存在了 / This sign-up no longer exists');
-  if (!who) {
-    return click.reply(
-      `🔐 先登录网站并绑定游戏角色，才能在这里报名\nLog in to the website and link your character first\n${ctaLink(event)}`,
-      [{ value: '', url: ctaLink(event), label: '🔗 Open' }]
-    );
+  if (!event || event.status === 'draft' || !who) {
+    const lang = who?.lang ?? (await channelLang(click.platform, click.guildId));
+    if (!event || event.status === 'draft') return click.reply(`❌ ${({ zh: '这个报名不存在了', en: 'This sign-up no longer exists', ko: '이 신청은 더 이상 없습니다' } as Texts)[lang]}`);
+    const text: Texts = { zh: '先登录网站并绑定游戏角色，才能在这里报名', en: 'Log in to the website and link your character first', ko: '먼저 웹사이트에 로그인하고 게임 캐릭터를 연결해야 여기서 신청할 수 있습니다' };
+    return click.reply(`🔐 ${text[lang]}\n${ctaLink(event)}`, [{ value: '', url: ctaLink(event), label: `🔗 ${CARD.sheet[lang]}` }]);
   }
   const { member, lang } = who;
 

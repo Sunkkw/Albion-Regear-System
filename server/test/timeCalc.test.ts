@@ -42,3 +42,21 @@ test('时间计算器：回复内容', () => {
   assert.match(dc, /UTC-5：`2026-10-17 周六 07:35`/);
   assert.match(dc, new RegExp(`<t:${Date.parse('2026-10-17T12:35:00Z') / 1000}:F>`));
 });
+
+test('时间计算器：按服务器语言回复，默认时区跟语言走', () => {
+  const now = new Date('2026-10-17T14:05:42Z');
+  const ko = parseTimeCommand('/time 3h', 'ko');
+  assert.deepEqual(ko, { minutes: 180, offsetMinutes: 540 });
+  const koText = timeReply(ko as { minutes: number; offsetMinutes: number }, now, 'kook', 'ko');
+  assert.match(koText, /3시간 후/);
+  assert.match(koText, /한국 시간: `2026-10-18 일 02:05`/);
+
+  const en = parseTimeCommand('/time', 'en') as { minutes: number; offsetMinutes: number };
+  assert.equal(en.offsetMinutes, 0);
+  const enText = timeReply(en, now, 'discord', 'en');
+  assert.match(enText, /\*\*Now\*\*/);
+  assert.match(enText, /UTC: `2026-10-17 Sat 14:05`/);
+  assert.match(enText, /Your local time: <t:/);
+  assert.equal(enText.split('\n').length, 3, '英文默认就是 UTC，不重复一行');
+  assert.match((parseTimeCommand('/time 明天', 'en') as { error: string }).error, /Can't read/);
+});
