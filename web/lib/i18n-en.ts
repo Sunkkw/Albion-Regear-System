@@ -2351,4 +2351,12 @@ export const EN: Record<string, string> = {
   "已改为不计入出勤率": "No longer counts toward attendance rate",
   "已计入出勤率": "Now counts toward attendance rate",
   "不计入出勤率": "Not counted in attendance rate",
+  // ---------------- 补装审批武器架 ----------------
+  "点卡片开枪 = 驳回": "Click a card to shoot = reject",
+  "点卡片盖章 = 批准": "Click a card to stamp = approve",
+  "Esc 收起": "Esc to holster",
+  "打开声音": "Sound on",
+  "静音": "Mute",
+  "印章：盖章 = 批准": "Stamp: stamp it = approve",
+  "枪：打掉 = 驳回": "Gun: shoot it = reject",
 };

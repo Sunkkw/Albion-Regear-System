@@ -127,3 +127,13 @@ select option, select optgroup { background: rgb(var(--c-ink-800)); color: rgb(v
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
+
+/* 补装审批的武器架（components/review-arsenal.tsx）：弹孔、枪口火光、盖章、后坐力 */
+.arsenal-hole { animation: arsenal-pop 0.12s ease-out; }
+@keyframes arsenal-pop { from { opacity: 0; scale: 0.3; } }
+.arsenal-flash { animation: arsenal-flash 0.18s ease-out forwards; }
+@keyframes arsenal-flash { from { opacity: 1; scale: 0.6; } to { opacity: 0; scale: 1.4; } }
+.arsenal-stamp { animation: arsenal-stamp 0.32s cubic-bezier(0.3, 1.6, 0.5, 1) both; box-shadow: inset 0 0 0 1px rgb(var(--c-emerald-400) / 0.4); background: rgb(var(--c-emerald-500) / 0.08); }
+@keyframes arsenal-stamp { 0% { scale: 2.6; opacity: 0; } 60% { scale: 0.92; opacity: 1; } 100% { scale: 1; opacity: 0.92; } }
+.arsenal-recoil { animation: arsenal-recoil 0.22s ease-out; }
+@keyframes arsenal-recoil { 30% { transform: translateX(-4px) rotate(-14deg); } }

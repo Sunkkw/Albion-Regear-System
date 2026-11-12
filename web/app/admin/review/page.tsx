@@ -15,6 +15,7 @@ import { Empty, ErrorBox, Loading, LockerTag, Modal, PageHeader, Pager, RoleBadg
 import { ClipPlayer } from '@/components/video-clip';
 import { Select } from '@/components/select';
 import { DateInput } from '@/components/date-input';
+import { ArsenalDock, CardTarget, MuzzleFlashes, useArsenal } from '@/components/review-arsenal';
 
 type Tab = 'pending' | 'approved' | 'rejected';
 const TAB_STATUS: Record<Tab, string> = { pending: 'pending', approved: 'approved,packed,delivered,points_credited', rejected: 'rejected' };
@@ -49,11 +50,16 @@ export default function ReviewPage() {
   const [rejecting, setRejecting] = useState<string[] | null>(null);
   const [returning, setReturning] = useState<Claim | null>(null);
   const [busy, setBusy] = useState(false);
+  const arsenal = useArsenal();
 
   useEffect(() => {
     const t = setTimeout(() => setQ(qInput.trim()), 300);
     return () => clearTimeout(t);
   }, [qInput]);
+  useEffect(() => {
+    if (tab !== 'pending') arsenal.setWeapon(null);
+    arsenal.clearAll();
+  }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     setPage(1);
     setSelected(new Set());
@@ -203,8 +209,8 @@ export default function ReviewPage() {
       {data && data.claims.length === 0 && <Empty icon={<ClipboardCheck className="h-10 w-10" />} title={tab === 'pending' ? tr('没有待审核的申请') : tr('没有记录')} />}
       <div className={clsx('grid gap-4 xl:grid-cols-2', loading && 'opacity-60')}>
         {data?.claims.map(claim => (
+          <div key={claim.id} className="relative rounded-[14px]">
           <ReviewCard
-            key={claim.id}
             claim={claim}
             labels={data.labels}
             selectable={tab === 'pending'}
@@ -223,8 +229,27 @@ export default function ReviewPage() {
             onChanged={replaceClaim}
             busy={busy}
           />
+          <CardTarget
+            weapon={claim.status === 'pending' ? arsenal.weapon : null}
+            marks={arsenal.marks[claim.id]}
+            onHit={e => {
+              if (busy || arsenal.marks[claim.id]?.some(m => m.kind === 'stamp')) return;
+              const used = arsenal.fire(claim.id, e);
+              if (used === 'gun') setTimeout(() => setRejecting([claim.id]), 320);
+              if (used === 'stamp') setTimeout(() => void approve([claim.id]), 550);
+            }}
+          />
+          </div>
         ))}
       </div>
+      {tab === 'pending' && (data?.claims.length ?? 0) > 0 && (
+        <>
+          {/* 给右下角武器架留位置，别挡住最后一张卡的按钮 */}
+          <div className="h-20" />
+          <ArsenalDock weapon={arsenal.weapon} onChange={arsenal.setWeapon} recoil={arsenal.recoil} muted={arsenal.muted} onToggleMute={arsenal.toggleMute} />
+        </>
+      )}
+      <MuzzleFlashes flashes={arsenal.flashes} />
       {data && <Pager page={data.page} pageSize={data.pageSize} total={data.total} onChange={setPage} />}
 
       {returning && (
@@ -248,7 +273,10 @@ export default function ReviewPage() {
       {rejecting && (
         <RejectModal
           count={rejecting.length}
-          onClose={() => setRejecting(null)}
+          onClose={() => {
+            arsenal.clearMarks(rejecting);
+            setRejecting(null);
+          }}
           onSubmit={async (reason, noResubmit) => {
             try {
               const { results } = await post<{ results: Array<{ ok: boolean; error?: string }> }>('/admin/claims/reject', { ids: rejecting, reason, noResubmit });
