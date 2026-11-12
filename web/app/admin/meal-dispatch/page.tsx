@@ -55,7 +55,7 @@ export default function MealDispatchPage() {
       {data && (
         <div className="space-y-6">
           <section>
-            <h2 className="mb-2 text-sm font-semibold text-white">{tr('等分包的批次')}</h2>
+            <h2 className="mb-2 text-sm font-semibold text-slate-100">{tr('等分包的批次')}</h2>
             {data.batches.filter(b => b.status === 'ready').length === 0 ? (
               <div className="card p-4 text-sm text-slate-500">{tr('没有等分包的批次。大管理在「饭票批次」里标记「已入箱」后会出现在这里。')}</div>
             ) : (
@@ -64,7 +64,7 @@ export default function MealDispatchPage() {
                   .filter(b => b.status === 'ready')
                   .map(b => (
                     <div key={b.id} className="card p-4">
-                      <div className="font-semibold text-white">{b.name}</div>
+                      <div className="font-semibold text-slate-100">{b.name}</div>
                       <div className="mt-1 text-xs text-slate-500">{b.readyBy && tr('入箱：{0} {1}', b.readyBy, utc(b.readyAt))}</div>
                       <div className="mt-3 text-sm text-slate-300">{tr('{0} 人 · {1} 张饭票待分包', b.toPackMembers, b.toPackTickets)}</div>
                       <button className="btn-primary btn-sm mt-3" disabled={!b.toPackMembers} onClick={() => setSplitting(b)}>
@@ -77,7 +77,7 @@ export default function MealDispatchPage() {
           </section>
 
           <section>
-            <h2 className="mb-2 text-sm font-semibold text-white">{tr('打包单指派')}</h2>
+            <h2 className="mb-2 text-sm font-semibold text-slate-100">{tr('打包单指派')}</h2>
             {data.packs.length === 0 ? (
               <Empty icon={<PackagePlus className="h-10 w-10" />} title={tr('没有进行中的打包单')} />
             ) : (
@@ -94,7 +94,7 @@ export default function MealDispatchPage() {
                   <tbody>
                     {data.packs.map(p => (
                       <tr key={p.id}>
-                        <td className="text-white">{p.name}</td>
+                        <td className="text-slate-100">{p.name}</td>
                         <td className="text-right">{p.recipients}</td>
                         <td className={clsx('text-right', p.remaining ? 'text-amber-300' : 'text-emerald-300')}>{p.remaining}</td>
                         <td className="min-w-[280px]">

@@ -97,7 +97,7 @@ function FeedbackList({ status, categories, onCounts }: { status: Exclude<Tab, '
       </div>
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}
-      {data && data.feedback.length === 0 && <Empty icon={<MessageSquareText className="h-10 w-10" />} title={status === 'open' ? tr('没有待处理的反馈 🎉') : tr('没有记录')} />}
+      {data && data.feedback.length === 0 && <Empty icon={<MessageSquareText className="h-10 w-10" />} title={status === 'open' ? tr('没有待处理的反馈') : tr('没有记录')} />}
       <div className={clsx('grid gap-4 xl:grid-cols-2', loading && 'opacity-60')}>
         {data?.feedback.map(f => <FeedbackCard key={f.id} feedback={f} onView={setViewing} onDone={reload} />)}
       </div>
@@ -129,7 +129,7 @@ function FeedbackCard({ feedback: f, onView, onDone }: { feedback: Feedback; onV
   return (
     <div className="card flex flex-col p-4">
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="font-semibold text-white">{f.memberName}</span>
+        <span className="font-semibold text-slate-100">{f.memberName}</span>
         <span className="chip bg-white/[0.08] text-slate-200">{f.categoryName}</span>
         <span className={clsx('chip', FEEDBACK_STATUS[f.status]?.cls)}>{FEEDBACK_STATUS[f.status]?.label ?? f.status}</span>
         <span className="ml-auto font-mono text-slate-500">{utc(f.createdAt)}</span>
@@ -309,10 +309,10 @@ function CategoryRow({
         )}
         {onMove && (
           <>
-            <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-white disabled:opacity-30" disabled={first} onClick={() => onMove(-1)} aria-label={tr('上移')}>
+            <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-30" disabled={first} onClick={() => onMove(-1)} aria-label={tr('上移')}>
               <ArrowUp className="h-4 w-4" />
             </button>
-            <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-white disabled:opacity-30" disabled={last} onClick={() => onMove(1)} aria-label={tr('下移')}>
+            <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-30" disabled={last} onClick={() => onMove(1)} aria-label={tr('下移')}>
               <ArrowDown className="h-4 w-4" />
             </button>
           </>

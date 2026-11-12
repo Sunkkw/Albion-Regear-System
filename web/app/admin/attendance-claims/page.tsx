@@ -216,12 +216,12 @@ export default function AttendanceClaimsPage() {
           <Fragment key={r.id}>
           <div className={clsx('card flex flex-col overflow-hidden', selected.has(r.id) && 'border-boar-500/70', r.ctaConflict && 'border-amber-400/40')}>
             {r.evidenceUrl ? (
-              <button className="block w-full bg-black/40" onClick={() => setViewing(r.evidenceUrl)} title={tr('点击放大')}>
+              <button className="block w-full bg-ink-950/60" onClick={() => setViewing(r.evidenceUrl)} title={tr('点击放大')}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={r.evidenceUrl} alt={tr('出勤截图')} loading="lazy" className="h-48 w-full object-contain" />
               </button>
             ) : (
-              <div className="flex h-12 items-center justify-center bg-black/40 text-xs text-slate-500">{tr('成员没有附截图')}</div>
+              <div className="flex h-12 items-center justify-center bg-ink-950/60 text-xs text-slate-500">{tr('成员没有附截图')}</div>
             )}
             <div className="flex flex-1 flex-col gap-2 p-3">
               <div className="flex items-center gap-2">
@@ -241,7 +241,7 @@ export default function AttendanceClaimsPage() {
                   />
                 )}
                 <button
-                  className="font-semibold text-white hover:text-sky-300 hover:underline"
+                  className="font-semibold text-slate-100 hover:text-sky-300 hover:underline"
                   title={tr('只看这个角色的出勤')}
                   onClick={() => setCharacter({ id: r.characterId, name: r.characterName })}
                 >{r.characterName}</button>

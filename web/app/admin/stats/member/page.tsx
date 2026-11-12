@@ -8,7 +8,7 @@ import { useSearchParams } from 'next/navigation';
 import { qs, useApi } from '@/lib/api';
 import { MODE_LABELS, silver, silverShort, STATUS_LABELS, utc } from '@/lib/format';
 import { ItemIcon } from '@/components/items';
-import { ErrorBox, Loading, PageHeader, RangeSelect, RoleBadge, Stat, StatusBadge, TagBadge } from '@/components/ui';
+import { ErrorBox, Loading, PageHeader, RangeSelect, LockerTag, RoleBadge, Stat, StatusBadge, TagBadge } from '@/components/ui';
 
 interface Detail {
   playerId: string;
@@ -29,7 +29,7 @@ interface Detail {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="card overflow-hidden">
-      <div className="border-b border-white/[0.08] px-4 py-2 text-sm font-semibold text-white">{title}</div>
+      <div className="border-b border-white/[0.08] px-4 py-2 text-sm font-semibold text-slate-100">{title}</div>
       <div className="max-h-[420px] overflow-y-auto">{children}</div>
     </div>
   );
@@ -45,7 +45,7 @@ function Inner() {
 
   return (
     <>
-      <Link href="/admin/stats" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white">
+      <Link href="/admin/stats" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-400 hover:text-slate-100">
         <ArrowLeft className="h-4 w-4" />{' '}{tr('成员统计')}</Link>
       <PageHeader
         title={data.name}
@@ -54,7 +54,7 @@ function Inner() {
             {data.inGuild ? <span className="chip bg-emerald-500/15 text-emerald-300">{tr('在会')}</span> : <span className="chip bg-rose-500/15 text-rose-300">{tr('已离会 {0}', utc(data.leftAt))}</span>}
             {data.member ? (
               <>{tr('网站成员：')}{data.member.name}
-                {data.member.lockerLabel && <span className="font-mono text-boar-400">📦 {data.member.lockerLabel}</span>}
+                {data.member.lockerLabel && <LockerTag label={data.member.lockerLabel} />}
                 {data.member.tags.map(t => (
                   <TagBadge key={t} tag={t} />
                 ))}
@@ -138,7 +138,7 @@ function Inner() {
               {data.attendance.sessions.map(s => (
                 <tr key={s.id}>
                   <td className="whitespace-nowrap font-mono text-xs text-slate-400">{utc(s.startTime)}</td>
-                  <td className="text-white">{s.name}</td>
+                  <td className="text-slate-100">{s.name}</td>
                 </tr>
               ))}
             </tbody>
@@ -174,7 +174,7 @@ function Inner() {
                   </td>
                   <td className="text-right font-mono text-xs">{silverShort(b.killFame)}</td>
                   <td className="text-right">
-                    <a className="text-xs text-slate-400 hover:text-white" target="_blank" rel="noreferrer" href={`https://albiononline.com/killboard/battles/${b.id}?server=live_sgp`}>{tr('战报')}</a>
+                    <a className="text-xs text-slate-400 hover:text-slate-100" target="_blank" rel="noreferrer" href={`https://albiononline.com/killboard/battles/${b.id}?server=live_sgp`}>{tr('战报')}</a>
                   </td>
                 </tr>
               ))}

@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { post, qs, useApi } from '@/lib/api';
 import { silver, SLOT_LABELS, utc } from '@/lib/format';
 import { ItemLine } from '@/components/items';
+import { groupByLevel, levelParts } from '@/lib/mealLevel';
 import { Lightbox } from '@/components/attendance';
 import { MEAL_STATUS, MealItemList, MealRejectModal as RejectModal, type MealTicket } from '@/components/meal';
 import { useMe } from '@/components/shell';
@@ -42,18 +43,10 @@ function PendingPanel({ data, guild, onGuild, picked, onPick }: { data: PendingS
   const [all, setAll] = useState(false);
   const shown = useMemo(() => data.tickets.filter(t => inGuild(t, guild)), [data, guild]);
   const items = useMemo(() => {
-    const totals = new Map<string, { itemId: string; quality: number; count: number; tickets: number }>();
-    for (const t of shown) {
-      for (const i of t.items) {
-        const key = `${i.itemId}|${i.quality}`;
-        const row = totals.get(key) ?? { itemId: i.itemId, quality: i.quality, count: 0, tickets: 0 };
-        row.count += i.count;
-        row.tickets += 1;
-        totals.set(key, row);
-      }
-    }
-    return [...totals.values()].sort((a, b) => (data.slots[a.itemId] ?? '~').localeCompare(data.slots[b.itemId] ?? '~') || b.count - a.count || a.itemId.localeCompare(b.itemId));
-  }, [shown, data.slots]);
+    const rows = shown.flatMap(t => t.items.map(i => ({ ...i, ticketIds: [t.id] })));
+    // 同一件物品、同一平级（6.3 / 7.2 / 8.1 = 平 9）合并一行，同一种物品排在一起
+    return groupByLevel(rows, data.labels, id => data.slots[id]);
+  }, [shown, data.slots, data.labels]);
   if (data.tickets.length === 0) return null;
 
   const members = (list: PendingSummary['tickets']) => new Set(list.map(t => t.memberId)).size;
@@ -68,7 +61,7 @@ function PendingPanel({ data, guild, onGuild, picked, onPick }: { data: PendingS
     <section className="card mb-4 p-4">
       <button type="button" className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-left" onClick={() => setOpen(!open)}>
         {open ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
-        <span className="font-semibold text-white">{tr('待审批的东西汇总')}</span>
+        <span className="font-semibold text-slate-100">{tr('待审批的东西汇总')}</span>
         <span className="text-sm text-slate-300">{tr('{0} 张饭票 · {1} 人 · {2} 件', shown.length, members(shown), total)}</span>
         <span className="text-sm text-slate-400">
           {tr('估价')} <span className="font-mono text-boar-400">{silver(shown.reduce((sum, t) => sum + t.estValue, 0))}</span>
@@ -96,18 +89,19 @@ function PendingPanel({ data, guild, onGuild, picked, onPick }: { data: PendingS
             <>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                 {(all ? items : items.slice(0, LIMIT)).map(i => {
-                  const slot = data.slots[i.itemId];
-                  const label = data.labels[i.itemId] ?? i.itemId;
-                  // 点一下 = 下面只看申请了这件东西的饭票；再点取消
+                  const slot = data.slots[i.parts[0].itemId];
+                  const label = i.name;
+                  const parts = levelParts(i);
+                  // 点一下 = 下面只看申请了这件东西的饭票（按物品名，不分阶）；再点取消
                   return (
                     <button
-                      key={`${i.itemId}|${i.quality}`}
+                      key={i.key}
                       type="button"
                       title={tr('看谁申请了这个')}
                       className={clsx('rounded-xl text-left transition-shadow', picked === label ? 'ring-2 ring-boar-400' : 'hover:ring-1 hover:ring-white/20')}
                       onClick={() => onPick(picked === label ? '' : label)}
                     >
-                      <ItemLine itemId={i.itemId} quality={i.quality} count={i.count} label={label} sub={tr('{0} · {1} 张饭票', slot ? SLOT_LABELS[slot] ?? slot : '—', i.tickets)} />
+                      <ItemLine itemId={i.itemId} quality={i.quality} count={i.count} label={i.label} sub={`${tr('{0} · {1} 张饭票', slot ? SLOT_LABELS[slot] ?? slot : '—', i.ticketIds.length)}${parts ? ` · ${parts}` : ''}`} />
                     </button>
                   );
                 })}
@@ -202,7 +196,7 @@ export default function MealTicketsAdminPage() {
 
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}
-      {data && data.tickets.length === 0 && <Empty icon={<Utensils className="h-10 w-10" />} title={tab === 'pending' ? tr('没有待审批的饭票申请 🎉') : tr('没有记录')} />}
+      {data && data.tickets.length === 0 && <Empty icon={<Utensils className="h-10 w-10" />} title={tab === 'pending' ? tr('没有待审批的饭票申请') : tr('没有记录')} />}
       <div className={clsx('grid gap-4 xl:grid-cols-2', loading && 'opacity-60')}>
         {data?.tickets.map(t => (
           <TicketCard key={t.id} ticket={t} labels={data.labels} guildName={guildName} onView={setViewing} onReject={() => setRejecting(t)} onDone={reload} />
@@ -278,7 +272,7 @@ function TicketCard({
   return (
     <div className="card p-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <span className="font-semibold text-white">{t.memberName}</span>
+        <span className="font-semibold text-slate-100">{t.memberName}</span>
         {t.displayName && t.displayName !== t.memberName && <span className="text-xs text-slate-500">{t.displayName}</span>}
         {t.guildIds?.map(id => (
           <span key={id} className="chip whitespace-nowrap bg-sky-500/10 text-sky-300">{guildName(id)}</span>
@@ -303,7 +297,7 @@ function TicketCard({
                 ? (_item, i) => (
                     <>
                       <button
-                        className={clsx('btn btn-sm border text-[10px]', counts[i] ? 'border-white/[0.12] text-slate-400' : 'border-rose-500/60 bg-rose-500/15 text-rose-200')}
+                        className={clsx('btn btn-sm border text-[11px]', counts[i] ? 'border-white/[0.12] text-slate-400' : 'border-rose-500/60 bg-rose-500/15 text-rose-200')}
                         title={tr('点一下切换给 / 不给')}
                         onClick={() => setCounts(list => list.map((c, j) => (j === i ? (c ? 0 : t.items[i].count) : c)))}
                       >

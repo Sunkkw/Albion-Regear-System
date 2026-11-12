@@ -100,7 +100,7 @@ export default function DashboardPage() {
     if (next)
       todos.push(
         <TodoRow key="cta-next" href={`/cta-event?c=${next.code}`} icon={CalendarRange}>
-          <span className="font-medium text-white">{next.title}</span>
+          <span className="font-medium text-slate-100">{next.title}</span>
           <span className="text-slate-400">
             {' · '}
             {new Date(next.startTime).toLocaleString(locale, { month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' })}
@@ -123,7 +123,7 @@ export default function DashboardPage() {
 
   return (
     <div>
-      <PageHeader title={tr('你好，{0}', me.member.displayName)} subtitle={tr('你的概况和要处理的事。')} actions={<RangeSelect value={range} onChange={setRange} />} />
+      <PageHeader title={tr('概览')} subtitle={tr('你的概况和要处理的事')} actions={<RangeSelect value={range} onChange={setRange} />} />
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}
       {data && (
@@ -180,7 +180,7 @@ function MyCharts() {
   const toggle = <UnitToggle value={unit} onChange={setUnit} />;
   return (
     <div>
-      <h2 className="mb-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">{tr('最近 6 周')}</h2>
+      <h2 className="mb-3 text-[11px] font-semibold text-slate-500">{tr('最近 6 周')}</h2>
       <div className="grid gap-5 lg:grid-cols-2">
         {data.attendance && (
           <ChartCard title={(u === 'week' ? tr('每周出勤分') : tr('每天出勤分'))} actions={toggle} subtitle={tr('已批准的出勤申请')} table={{ buckets, unit: u, series: [{ label: tr('出勤分'), values: data.attendance }] }}>

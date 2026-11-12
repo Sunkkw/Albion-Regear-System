@@ -98,7 +98,7 @@ function Giveaways() {
           <div key={g.id} className="card space-y-2 p-4">
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1">
-                <div className="font-semibold text-white">🎉 {g.prize}</div>
+                <div className="font-medium text-slate-100">{g.prize}</div>
                 {g.description && <div className="mt-0.5 line-clamp-2 text-xs text-slate-400">{g.description}</div>}
               </div>
               <span className={clsx('chip', STATUS[g.status].cls)}>{STATUS[g.status].label}</span>
@@ -312,7 +312,7 @@ function EntriesModal({ giveaway, onClose }: { giveaway: Giveaway; onClose: () =
             {entries.map((e, i) => (
               <tr key={e.id}>
                 <td className="font-mono text-xs text-slate-500">{i + 1}</td>
-                <td className="text-white">
+                <td className="text-slate-100">
                   {e.gameName ?? <span className="text-slate-500">{tr('未绑定')}</span>}
                   {e.won && <span className="chip ml-2 bg-boar-500/20 text-boar-400">{tr('中奖')}</span>}
                 </td>

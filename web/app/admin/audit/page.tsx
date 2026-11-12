@@ -306,7 +306,7 @@ export default function AuditPage() {
                           {log.actorName ? (
                             <button className="group flex items-center gap-2 text-left" title={tr('只看这个人')} onClick={() => log.actorId && setActorId(log.actorId)}>
                               <span className="avatar">{log.actorName.slice(0, 1)}</span>
-                              <span className="font-medium text-white group-hover:text-boar-300">{log.actorName}</span>
+                              <span className="font-medium text-slate-100 group-hover:text-boar-300">{log.actorName}</span>
                             </button>
                           ) : (
                             <span className="text-slate-500">{tr('系统')}</span>
@@ -323,7 +323,7 @@ export default function AuditPage() {
                         </td>
                         <td>
                           {summary ? (
-                            <button className="flex w-full items-start gap-1 text-left text-slate-300 hover:text-white" onClick={() => setOpen(expanded ? null : log.id)} aria-expanded={expanded}>
+                            <button className="flex w-full items-start gap-1 text-left text-slate-300 hover:text-slate-100" onClick={() => setOpen(expanded ? null : log.id)} aria-expanded={expanded}>
                               <span className={clsx('min-w-0 flex-1', !expanded && 'line-clamp-1 break-all')}>{summary}</span>
                               <ChevronDown className={clsx('mt-0.5 h-4 w-4 shrink-0 transition-transform', expanded && 'rotate-180')} />
                             </button>
@@ -334,7 +334,7 @@ export default function AuditPage() {
                       </tr>
                       {expanded && (
                         <tr>
-                          <td colSpan={5} className="bg-black/20">
+                          <td colSpan={5} className="bg-ink-950/40">
                             <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs text-slate-300">{JSON.stringify(log.detail, null, 2)}</pre>
                           </td>
                         </tr>

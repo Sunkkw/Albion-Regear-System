@@ -131,7 +131,7 @@ export default function ScoresPage() {
       <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
         <div className="card overflow-hidden">
           <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] px-4 py-2">
-            <span className="text-sm font-semibold text-white">{tr('累计分数排行')}</span>
+            <span className="text-sm font-semibold text-slate-100">{tr('累计分数排行')}</span>
             <div className="relative ml-auto">
               <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
               <input className="input h-8 w-48 pl-8 text-sm" placeholder={tr('搜索角色 / 成员')} value={search} onChange={e => setSearch(e.target.value)} />
@@ -175,12 +175,12 @@ export default function ScoresPage() {
                       <td>
                         <input type="checkbox" className="accent-boar-500" checked={selected.has(row.playerId)} onChange={() => toggleOne(row.playerId)} />
                       </td>
-                      <td className="font-mono text-slate-500">{row.score > 0 && i < 3 ? ['🥇', '🥈', '🥉'][i] : i + 1}</td>
+                      <td className={clsx('font-mono', row.score > 0 && i < 3 ? 'text-boar-300' : 'text-slate-500')}>{i + 1}</td>
                       <td>
-                        <button className="text-white hover:text-boar-400" title={tr('看分数构成')} onClick={() => setViewing({ playerId: row.playerId, name: row.name })}>
+                        <button className="text-slate-100 hover:text-boar-400" title={tr('看分数构成')} onClick={() => setViewing({ playerId: row.playerId, name: row.name })}>
                           {row.name}
                         </button>
-                        <span className={clsx('chip ml-1.5 whitespace-nowrap text-[10px]', row.guildId ? 'bg-sky-500/10 text-sky-300' : 'bg-white/[0.06] text-slate-500')}>{guildName(row.guildId)}</span>
+                        <span className={clsx('chip ml-1.5 whitespace-nowrap text-[11px]', row.guildId ? 'bg-sky-500/10 text-sky-300' : 'bg-white/[0.06] text-slate-500')}>{guildName(row.guildId)}</span>
                         {row.member ? <span className="ml-1 text-[11px] text-slate-500">{row.member.name}</span> : <span className="ml-1 text-[11px] text-slate-600">{tr('未绑定')}</span>}
                       </td>
                       <td className="text-right font-mono">{row.claims}</td>
@@ -202,7 +202,7 @@ export default function ScoresPage() {
           )}
         </div>
         <div className="card self-start overflow-hidden">
-          <div className="border-b border-white/[0.08] px-4 py-2 text-sm font-semibold text-white">{tr('按类型（已批准）')}</div>
+          <div className="border-b border-white/[0.08] px-4 py-2 text-sm font-semibold text-slate-100">{tr('按类型（已批准）')}</div>
           {kinds.loading && !kinds.data && <Loading />}
           {kinds.data && kinds.data.kinds.length === 0 && <div className="p-4 text-sm text-slate-500">{tr('这段时间没有已批准的申请')}</div>}
           {kinds.data && kinds.data.kinds.length > 0 && (
@@ -217,7 +217,7 @@ export default function ScoresPage() {
               <tbody>
                 {kinds.data.kinds.map(k => (
                   <tr key={k.kind}>
-                    <td className="text-white">{trText(k.kind)}</td>
+                    <td className="text-slate-100">{trText(k.kind)}</td>
                     <td className="text-right font-mono">{k.count}</td>
                     <td className="text-right font-mono text-boar-400">{k.score}</td>
                   </tr>

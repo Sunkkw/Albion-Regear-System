@@ -168,10 +168,10 @@ export default function MealMenuPage() {
                         <NumberCell item={item} field="maxPerRequest" placeholder={tr('不限')} onSaved={reload} />
                       </td>
                       <td className="whitespace-nowrap text-right">
-                        <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-white disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label={tr('上移')}>
+                        <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label={tr('上移')}>
                           <ArrowUp className="h-4 w-4" />
                         </button>
-                        <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-white disabled:opacity-30" disabled={i === items.length - 1} onClick={() => move(i, 1)} aria-label={tr('下移')}>
+                        <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-30" disabled={i === items.length - 1} onClick={() => move(i, 1)} aria-label={tr('下移')}>
                           <ArrowDown className="h-4 w-4" />
                         </button>
                         <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-rose-300" onClick={() => setRemoving(item)} aria-label={tr('删除')}>

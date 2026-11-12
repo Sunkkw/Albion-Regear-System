@@ -2,6 +2,7 @@
 
 import { switchLang, tr } from '@/lib/i18n';
 import { LangSwitch } from '@/components/lang-switch';
+import { ThemeSwitch } from '@/components/theme-switch';
 import { tierLabel } from '@/lib/regearLevel';
 import { Link2, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
@@ -39,13 +40,13 @@ export default function AccountPage() {
       <PageHeader title={tr('账号与角色')} />
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="card p-5">
-          <h2 className="mb-1 font-semibold text-white">{tr('Albion 角色')}</h2>
+          <h2 className="mb-1 font-semibold text-slate-100">{tr('Albion 角色')}</h2>
           <p className="mb-4 text-sm text-slate-400">{tr('输入亚服角色名，系统会用官方 API 核对：必须')}<strong className="text-slate-200">{tr('当前在 {0}', me.settings.guildName)}</strong>{tr('。一个人可以绑多个角色。')}</p>
           <div className="space-y-2">
             {me.member.characters.map(c => (
               <div key={c.id} className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-white/[0.04] px-3 py-2">
                 <div>
-                  <span className="font-medium text-white">{c.name}</span>
+                  <span className="font-medium text-slate-100">{c.name}</span>
                   {c.inGuild ? <span className="chip ml-2 bg-emerald-500/15 text-emerald-300">{tr('在会')}</span> : <span className="chip ml-2 bg-rose-500/15 text-rose-300">{tr('已离会')}</span>}
                 </div>
                 <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-rose-300" onClick={() => setRemoving(c)} aria-label={tr('解绑')}>
@@ -64,7 +65,7 @@ export default function AccountPage() {
 
         <div className="space-y-4">
           <div className="card p-5">
-            <h2 className="mb-3 font-semibold text-white">{tr('登录账号')}</h2>
+            <h2 className="mb-3 font-semibold text-slate-100">{tr('登录账号')}</h2>
             <div className="space-y-2 text-sm">
               <div className="flex items-center justify-between rounded-lg border border-white/[0.08] px-3 py-2">
                 <span>
@@ -92,7 +93,7 @@ export default function AccountPage() {
           </div>
           <PasswordCard />
           <div className="card p-5">
-            <h2 className="mb-3 font-semibold text-white">{tr('资料')}</h2>
+            <h2 className="mb-3 font-semibold text-slate-100">{tr('资料')}</h2>
             <Field label={tr('显示名')}>
               <div className="flex gap-2">
                 <input className="input" value={displayName} maxLength={32} onChange={e => setDisplayName(e.target.value)} />
@@ -124,6 +125,9 @@ export default function AccountPage() {
                   }
                 }}
               />
+            </Field>
+            <Field label={tr('界面颜色')}>
+              <ThemeSwitch />
             </Field>
             <div className="mt-3 text-sm text-slate-400">
               {tr('补装规则：')}
@@ -223,7 +227,7 @@ function PasswordCard() {
   if (!me.member.hasPassword && !me.member.hasKook) return null; // 账号密码依赖 KOOK 找回密码
   return (
     <div className="card p-5">
-      <h2 className="mb-1 font-semibold text-white">{tr('账号密码')}</h2>
+      <h2 className="mb-1 font-semibold text-slate-100">{tr('账号密码')}</h2>
       <p className="mb-3 text-sm text-slate-400">
         {me.member.hasPassword ? <>{tr('用户名：')}<span className="text-slate-200">{me.member.username}</span></> : tr('设置后也可以用用户名 + 密码登录。')}
       </p>

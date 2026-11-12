@@ -18,39 +18,29 @@ const FONT_STACK = [
   'sans-serif',
 ];
 
+const plugin = require('tailwindcss/plugin');
+const { tailwindColors, darkVars, lightVars } = require('./lib/theme-colors.js');
+
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   content: ['./app/**/*.{ts,tsx}', './components/**/*.{ts,tsx}', './lib/**/*.{ts,tsx}'],
   theme: {
     extend: {
-      colors: {
-        ink: {
-          950: '#070b14',
-          900: '#0b1220',
-          850: '#0f172a',
-          800: '#131d33',
-          700: '#1b2742',
-          600: '#26345a',
-          500: '#3a4a74',
-        },
-        boar: {
-          DEFAULT: '#e0a33a',
-          100: '#fdf0d5',
-          200: '#f9dda3',
-          300: '#f5c877',
-          400: '#f0b955',
-          500: '#e0a33a',
-          600: '#c2861f',
-        },
-      },
-      // 全站一种字体：自托管的 Noto Sans（见 FONT_STACK）。
-      // font-mono 不再是等宽字体（以前 JetBrains Mono 没加载，回落成 Courier / Consolas，数字和正文不是一套字体），
-      // 而是同一套字体 + 等宽数字（globals.css 里的 tabular-nums），表格里数字照样对齐。
+      // 颜色全部走 CSS 变量，深色 / 亮色两套值见 lib/theme-colors.js；
+      // 彩色色阶（rose / emerald / sky …）是饱和度减半的版本，见 lib/muted-colors.js
+      colors: tailwindColors,
+      // 边框里的 white/xx（各页面的细线）在亮色主题乘上 --border-boost，白底上的线不至于太淡
+      borderColor: { white: 'rgb(var(--c-white) / calc(<alpha-value> * var(--border-boost, 1)))' },
+      // 正文：自托管的 Noto Sans（见 FONT_STACK）。
+      // font-mono：IBM Plex Mono（自托管，只带拉丁字符），用在价格、装等、时间、单号、箱子编号；
+      // 里面的中文 / 韩文落回 Noto Sans。
       fontFamily: {
         sans: FONT_STACK,
-        mono: FONT_STACK,
+        mono: ['IBM Plex Mono', ...FONT_STACK],
       },
     },
   },
-  plugins: [],
+  plugins: [
+    plugin(({ addBase }) => addBase({ ':root': darkVars, ':root[data-theme="light"]': lightVars })),
+  ],
 };

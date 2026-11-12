@@ -59,7 +59,7 @@ export function BotStatusBar({ need = ['discord', 'kook'] }: { need?: Array<'dis
     <div className="card mb-4 flex flex-wrap items-center gap-x-6 gap-y-1 px-3 py-2 text-xs">
       {need.includes('discord') && row('Discord', data.discord)}
       {need.includes('kook') && row('KOOK', data.kook)}
-      <button className="ml-auto text-slate-500 hover:text-white" onClick={reload} title={tr('刷新状态')}>
+      <button className="ml-auto text-slate-500 hover:text-slate-100" onClick={reload} title={tr('刷新状态')}>
         <RefreshCw className="h-3.5 w-3.5" />
       </button>
     </div>

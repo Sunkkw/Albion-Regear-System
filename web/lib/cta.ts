@@ -71,6 +71,8 @@ export interface CtaBoard {
     bsOpen?: boolean;
     /** 成员自填：主链接上成员自己加位置（pt1 ~ pt7） */
     selfFill?: boolean;
+    /** 计入出勤率 */
+    countsForRate?: boolean;
     /** 只有管理视图有 */
     awardedBy?: string | null;
     award?: CtaAwardRecord | null;
@@ -98,13 +100,13 @@ export interface CtaActivityPush {
 
 /** 报名表左格的职责底色（整格上色），颜色和全站职责色一致 */
 export const CTA_ROLE_CELL: Record<string, string> = {
-  Tank: 'bg-sky-500/[0.16] border-sky-400/35',
-  DPS: 'bg-rose-500/[0.16] border-rose-400/35',
-  Support: 'bg-violet-500/[0.16] border-violet-400/35',
-  'Demon': 'bg-fuchsia-500/[0.16] border-fuchsia-400/35',
-  Healer: 'bg-emerald-500/[0.16] border-emerald-400/35',
-  BM: 'bg-amber-500/[0.16] border-amber-400/35',
-  Looter: 'bg-slate-500/[0.18] border-slate-400/30',
+  Tank: 'bg-sky-500/[0.11] border-sky-400/25',
+  DPS: 'bg-rose-500/[0.11] border-rose-400/25',
+  Support: 'bg-violet-500/[0.11] border-violet-400/25',
+  'Demon': 'bg-fuchsia-500/[0.11] border-fuchsia-400/25',
+  Healer: 'bg-emerald-500/[0.11] border-emerald-400/25',
+  BM: 'bg-amber-500/[0.11] border-amber-400/25',
+  Looter: 'bg-slate-500/[0.11] border-slate-400/25',
 };
 
 export const CTA_ROLE_DOT: Record<string, string> = {

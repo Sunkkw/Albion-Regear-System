@@ -1,9 +1,12 @@
 import type { Metadata } from 'next';
 import '@fontsource-variable/noto-sans-sc';
 import '@fontsource-variable/noto-sans-kr';
+import '@fontsource/ibm-plex-mono/latin-400.css';
+import '@fontsource/ibm-plex-mono/latin-500.css';
 import './globals.css';
 import { ToastProvider } from '@/components/ui';
 import { LangGate } from '@/components/lang-gate';
+import { THEME_INIT_SCRIPT } from '@/components/theme-switch';
 
 export const metadata: Metadata = {
   title: 'Boar Army Regear',
@@ -20,9 +23,10 @@ const TRANSLATE_GUARD = `(function(){if(typeof Node!=='function'||!Node.prototyp
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-CN">
+    <html lang="zh-CN" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: TRANSLATE_GUARD }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="antialiased">
         <LangGate>

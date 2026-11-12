@@ -29,8 +29,8 @@ export async function overview(range: Range) {
     prisma.guildRoster.count({ where: { inGuild: true } }),
     prisma.battle.findMany({ where, select: { id: true, guildPlayers: true, totalPlayers: true } }),
     prisma.battle.aggregate({ where, _sum: { guildFame: true, guildKills: true, guildDeaths: true } }),
-    // 已结束的 CTA 场次（出勤率的分母）
-    prisma.ctaEvent.count({ where: { status: 'ended', ...where } }),
+    // 已结束、计入出勤率的 CTA 场次（出勤率的分母）
+    prisma.ctaEvent.count({ where: { status: 'ended', countsForRate: true, ...where } }),
   ]);
   const qualifying = battles.filter(b => qualifies(b, settings)).map(b => b.id);
   const participants = qualifying.length

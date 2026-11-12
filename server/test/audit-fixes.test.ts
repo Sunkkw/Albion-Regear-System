@@ -270,15 +270,15 @@ test('上传文件：普通成员能看拍卖图片（拍卖关掉就不行）�
   assert.equal(await canViewUpload(seller, rel), true);
 });
 
-test('出勤率按 CTA：分母 = 已结束场次；占了位置才算，待定 / 缺勤 / 没结束的不算', async () => {
+test('出勤率按 CTA：分母 = 已结束、计入出勤率的场次；占了位置才算，待定 / 缺勤 / 没结束 / 不计入的不算', async () => {
   const { default: prisma } = await import('../src/db');
   const { attendanceMatrix, ctaAttendance, myScoreRank, scoreRanking } = await import('../src/services/attendance');
   const m = await prisma.member.create({ data: { displayName: 'CtaGuy' } });
   const other = await prisma.member.create({ data: { displayName: 'CtaOther' } });
   await prisma.character.create({ data: { id: 'char-cta', name: 'CtaChar', memberId: m.id } });
   const t0 = new Date('2031-01-01T18:00:00Z'); // 远离同文件其他测试的数据
-  const mk = async (status: string, hours: number) =>
-    prisma.ctaEvent.create({ data: { code: `c${status}${hours}`.slice(0, 12), title: `${status}-${hours}`, startTime: new Date(t0.getTime() + hours * 3600_000), status, createdBy: 'x' } });
+  const mk = async (status: string, hours: number, countsForRate = true) =>
+    prisma.ctaEvent.create({ data: { code: `c${status}${hours}`.slice(0, 12), title: `${status}-${hours}`, startTime: new Date(t0.getTime() + hours * 3600_000), status, countsForRate, createdBy: 'x' } });
   const slot = (eventId: string, position: number) => prisma.ctaSlot.create({ data: { eventId, team: 0, position, role: 'Tank' } });
   const sign = (eventId: string, memberId: string, characterId: string, slotId: string | null, extra: Record<string, unknown> = {}) =>
     prisma.ctaSignup.create({ data: { eventId, memberId, characterId, characterName: characterId === 'char-cta' ? 'CtaChar' : 'Other', slotId, ...extra } });
@@ -292,6 +292,9 @@ test('出勤率按 CTA：分母 = 已结束场次；占了位置才算，待定 
   await sign(e3.id, m.id, 'char-cta', (await slot(e3.id, 1)).id, { awardMark: 'absent' });
   await sign(e3.id, other.id, 'char-other', (await slot(e3.id, 2)).id, { awardMark: 'skip' });
   await sign(open.id, m.id, 'char-cta', (await slot(open.id, 1)).id);
+  // 已结束但没勾「计入出勤率」：分母分子都不算
+  const uncounted = await mk('ended', 4, false);
+  await sign(uncounted.id, m.id, 'char-cta', (await slot(uncounted.id, 1)).id);
 
   const range = { from: t0, to: null };
   const mine = await ctaAttendance(range, { memberId: m.id });

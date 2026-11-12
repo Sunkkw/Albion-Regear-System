@@ -51,7 +51,7 @@ export default function AttendanceApplyPage() {
       </div>
       <ApplyForm onDone={reload} />
 
-      <h2 className="mb-2 mt-8 text-sm font-semibold text-white">{tr('我的申请')}</h2>
+      <h2 className="mb-2 mt-8 text-sm font-semibold text-slate-100">{tr('我的申请')}</h2>
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}
       {data && claims.length === 0 && <Empty icon={<CalendarPlus className="h-10 w-10" />} title={tr('还没有出勤申请')} />}
@@ -75,7 +75,7 @@ export default function AttendanceApplyPage() {
               {claims.map(c => (
                 <tr key={c.id}>
                   <td className="whitespace-nowrap font-mono text-xs text-slate-300">{utc(c.eventTime)}</td>
-                  <td className="text-white">{c.characterName}</td>
+                  <td className="text-slate-100">{c.characterName}</td>
                   <td>
                     {trText(c.kind)}
                     {(c.count ?? 1) > 1 && <span className="ml-1 text-xs text-slate-400">×{c.count}</span>}
@@ -302,7 +302,7 @@ function ApplyForm({ onDone }: { onDone: () => void }) {
             <div className="space-y-4">
               {rows.length > 1 && (
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-white">{tr('第 {0} 栏', index + 1)}</span>
+                  <span className="text-sm font-semibold text-slate-100">{tr('第 {0} 栏', index + 1)}</span>
                   <button
                     className="text-slate-500 hover:text-rose-300"
                     title={tr('删除这一栏')}

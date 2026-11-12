@@ -155,14 +155,14 @@ function DeathCardView({
     <div className={clsx('card flex flex-col p-4', death.expired && (!death.claim || death.resubmit) && 'opacity-60')}>
       <div className="mb-3 flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="truncate text-[11px] uppercase tracking-wide text-emerald-400">{death.killerGuild || tr('无公会')}</div>
-          <div className="truncate font-semibold text-white">{death.killerName}</div>
+          <div className="truncate text-xs text-slate-500">{death.killerGuild || tr('无公会')}</div>
+          <div className="truncate font-semibold text-slate-100">{death.killerName}</div>
           <div className="text-[11px] text-slate-500">IP {death.killerIp}</div>
         </div>
         <Swords className="mt-2 h-5 w-5 shrink-0 text-slate-600" />
         <div className="min-w-0 text-right">
-          <div className="truncate text-[11px] uppercase tracking-wide text-rose-400">Boar Army</div>
-          <div className="truncate font-semibold text-white">{death.victimName}</div>
+          <div className="truncate text-xs text-slate-500">Boar Army</div>
+          <div className="truncate font-semibold text-slate-100">{death.victimName}</div>
           <div className="text-[11px] text-slate-500">IP {death.victimIp}</div>
         </div>
       </div>
@@ -182,7 +182,7 @@ function DeathCardView({
         <div className="text-center font-mono text-[11px] leading-tight text-slate-400">
           <div>{utc(death.timestamp)}</div>
           <button
-            className="inline-flex items-center gap-1 hover:text-white"
+            className="inline-flex items-center gap-1 hover:text-slate-100"
             onClick={() => {
               void navigator.clipboard?.writeText(String(death.eventId));
               toast.ok(tr('事件号已复制'));
@@ -212,7 +212,7 @@ function DeathCardView({
             <FileText className="h-3.5 w-3.5" />{' '}{tr('申请补装')}</button>
         )}
       </div>
-      {death.canClaim && <div className="mt-1 text-right text-[10px] text-amber-400/80">{remaining(death.deadline)}</div>}
+      {death.canClaim && <div className="mt-1 text-right text-[11px] text-amber-400/80">{remaining(death.deadline)}</div>}
     </div>
   );
 }
@@ -297,7 +297,7 @@ function ClaimModal({ death, onClose, onDone }: { death: DeathCard; onClose: () 
                     mode === m ? 'border-boar-500 bg-boar-500/10' : 'border-white/[0.12] hover:border-white/20'
                   )}
                 >
-                  <div className="text-sm font-semibold text-white">{MODE_LABELS[m]}</div>
+                  <div className="text-sm font-semibold text-slate-100">{MODE_LABELS[m]}</div>
                   <div className="mt-0.5 text-xs text-slate-400">
                     {m === 'items' ? (itemsOn ? tr('管理员打包装备放进你的箱子') : tr('暂未开放')) : tr('按估价 × {0}% 记BA币', me.settings.pointsRate)}
                   </div>
@@ -317,11 +317,11 @@ function ClaimModal({ death, onClose, onDone }: { death: DeathCard; onClose: () 
           </div>
           <div>
             <div className="label">{tr('备注（可选）')}</div>
-            <textarea className="input min-h-[70px]" maxLength={200} placeholder={tr('如：12utc CTA')} value={note} onChange={e => setNote(e.target.value)} />
+            <textarea className="input min-h-[72px]" maxLength={200} placeholder={tr('如：12utc CTA')} value={note} onChange={e => setNote(e.target.value)} />
           </div>
         </div>
 
-        <div className="rounded-lg border border-white/[0.08] bg-black/20 p-3">
+        <div className="rounded-lg border border-white/[0.08] bg-ink-950/40 p-3">
           <div className="label">{tr('补装部位 · 预估')}</div>
           {estError && <div className="text-sm text-rose-300">{estError}</div>}
           {!estimate && !estError && <Loading text={tr('正在估价…')} />}

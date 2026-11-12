@@ -209,7 +209,7 @@ function ItemsRow({ items, labels, size = 36 }: { items: AuctionItem[]; labels: 
       {items.map(i => (
         <div key={`${i.itemId}-${i.quality}`} className="relative" title={`${labels[i.itemId] ?? i.itemId} · ${QUALITY_LABELS[i.quality]}`}>
           <ItemIcon itemId={i.itemId} quality={i.quality} size={size} />
-          {i.count > 1 && <span className="absolute bottom-0 right-0 rounded bg-black/70 px-1 font-mono text-[10px] text-white">×{i.count}</span>}
+          {i.count > 1 && <span className="absolute bottom-0 right-0 rounded bg-black/70 px-1 font-mono text-[11px] text-slate-100">×{i.count}</span>}
         </div>
       ))}
     </div>
@@ -223,7 +223,7 @@ function AuctionCard({ auction: a, labels, now, meId, onOpen }: { auction: Aucti
     <button className="card flex flex-col gap-2 p-4 text-left transition-colors hover:border-boar-500/50" onClick={onOpen}>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold text-white">{a.title}</div>
+          <div className="truncate font-semibold text-slate-100">{a.title}</div>
           <div className="text-[11px] text-slate-500">
             {MODE[a.mode]} · {unitLabel(a)} · {a.seller.name}
             {a.proceedsTo === 'guild' && ` · ${tr('收入归公会')}`}
@@ -236,7 +236,7 @@ function AuctionCard({ auction: a, labels, now, meId, onOpen }: { auction: Aucti
         <div className="relative w-fit">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={a.images[0]} alt={tr('截图')} className="h-20 max-w-full rounded border border-white/[0.12] object-cover" />
-          {a.images.length > 1 && <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 font-mono text-[10px] text-white">+{a.images.length - 1}</span>}
+          {a.images.length > 1 && <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 font-mono text-[11px] text-slate-100">+{a.images.length - 1}</span>}
         </div>
       )}
       <div className="mt-auto flex items-end justify-between gap-2 pt-1">
@@ -484,7 +484,7 @@ function DetailModal({ id, balance, antiSnipeMinutes, onClose, onChanged }: { id
                   <tbody>
                     {a.bids.map((b, i) => (
                       <tr key={i} className={clsx(b.mine && 'bg-boar-500/[0.06]')}>
-                        <td className={clsx(i === 0 && 'font-semibold text-white')}>{b.name}</td>
+                        <td className={clsx(i === 0 && 'font-semibold text-slate-100')}>{b.name}</td>
                         <td className="text-right font-mono text-boar-400">{silver(b.amount)}</td>
                         <td className="whitespace-nowrap text-right font-mono text-xs text-slate-500">{utc(b.at)}</td>
                       </tr>
@@ -505,7 +505,7 @@ function Info({ label, value, hint }: { label: string; value: string; hint?: str
   return (
     <div className="rounded-lg border border-white/[0.08] bg-white/[0.03] p-3">
       <div className="text-[11px] text-slate-500">{label}</div>
-      <div className="font-mono text-lg font-semibold text-white">{value}</div>
+      <div className="font-mono text-lg font-semibold text-slate-100">{value}</div>
       {hint && <div className="truncate text-[11px] text-slate-400">{hint}</div>}
     </div>
   );
@@ -735,7 +735,7 @@ function CreateModal({ isAdmin, onClose, onDone }: { isAdmin: boolean; onClose: 
           ))}
         </div>
         <Field label={tr('说明（选填）')}>
-          <textarea className="input min-h-[70px]" maxLength={1000} value={description} onChange={e => setDescription(e.target.value)} />
+          <textarea className="input min-h-[72px]" maxLength={1000} value={description} onChange={e => setDescription(e.target.value)} />
         </Field>
         <div>
           <div className="label mb-1">
@@ -747,7 +747,7 @@ function CreateModal({ isAdmin, onClose, onDone }: { isAdmin: boolean; onClose: 
                 <div key={f.url} className="relative">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={f.url} alt={tr('截图预览')} className="h-24 rounded border border-white/[0.12]" />
-                  <button type="button" className="absolute right-1 top-1 rounded bg-black/70 p-0.5 text-white hover:text-rose-300" onClick={() => removeFile(f.url)} aria-label={tr('移除')}>
+                  <button type="button" className="absolute right-1 top-1 rounded bg-black/70 p-0.5 text-slate-100 hover:text-rose-300" onClick={() => removeFile(f.url)} aria-label={tr('移除')}>
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
@@ -755,7 +755,7 @@ function CreateModal({ isAdmin, onClose, onDone }: { isAdmin: boolean; onClose: 
             </div>
           )}
           {files.length < MAX_IMAGES && (
-            <label className="flex min-h-[90px] cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-white/20 p-3 text-sm text-slate-400 hover:border-boar-500">
+            <label className="flex min-h-[88px] cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-white/20 p-3 text-sm text-slate-400 hover:border-boar-500">
               <ImagePlus className="h-5 w-5" /> {tr('点击上传，或直接 Ctrl+V 粘贴截图')}
               <input
                 type="file"
@@ -793,7 +793,7 @@ function Choice<T extends string>({ value, onChange, options, size }: { value: T
         <button
           key={o.value}
           type="button"
-          className={clsx('flex-1 rounded-md', size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-3 py-1.5 text-sm', value === o.value ? 'bg-boar-500 text-ink-950' : 'text-slate-300 hover:bg-white/[0.07]')}
+          className={clsx('flex-1 rounded-md', size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-3 py-1.5 text-sm', value === o.value ? 'bg-boar-500 text-onaccent' : 'text-slate-300 hover:bg-white/[0.07]')}
           onClick={() => onChange(o.value)}
         >
           {o.label}

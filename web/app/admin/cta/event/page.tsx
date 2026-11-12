@@ -184,9 +184,9 @@ function AwardModal({ board, check, onClose, onDone }: { board: AdminBoard; chec
             >
               <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate text-sm font-medium text-white">{p.name}</span>
+                  <span className="truncate text-sm font-medium text-slate-100">{p.name}</span>
                   {p.bs.map(g => (
-                    <span key={g} className="chip shrink-0 bg-white/[0.08] !px-1.5 !py-0 text-[10px] text-slate-400">{bsLabel(g)}</span>
+                    <span key={g} className="chip shrink-0 bg-white/[0.08] !px-1.5 !py-0 text-[11px] text-slate-400">{bsLabel(g)}</span>
                   ))}
                 </div>
                 <div className="text-[11px] text-slate-500">
@@ -216,7 +216,7 @@ function AwardModal({ board, check, onClose, onDone }: { board: AdminBoard; chec
                     onClick={() => setState({ ...state, [p.memberId]: option })}
                     className={clsx(
                       'rounded-md px-2 py-0.5 text-xs font-medium',
-                      value === option ? (option === 'present' ? 'bg-emerald-500/25 text-emerald-200' : option === 'absent' ? 'bg-rose-500/25 text-rose-200' : 'bg-white/[0.14] text-white') : 'text-slate-400 hover:text-white'
+                      value === option ? (option === 'present' ? 'bg-emerald-500/25 text-emerald-200' : option === 'absent' ? 'bg-rose-500/25 text-rose-200' : 'bg-white/[0.14] text-slate-100') : 'text-slate-400 hover:text-slate-100'
                     )}
                   >
                     {option === 'present' ? tr('到了') : option === 'absent' ? tr('没来') : tr('不发不扣')}
@@ -323,7 +323,7 @@ function AwardEditModal({ board, onClose, onDone }: { board: AdminBoard; onClose
               <div key={p.memberId} className={clsx('rounded-lg border px-2.5 py-1.5', value === 'absent' ? 'border-rose-400/40 bg-rose-500/[0.08]' : value === 'skip' ? 'border-white/[0.06]' : 'border-white/[0.08] bg-white/[0.03]')}>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium text-white">{p.name}</div>
+                    <div className="truncate text-sm font-medium text-slate-100">{p.name}</div>
                     <div className="text-[11px] text-slate-500">
                       {p.where}
                       {role && ` · ${roleLabel(role)}`}
@@ -346,7 +346,7 @@ function AwardEditModal({ board, onClose, onDone }: { board: AdminBoard; onClose
                         onClick={() => void setState(p, option, role)}
                         className={clsx(
                           'rounded-md px-2 py-0.5 text-xs font-medium disabled:cursor-default',
-                          value === option ? (option === 'present' ? 'bg-emerald-500/25 text-emerald-200' : option === 'absent' ? 'bg-rose-500/25 text-rose-200' : 'bg-white/[0.14] text-white') : 'text-slate-400 hover:text-white disabled:opacity-40 disabled:hover:text-slate-400'
+                          value === option ? (option === 'present' ? 'bg-emerald-500/25 text-emerald-200' : option === 'absent' ? 'bg-rose-500/25 text-rose-200' : 'bg-white/[0.14] text-slate-100') : 'text-slate-400 hover:text-slate-100 disabled:opacity-40 disabled:hover:text-slate-400'
                         )}
                       >
                         {busy === p.memberId && option !== value ? <Spinner /> : option === 'present' ? tr('到了') : option === 'absent' ? tr('没来') : tr('不发不扣')}
@@ -393,11 +393,12 @@ function InfoModal({ board, onClose, onSaved }: { board: AdminBoard; onClose: ()
   const [caller, setCaller] = useState(board.event.caller ?? '');
   const [massLocation, setMassLocation] = useState(board.event.massLocation ?? '');
   const [sets, setSets] = useState(board.event.sets ?? '');
+  const [countsForRate, setCountsForRate] = useState(board.event.countsForRate === true);
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      await put(`/admin/cta/events/${board.event.id}`, { title, startTime: toIso(startTime), closeAt: toIso(closeAt) || null, note, teamNames, caller, massLocation, sets });
+      await put(`/admin/cta/events/${board.event.id}`, { title, startTime: toIso(startTime), closeAt: toIso(closeAt) || null, note, teamNames, caller, massLocation, sets, countsForRate });
       onSaved();
       onClose();
     } catch (e) {
@@ -432,8 +433,13 @@ function InfoModal({ board, onClose, onSaved }: { board: AdminBoard; onClose: ()
           </Field>
         </div>
         <Field label={tr('全员说明（可空）')}>
-          <textarea className="input min-h-[70px]" maxLength={300} value={note} onChange={e => setNote(e.target.value)} />
+          <textarea className="input min-h-[72px]" maxLength={300} value={note} onChange={e => setNote(e.target.value)} />
         </Field>
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-200">
+          <input type="checkbox" className="accent-boar-500" checked={countsForRate} onChange={e => setCountsForRate(e.target.checked)} />
+          {tr('计入出勤率')}
+          <span className="text-xs text-slate-500">{tr('只有勾了的场次进出勤率统计；出勤分数不受影响')}</span>
+        </label>
         <div>
           <span className="label">{tr('队名（空着 = 一队 / Party 1 / 1파티）')}</span>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -737,7 +743,7 @@ function EventInner() {
       <div>
         <PageHeader
           title={tr('改阵容：{0}', ev.title)}
-          subtitle={tr('删掉的位置上如果有人，会移到「待安排」。')}
+          subtitle={tr('删掉的位置上如果有人，会移到「待安排」')}
           actions={
             <>
               <button className="btn-ghost" onClick={() => setSlotsDraft(null)}>{tr('取消')}</button>
@@ -775,7 +781,7 @@ function EventInner() {
   return (
     <div>
       <div className="mb-3">
-        <Link href="/admin/cta" className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-white">
+        <Link href="/admin/cta" className="inline-flex items-center gap-1 text-sm text-slate-400 hover:text-slate-100">
           <ArrowLeft className="h-4 w-4" /> {tr('CTA 报名')}
         </Link>
       </div>
@@ -784,6 +790,16 @@ function EventInner() {
         subtitle={
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className={clsx('chip', STATUS_TONE[ev.status])}>{statusLabel(ev.status)}</span>
+            {/* 计入出勤率：随时能切（结束后也行），只影响出勤率，不影响出勤分数 */}
+            <button
+              type="button"
+              disabled={busy}
+              title={tr('点一下切换：只有勾了的场次进出勤率统计；出勤分数不受影响')}
+              className={clsx('chip', ev.countsForRate ? 'bg-boar-500/25 text-boar-100' : 'border border-white/10 text-slate-400 hover:text-slate-200')}
+              onClick={() => run(() => put(`/admin/cta/events/${ev.id}`, { countsForRate: !ev.countsForRate }), ev.countsForRate ? tr('已改为不计入出勤率') : tr('已计入出勤率'))}
+            >
+              {ev.countsForRate ? tr('计入出勤率') : tr('不计入出勤率')}
+            </button>
             <span>{tr('开打 {0}', utc(ev.startTime))}</span>
             {ev.closeAt && <span>{tr('截止 {0}', utc(ev.closeAt))}</span>}
             <span>{tr('已报名 {0} / {1}', filled, board.slots.length)}</span>
@@ -880,7 +896,7 @@ function EventInner() {
       />
 
       {picking && (
-        <div className="glass-strong sticky top-16 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border-emerald-400/50 px-3 py-2 text-sm lg:top-2">
+        <div className="glass-strong sticky top-16 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border-emerald-400/50 px-3 py-2 text-sm lg:top-14">
           <span className="text-emerald-200">{tr('点表里的人选要固定的 ID（已选 {0} / {1}）', seated.filter(p => picking.has(p.memberId)).length, seated.length)}</span>
           <button className="btn-ghost btn-sm" onClick={() => setPicking(new Set(seated.map(p => p.memberId)))}>{tr('全选')}</button>
           <button className="btn-ghost btn-sm" onClick={() => setPicking(new Set())}>{tr('全不选')}</button>
@@ -892,7 +908,7 @@ function EventInner() {
       )}
 
       {moving && (
-        <div className="glass-strong sticky top-16 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border-sky-400/50 px-3 py-2 text-sm lg:top-2">
+        <div className="glass-strong sticky top-16 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border-sky-400/50 px-3 py-2 text-sm lg:top-14">
           <span className="text-sky-200">{tr('移动 {0}：点目标位置（有人就交换）', moving.name)}</span>
           <button className="btn-ghost btn-sm" onClick={() => void assign(moving.memberId, null, moving.characterId, true).then(() => setMoving(null))}>{tr('移到待定')}</button>
           <button className="btn-ghost btn-sm" onClick={() => void assign(moving.memberId, null, moving.characterId).then(() => setMoving(null))}>{tr('移到待安排')}</button>
@@ -905,14 +921,14 @@ function EventInner() {
         <RoleCounts board={board} />
         {bsGroups.length > 0 && (
           <section className="glass rounded-[14px] px-3.5 py-2.5">
-            <div className="mb-1.5 text-[10.5px] font-medium uppercase tracking-wider text-slate-500">{tr('BS 报名')}</div>
+            <div className="mb-1.5 text-xs font-medium text-slate-500">{tr('BS 报名')}</div>
             <div className="grid gap-1.5">
               {bsGroups.map(group => {
                 const inGroup = board.slots.filter(s => s.bsGroup === group);
                 const link = board.bsLinks.find(l => l.group === group);
                 return (
                   <div key={group} className="flex flex-wrap items-center gap-2 text-[13px]">
-                    <span className="font-semibold text-white">{bsLabel(group)}</span>
+                    <span className="font-semibold text-slate-100">{bsLabel(group)}</span>
                     <span className="text-slate-300">{tr('这一场 {0} 人', inGroup.filter(s => s.taken).length)}</span>
                     <span className="text-xs text-slate-500">{tr('{0} 个位置', inGroup.length)}</span>
                     {link && ev.status !== 'draft' && ev.status !== 'cancelled' && (
@@ -998,7 +1014,7 @@ function EventInner() {
       </div>
 
       <section className="card mt-6 p-4">
-        <h2 className="mb-2 text-sm font-semibold text-white">{tr('报名流水')}</h2>
+        <h2 className="mb-2 text-sm font-semibold text-slate-100">{tr('报名流水')}</h2>
         {board.activity.length === 0 && <div className="text-sm text-slate-500">{tr('还没有人报名')}</div>}
         <ul className="grid max-h-[360px] gap-1 overflow-y-auto text-[13px]">
           {board.activity.map(a => (
@@ -1016,7 +1032,7 @@ function EventInner() {
           <div className="flex items-center gap-3">
             <SlotIcon slot={slotMenu} size={56} />
             <div className="min-w-0">
-              <div className="font-semibold text-white">{slotTitle(slotMenu)}</div>
+              <div className="font-semibold text-slate-100">{slotTitle(slotMenu)}</div>
               <PersonChip person={slotMenu.taken} />
             </div>
           </div>
@@ -1029,7 +1045,7 @@ function EventInner() {
                   return (
                     <button
                       key={w.id}
-                      className={clsx('flex items-center gap-1.5 rounded-lg border px-2 py-1 text-sm', on ? 'border-boar-400/80 bg-boar-500/[0.12] text-white' : 'border-white/[0.1] text-slate-300 hover:bg-white/[0.07]')}
+                      className={clsx('flex items-center gap-1.5 rounded-lg border px-2 py-1 text-sm', on ? 'border-boar-400/80 bg-boar-500/[0.12] text-slate-100' : 'border-white/[0.1] text-slate-300 hover:bg-white/[0.07]')}
                       onClick={() => !on && void assign(slotMenu.taken!.memberId!, slotMenu.id, undefined, undefined, w.id).then(() => setSlotMenu(null))}
                     >
                       <SlotIcon slot={{ weaponId: w.id, role: slotMenu.role }} size={24} /> {w.name}

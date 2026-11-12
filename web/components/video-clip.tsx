@@ -228,7 +228,7 @@ export function VideoClipInput({ onChange }: { onChange: (clip: Blob | null) => 
 
   const length = end - start;
   return (
-    <div className="space-y-2 rounded-lg border border-white/[0.1] bg-black/20 p-3">
+    <div className="space-y-2 rounded-lg border border-white/[0.1] bg-ink-950/40 p-3">
       <div className="flex items-center gap-2 text-xs text-slate-400">
         <Film className="h-4 w-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{file.name}</span>
@@ -322,7 +322,7 @@ function ClipRange({ label, value, max, disabled, onChange, onHere }: { label: s
       <span className="w-8 shrink-0">{label}</span>
       <input type="range" className="min-w-0 flex-1 accent-boar-500" min={0} max={max} step={0.1} value={value} disabled={disabled} onChange={e => onChange(Number(e.target.value))} />
       <span className="w-12 shrink-0 text-right font-mono text-slate-300">{fmt(value)}</span>
-      <button type="button" className="shrink-0 rounded border border-white/[0.12] px-1.5 py-0.5 text-[11px] hover:border-boar-500 hover:text-white" disabled={disabled} onClick={onHere}>
+      <button type="button" className="shrink-0 rounded border border-white/[0.12] px-1.5 py-0.5 text-[11px] hover:border-boar-500 hover:text-slate-100" disabled={disabled} onClick={onHere}>
         {tr('设为当前')}
       </button>
     </div>

@@ -137,7 +137,7 @@ export function OcbForm() {
                 onClick={() => setMode(m)}
                 disabled={m === 'items' && !itemsOn}
                 title={m === 'items' && !itemsOn ? tr('暂未开放') : undefined}
-                className={clsx('rounded-lg border p-2 text-sm disabled:cursor-not-allowed disabled:opacity-40', mode === m ? 'border-boar-500 bg-boar-500/10 text-white' : 'border-white/[0.12] text-slate-300')}
+                className={clsx('rounded-lg border p-2 text-sm disabled:cursor-not-allowed disabled:opacity-40', mode === m ? 'border-boar-500 bg-boar-500/10 text-slate-100' : 'border-white/[0.12] text-slate-300')}
               >
                 {MODE_LABELS[m]}
                 {m === 'items' && !itemsOn && <span className="ml-1 text-[11px] text-slate-500">{tr('（暂未开放）')}</span>}

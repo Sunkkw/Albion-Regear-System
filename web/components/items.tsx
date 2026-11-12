@@ -13,11 +13,11 @@ export function tierOf(itemId: string): string {
 }
 
 const QUALITY_RING: Record<number, string> = {
-  1: 'ring-white/20',
-  2: 'ring-slate-300/70',
-  3: 'ring-sky-400/80',
-  4: 'ring-violet-400/80',
-  5: 'ring-amber-400/90',
+  1: 'ring-white/[0.08]',
+  2: 'ring-slate-400/40',
+  3: 'ring-sky-400/50',
+  4: 'ring-violet-400/55',
+  5: 'ring-amber-400/60',
 };
 
 export function ItemIcon({
@@ -47,11 +47,11 @@ export function ItemIcon({
   return (
     <div
       className={clsx(
-        'relative shrink-0 overflow-hidden rounded-md bg-black/25',
+        'relative shrink-0 overflow-hidden rounded-md bg-ink-800',
         under
-          ? 'ring-2 ring-rose-500 shadow-[0_0_0_1px_rgba(244,63,94,0.5),0_0_10px_rgba(244,63,94,0.45)]'
+          ? 'ring-[1.5px] ring-[#e07a6e]'
           : over
-            ? 'ring-2 ring-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.4)]'
+            ? 'ring-[1.5px] ring-[#d6a85a]'
             : ['ring-1', QUALITY_RING[quality] ?? 'ring-white/20'],
         dim && 'opacity-30 grayscale',
         className
@@ -68,7 +68,7 @@ export function ItemIcon({
         // 没图（自定义物品没传图片等）：不显示破图标
         onError={e => (e.currentTarget.style.visibility = 'hidden')}
       />
-      {tierOf(itemId) && <span className="absolute bottom-0 right-0 rounded-tl bg-black/70 px-1 font-mono text-[9px] font-bold leading-tight text-slate-100">{tierOf(itemId)}</span>}
+      {tierOf(itemId) && <span className="absolute bottom-0.5 right-0.5 rounded-[3px] bg-ink-950/85 px-[3px] py-px font-mono text-[11px] leading-none text-slate-100">{tierOf(itemId)}</span>}
     </div>
   );
 }
@@ -113,7 +113,7 @@ export function LoadoutGrid({
         const item = equip[slot];
         const noRegear = regearSlots ? !regearSlots.includes(slot) || excludedSlots?.includes(slot) : false;
         if (!item) {
-          return <div key={i} className="rounded-md bg-black/20 ring-1 ring-white/[0.06]" style={{ width: size, height: size }} title={SLOT_LABELS[slot]} />;
+          return <div key={i} className="rounded-md bg-ink-950/40 ring-1 ring-white/[0.06]" style={{ width: size, height: size }} title={SLOT_LABELS[slot]} />;
         }
         return (
           <div key={i} className="relative" style={{ width: size, height: size }}>
@@ -128,7 +128,7 @@ export function LoadoutGrid({
               className={clsx(highlightSlots?.includes(slot) && '!ring-2 !ring-amber-400')}
             />
             {noRegear && regearSlots?.includes(slot) && (
-              <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-center text-[8px] font-bold leading-tight text-rose-300">
+              <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-center text-[10px] font-semibold leading-tight text-rose-300">
                 NO
                 <br />
                 REGEAR
@@ -161,7 +161,7 @@ export function ItemLine({
   return (
     <div className={clsx('flex items-center gap-3 rounded-lg border border-white/[0.08] bg-white/[0.04] p-2', dim && 'opacity-50')}>
       <ItemIcon itemId={itemId} quality={quality} size={40} title={label} />
-      {count !== undefined && <span className="font-mono text-sm font-bold text-boar-400">×{count}</span>}
+      {count !== undefined && <span className="font-mono text-sm font-semibold text-boar-400">×{count}</span>}
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium text-slate-100">{label ?? itemId}</div>
         {sub && <div className="truncate text-xs text-slate-400">{sub}</div>}

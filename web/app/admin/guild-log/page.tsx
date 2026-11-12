@@ -78,11 +78,11 @@ export default function GuildLogPage() {
 
   return (
     <>
-      <PageHeader title={tr('进出公会记录')} subtitle={tr('每次同步公会名单时对比出来的：谁进会、离会、在自家公会之间转会。')} />
+      <PageHeader title={tr('进出公会记录')} subtitle={tr('每次同步公会名单时对比出来的：谁进会、离会、在自家公会之间转会')} />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <span className="text-xs text-slate-500">{tr('公会')}</span>
         <button
-          className={clsx('chip', picked.length === 0 ? 'bg-boar-500 text-ink-950' : 'bg-white/[0.06] text-slate-300 hover:text-white')}
+          className={clsx('chip', picked.length === 0 ? 'bg-boar-500 text-onaccent' : 'bg-white/[0.06] text-slate-300 hover:text-slate-100')}
           onClick={() => {
             setPicked([]);
             try {
@@ -98,7 +98,7 @@ export default function GuildLogPage() {
           <button
             key={g.id}
             aria-pressed={picked.includes(g.id)}
-            className={clsx('chip', picked.includes(g.id) ? 'bg-boar-500 text-ink-950' : 'bg-white/[0.06] text-slate-300 hover:text-white')}
+            className={clsx('chip', picked.includes(g.id) ? 'bg-boar-500 text-onaccent' : 'bg-white/[0.06] text-slate-300 hover:text-slate-100')}
             onClick={() => toggle(g.id)}
           >
             {g.name}
@@ -144,7 +144,7 @@ export default function GuildLogPage() {
                 <tr key={e.id} className="border-t border-white/[0.06]">
                   <td className="whitespace-nowrap px-4 py-2 font-mono text-xs text-slate-400">{utc(e.at)}</td>
                   <td className="px-4 py-2">
-                    <span className="text-white">{e.name}</span>
+                    <span className="text-slate-100">{e.name}</span>
                     {e.memberName && e.memberName !== e.name && <span className="ml-2 text-xs text-slate-500">{e.memberName}</span>}
                   </td>
                   <td className="px-4 py-2">

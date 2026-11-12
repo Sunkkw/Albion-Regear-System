@@ -46,7 +46,7 @@ export default function MyClaimsPage() {
         {data?.claims.map(claim => (
           <div key={claim.id} className="card p-4">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-white">{claim.characterName}</span>
+              <span className="font-semibold text-slate-100">{claim.characterName}</span>
               <RoleBadge role={claim.role} />
               <span className="chip bg-white/[0.08] text-slate-300">{MODE_LABELS[claim.mode]}</span>
               {claim.source === 'ocb' && <span className="chip bg-orange-500/15 text-orange-300">OCB</span>}
@@ -74,7 +74,7 @@ export default function MyClaimsPage() {
                     <div>{tr('已驳回{0}：{1}', claim.reviewedBy ? tr('（{0}）', claim.reviewedBy) : '', claim.rejectReason)}</div>
                     {claim.resubmitUntil && new Date(claim.resubmitUntil).getTime() > Date.now() ? (
                       <div className="mt-1 text-xs text-rose-200/80">
-                        {tr('改好后可以到')}{' '}<Link href="/deaths" className="underline hover:text-white">{tr('我的死亡')}</Link>{' '}{tr('重新申请（{0} 前）', utc(claim.resubmitUntil))}
+                        {tr('改好后可以到')}{' '}<Link href="/deaths" className="underline hover:text-slate-100">{tr('我的死亡')}</Link>{' '}{tr('重新申请（{0} 前）', utc(claim.resubmitUntil))}
                       </div>
                     ) : claim.source === 'death' && claim.noResubmit ? (
                       <div className="mt-1 text-xs text-rose-200/80">{tr('不能重新申请')}</div>

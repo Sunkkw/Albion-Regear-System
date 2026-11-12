@@ -11,9 +11,15 @@ import { tr } from '@/lib/i18n';
  * 规则：一张图只有一个纵轴；两个以上系列一定有图例；鼠标指上去出提示；每张图都能切成表格。
  */
 /** 深色背景上验证过的分类色，按这个顺序用（相邻两色色盲也分得开）；最多 6 个系列，再多就合并成「其他」 */
-export const SERIES_COLORS = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#9085e9'] as const;
-const GRID = 'rgba(255,255,255,0.07)';
-const AXIS_TEXT = '#8a94ab';
+// 第一条系列用野猪琥珀（要看的那条），其余是收敛过的类别色
+export const SERIES_COLORS = ['#e0a33a', '#7aa3c8', '#7fb88f', '#b98ad0', '#d98270', '#a9a7a1'] as const;
+// 网格、坐标字、描边都走主题变量（亮色 / 深色自动换）；SVG 属性不认 var()，所以这几处用 style
+const GRID = 'rgb(var(--c-white) / 0.07)';
+const AXIS_TEXT = 'rgb(var(--c-slate-500))';
+const BASELINE = 'rgb(var(--c-white) / 0.18)';
+const CURSOR = 'rgb(var(--c-white) / 0.25)';
+const DOT_RING = 'rgb(var(--c-ink-850))';
+const LABEL_TEXT = 'rgb(var(--c-slate-200))';
 
 export interface Series {
   label: string;
@@ -88,12 +94,12 @@ function Legend({ series }: { series: Series[] }) {
 function Tooltip({ x, width, title, rows, format, extra }: { x: number; width: number; title: string; rows: Array<{ label: string; value: number; color: string }>; format: (n: number) => string; extra?: Array<{ label: string; value: string }> }) {
   const left = Math.min(Math.max(x + 12, 0), Math.max(width - 170, 0));
   return (
-    <div className="glass-strong pointer-events-none absolute top-0 z-10 min-w-[150px] rounded-lg px-3 py-2 text-xs shadow-lg" style={{ left }}>
+    <div className="glass-strong pointer-events-none absolute top-0 z-10 min-w-[152px] rounded-lg px-3 py-2 text-xs shadow-lg" style={{ left }}>
       <div className="mb-1 text-slate-400">{title}</div>
       {rows.map(r => (
         <div key={r.label} className="flex items-center gap-2">
           <span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: r.color }} />
-          <span className="font-semibold text-white">{format(r.value)}</span>
+          <span className="font-semibold text-slate-100">{format(r.value)}</span>
           <span className="text-slate-400">{r.label}</span>
         </div>
       ))}
@@ -136,8 +142,8 @@ export function WeekBars({ buckets: weeks, unit, series, stacked, format = Strin
           <svg width={width} height={height} role="img" aria-label={series.map(s => s.label).join(' / ')}>
             {ticks.map(t => (
               <g key={t}>
-                <line x1={PAD.left} x2={width - PAD.right} y1={y(t)} y2={y(t)} stroke={t === 0 ? 'rgba(255,255,255,0.18)' : GRID} />
-                <text x={PAD.left - 6} y={y(t) + 3.5} textAnchor="end" fontSize={10.5} fill={AXIS_TEXT}>
+                <line x1={PAD.left} x2={width - PAD.right} y1={y(t)} y2={y(t)} style={{ stroke: t === 0 ? BASELINE : GRID }} />
+                <text x={PAD.left - 6} y={y(t) + 3.5} textAnchor="end" fontSize={10.5} style={{ fill: AXIS_TEXT }}>
                   {format(t)}
                 </text>
               </g>
@@ -167,7 +173,7 @@ export function WeekBars({ buckets: weeks, unit, series, stacked, format = Strin
                     return d ? <path key={m.i} d={d} fill={colors[m.i]} /> : null;
                   })}
                   {showLabel(w, weeks.length, plotW) && (
-                    <text x={PAD.left + band * w + band / 2} y={height - 6} textAnchor="middle" fontSize={10.5} fill={AXIS_TEXT}>
+                    <text x={PAD.left + band * w + band / 2} y={height - 6} textAnchor="middle" fontSize={10.5} style={{ fill: AXIS_TEXT }}>
                       {weekLabel(week)}
                     </text>
                   )}
@@ -232,30 +238,30 @@ export function WeekLine({ buckets: weeks, unit, series, format = String, height
           >
             {ticks.map(t => (
               <g key={t}>
-                <line x1={PAD.left} x2={PAD.left + plotW} y1={y(t)} y2={y(t)} stroke={GRID} />
-                <text x={PAD.left - 6} y={y(t) + 3.5} textAnchor="end" fontSize={10.5} fill={AXIS_TEXT}>
+                <line x1={PAD.left} x2={PAD.left + plotW} y1={y(t)} y2={y(t)} style={{ stroke: GRID }} />
+                <text x={PAD.left - 6} y={y(t) + 3.5} textAnchor="end" fontSize={10.5} style={{ fill: AXIS_TEXT }}>
                   {format(t)}
                 </text>
               </g>
             ))}
             {weeks.map((week, w) =>
               showLabel(w, weeks.length, plotW) ? (
-                <text key={week} x={x(w)} y={height - 6} textAnchor="middle" fontSize={10.5} fill={AXIS_TEXT}>
+                <text key={week} x={x(w)} y={height - 6} textAnchor="middle" fontSize={10.5} style={{ fill: AXIS_TEXT }}>
                   {weekLabel(week)}
                 </text>
               ) : null
             )}
-            {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={PAD.top + plotH} stroke="rgba(255,255,255,0.25)" />}
+            {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={PAD.top + plotH} style={{ stroke: CURSOR }} />}
             {series.map((s, i) => (
               <g key={s.label}>
                 <polyline points={s.values.map((v, w) => `${x(w)},${y(v)}`).join(' ')} fill="none" stroke={colors[i]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-                <circle cx={x(last)} cy={y(s.values[last])} r={4} fill={colors[i]} stroke="#0d111c" strokeWidth={2} />
+                <circle cx={x(last)} cy={y(s.values[last])} r={4} fill={colors[i]} style={{ stroke: DOT_RING }} strokeWidth={2} />
                 {endLabels && (
-                  <text x={x(last) + 8} y={y(s.values[last]) + 3.5} fontSize={11} fill="#dbe3f4">
+                  <text x={x(last) + 8} y={y(s.values[last]) + 3.5} fontSize={11} style={{ fill: LABEL_TEXT }}>
                     {format(s.values[last])}
                   </text>
                 )}
-                {hover !== null && <circle cx={x(hover)} cy={y(s.values[hover])} r={4} fill={colors[i]} stroke="#0d111c" strokeWidth={2} />}
+                {hover !== null && <circle cx={x(hover)} cy={y(s.values[hover])} r={4} fill={colors[i]} style={{ stroke: DOT_RING }} strokeWidth={2} />}
               </g>
             ))}
           </svg>
@@ -277,8 +283,8 @@ export function RankBars({ rows, format = String }: { rows: Array<{ key: string;
         <div key={r.key} className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)] items-center gap-3 text-sm sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
           <div className="min-w-0 truncate text-slate-200">{r.label}</div>
           <div className="flex min-w-0 items-center gap-2">
-            <div className="h-2.5 rounded-r-[4px]" style={{ width: `${Math.max((r.value / max) * 100, 1.5)}%`, maxWidth: 'calc(100% - 5rem)', background: SERIES_COLORS[0] }} />
-            <span className="shrink-0 text-xs font-semibold text-white">{format(r.value)}</span>
+            <div className="h-2.5 rounded-r-[4px]" style={{ width: `${Math.max((r.value / max) * 100, 1.5)}%`, maxWidth: 'calc(100% - 5rem)', background: 'rgb(var(--c-slate-600))' }} />
+            <span className="shrink-0 font-mono text-xs text-slate-100">{format(r.value)}</span>
             {r.hint && <span className="truncate text-xs text-slate-500">{r.hint}</span>}
           </div>
         </div>
@@ -294,7 +300,7 @@ export function ChartCard({ title, subtitle, children, table, className, actions
     <section className={clsx('card p-4', className)}>
       <div className="mb-3 flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-semibold text-white">{title}</h3>
+          <h3 className="text-sm font-medium text-slate-100">{title}</h3>
           {subtitle && <div className="mt-0.5 text-xs text-slate-500">{subtitle}</div>}
         </div>
         {actions}
@@ -307,7 +313,7 @@ export function ChartCard({ title, subtitle, children, table, className, actions
       {showTable && table ? (
         <div className="max-h-[260px] overflow-auto">
           <table className="w-full text-xs">
-            <thead className="sticky top-0 bg-[#0d111c] text-slate-400">
+            <thead className="sticky top-0 bg-ink-850 text-slate-500">
               <tr>
                 <th className="py-1 text-left font-medium">{table.unit === 'week' ? tr('周') : tr('日期')}</th>
                 {table.series.map(s => (
@@ -347,7 +353,7 @@ export function UnitToggle({ value, onChange }: { value: Unit; onChange: (unit: 
           key={u}
           onClick={() => onChange(u)}
           aria-pressed={value === u}
-          className={clsx('min-h-[28px] rounded-lg px-3 text-xs font-medium transition-colors duration-150', value === u ? 'bg-boar-500 text-ink-950' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white')}
+          className={clsx('min-h-[28px] rounded-lg px-3 text-xs font-medium transition-colors duration-150', value === u ? 'bg-ink-600 text-slate-100 shadow-[inset_0_0_0_1px_rgb(var(--c-white)/0.08)]' : 'text-slate-400 hover:text-slate-100')}
         >
           {u === 'day' ? tr('按天') : tr('按周')}
         </button>

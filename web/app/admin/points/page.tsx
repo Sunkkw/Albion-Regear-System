@@ -280,7 +280,7 @@ export default function AdminPointsPage() {
                         />
                       </td>
                       <td>
-                        <button className="font-medium text-white hover:text-boar-400" onClick={() => setSelected({ id: b.memberId, name: b.memberName })}>
+                        <button className="font-medium text-slate-100 hover:text-boar-400" onClick={() => setSelected({ id: b.memberId, name: b.memberName })}>
                           {b.memberName}
                         </button>
                         {!b.isMember && <span className="chip ml-1 bg-slate-500/20 text-slate-400">{tr('已不在服务器')}</span>}
@@ -446,7 +446,7 @@ function LedgerTab({ guild, onOpenMember, onChanged }: { guild: string; onOpenMe
                 <tr key={e.id} className={clsx(e.reversedBy && 'opacity-60')}>
                   <td className="whitespace-nowrap font-mono text-xs text-slate-400">{utc(e.createdAt)}</td>
                   <td>
-                    <button className="text-white hover:text-boar-400" onClick={() => onOpenMember({ id: e.memberId, name: e.memberName })}>
+                    <button className="text-slate-100 hover:text-boar-400" onClick={() => onOpenMember({ id: e.memberId, name: e.memberName })}>
                       {e.memberName}
                     </button>
                   </td>
@@ -663,7 +663,7 @@ function MemberPicker({ onPick }: { onPick: (m: { id: string; name: string }) =>
           const name = (m.characters.find(c => c.inGuild) ?? m.characters[0])?.name ?? m.displayName;
           return (
             <button key={m.id} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-white/[0.05]" onClick={() => onPick({ id: m.id, name })}>
-              <span className="text-white">{name}</span>
+              <span className="text-slate-100">{name}</span>
               <span className="text-xs text-slate-500">{[m.displayName, ...m.characters.map(c => c.name).filter(c => c !== name)].filter(n => n !== name).join(', ')}</span>
             </button>
           );

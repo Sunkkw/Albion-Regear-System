@@ -95,7 +95,7 @@ export function ItemPicker({ slot, onPick, placeholder }: { slot?: string; onPic
         {!noEnchant && <FilterGroup label={tr('附魔')} value={enchant} options={[0, 1, 2, 3, 4].map(e => [e, `.${e}`] as [number, string])} onChange={setEnchant} />}
         {loading && <Spinner />}
       </div>
-      <div className="mt-2 grid max-h-72 grid-cols-[repeat(auto-fill,minmax(64px,1fr))] gap-1.5 overflow-y-auto rounded-lg border border-white/[0.08] bg-black/25 p-1.5">
+      <div className="mt-2 grid max-h-72 grid-cols-[repeat(auto-fill,minmax(64px,1fr))] gap-1.5 overflow-y-auto rounded-lg border border-white/[0.08] bg-ink-950/40 p-1.5">
         {results.map(item => (
           <button
             key={item.itemId}
@@ -108,7 +108,7 @@ export function ItemPicker({ slot, onPick, placeholder }: { slot?: string; onPic
             }}
           >
             <ItemIcon itemId={idFor(item)} size={48} title="" />
-            <span className="line-clamp-2 text-[10.5px] leading-tight text-slate-300 group-hover:text-white">{catalogName(item)}</span>
+            <span className="line-clamp-2 text-xs leading-tight text-slate-300 group-hover:text-slate-100">{catalogName(item)}</span>
           </button>
         ))}
         {!loading && results.length === 0 && <div className="col-span-full px-2 py-6 text-center text-sm text-slate-500">{tr('没找到')}</div>}

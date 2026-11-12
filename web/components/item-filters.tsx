@@ -47,7 +47,7 @@ export const ITEM_KINDS: Record<string, Array<[string, string]>> = {
 /** 坐骑没有附魔 */
 export const NO_ENCHANT = new Set(['Mount']);
 
-export const filterChip = (on: boolean) => clsx('rounded-md px-2 py-1 text-xs font-medium', on ? 'bg-white/[0.14] text-white' : 'text-slate-400 hover:text-white');
+export const filterChip = (on: boolean) => clsx('rounded-md px-2 py-1 text-xs font-medium', on ? 'bg-white/[0.14] text-slate-100' : 'text-slate-400 hover:text-slate-100');
 
 /** 一组筛选按钮：左边小标题，右边一排可选值（'' = 全部） */
 export function FilterGroup<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: Array<[T, string]>; onChange: (value: T) => void }) {

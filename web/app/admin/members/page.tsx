@@ -119,7 +119,7 @@ export default function MembersPage() {
               {rows.map(m => (
                 <tr key={m.id}>
                   <td>
-                    <div className="font-medium text-white">
+                    <div className="font-medium text-slate-100">
                       {(m.characters.find(c => c.inGuild) ?? m.characters[0])?.name ?? m.displayName} {m.isAdmin && <span className="chip ml-1 bg-boar-500/15 text-boar-400">{tr('管理')}</span>}
                       {!m.isMember && !m.isAdmin && <span className="chip ml-1 bg-rose-500/15 text-rose-300">{tr('无身份组')}</span>}
                     </div>
@@ -233,7 +233,7 @@ export default function MembersPage() {
         <Modal open onClose={() => setTempPassword(null)} title={tr('临时密码')} footer={<button className="btn-primary" onClick={() => setTempPassword(null)}>{tr('完成')}</button>}>
           <div className="space-y-3 text-sm">
             <p className="text-slate-400">{tr('把下面的账号和临时密码私发给「{0}」，让对方登录后在「我的」里改成自己的密码。关掉这个窗口后就看不到了。', tempPassword.name)}</p>
-            <div className="rounded bg-black/25 p-3 font-mono text-slate-100">
+            <div className="rounded bg-ink-950/40 p-3 font-mono text-slate-100">
               <div>{tr('账号：{0}', tempPassword.username)}</div>
               <div>{tr('密码：{0}', tempPassword.password)}</div>
             </div>
@@ -296,7 +296,7 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
           {result.unmatched.length > 0 && (
             <div>
               <div className="mb-1 text-amber-300">{tr('没匹配上 {0} 行（名字找不到、编号不对或箱子已被占用）：', result.unmatched.length)}</div>
-              <pre className="max-h-48 overflow-auto rounded bg-black/25 p-2 text-xs text-slate-400">{result.unmatched.join('\n')}</pre>
+              <pre className="max-h-48 overflow-auto rounded bg-ink-950/40 p-2 text-xs text-slate-400">{result.unmatched.join('\n')}</pre>
             </div>
           )}
         </div>

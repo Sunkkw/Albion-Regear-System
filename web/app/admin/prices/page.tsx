@@ -191,7 +191,7 @@ export default function AdminPricesPage() {
                     <button className="flex items-center gap-3 text-left" onClick={() => setOpen(b)}>
                       <ItemIcon itemId={b.icon} size={36} />
                       <div>
-                        <div className="font-medium text-white hover:text-boar-400">{catalogName({ nameEn: b.nameEn, nameZh: b.name, nameKo: b.nameKo })}</div>
+                        <div className="font-medium text-slate-100 hover:text-boar-400">{catalogName({ nameEn: b.nameEn, nameZh: b.name, nameKo: b.nameKo })}</div>
                         <div className="text-[11px] text-slate-500">{catalogSubName({ nameEn: b.nameEn, nameZh: b.name, nameKo: b.nameKo })}</div>
                       </div>
                     </button>
@@ -238,7 +238,7 @@ function PriceCell({ price }: { price: Price | null }) {
   return (
     <div className="text-right">
       <div className="font-mono text-slate-200">{silver(price.unitPrice)}</div>
-      <div className="text-[10px] text-slate-500">
+      <div className="text-[11px] text-slate-500">
         {price.manual ? tr('管理员定价') : price.city}
         {price.history && tr(' · 历史价')}
         {price.qualityUp && tr(' · 按{0}', QUALITY_LABELS[price.usedQuality])}
@@ -338,7 +338,7 @@ function PriceDetailModal({ base, onClose, onChanged }: { base: BaseRow; onClose
       {loading && !data && <Loading />}
       {data && data.grouped && (
         <div className="mb-5">
-          <div className="mb-2 text-sm font-semibold text-white">{tr('同阶共价（Regear 按这里的价算）')}</div>
+          <div className="mb-2 text-sm font-semibold text-slate-100">{tr('同阶共价（Regear 按这里的价算）')}</div>
           <p className="mb-2 text-xs text-slate-400">{tr('每个等效阶一个价：管理员给这一阶定了价就用它（所有品质通用）；没定就看这件自己的手工价（下面），再没有就取同阶里最便宜的行情。')}</p>
           <div className="overflow-x-auto rounded-lg border border-white/[0.08]">
             <table className="table">
@@ -372,9 +372,9 @@ function PriceDetailModal({ base, onClose, onChanged }: { base: BaseRow; onClose
                         value={l.manual?.unitPrice ?? null}
                         onSave={v => after(() => put('/admin/prices/group', { baseId: base.baseId, level: l.level, unitPrice: v }), v === null ? tr('已清除，回到行情') : tr('已保存'))}
                       />
-                      {l.manual && <div className="mt-0.5 text-right text-[10px] text-slate-500">{l.manual.setBy} · {ago(l.manual.setAt)}</div>}
+                      {l.manual && <div className="mt-0.5 text-right text-[11px] text-slate-500">{l.manual.setBy} · {ago(l.manual.setAt)}</div>}
                     </td>
-                    <td className="text-right font-mono font-semibold text-white">
+                    <td className="text-right font-mono font-semibold text-slate-100">
                       {l.manual ? silver(l.manual.unitPrice) : l.cheapest ? silver(l.cheapest.unitPrice) : <span className="text-amber-400">{tr('待定价')}</span>}
                     </td>
                   </tr>
@@ -387,7 +387,7 @@ function PriceDetailModal({ base, onClose, onChanged }: { base: BaseRow; onClose
 
       {data && (
         <>
-          <div className="mb-2 text-sm font-semibold text-white">{tr('各变体价格')}</div>
+          <div className="mb-2 text-sm font-semibold text-slate-100">{tr('各变体价格')}</div>
           <div className="overflow-x-auto rounded-lg border border-white/[0.08]">
             <table className="table">
               <thead>
@@ -408,7 +408,7 @@ function PriceDetailModal({ base, onClose, onChanged }: { base: BaseRow; onClose
                           <div className="flex items-center gap-2">
                             <ItemIcon itemId={v.itemId} quality={data.quality} size={32} />
                             <span className="font-mono text-sm text-slate-200">{tierLabel(v.itemId)}</span>
-                            {data.grouped && <span className="text-[10px] text-slate-500">{tr('阶 {0}', v.level)}</span>}
+                            {data.grouped && <span className="text-[11px] text-slate-500">{tr('阶 {0}', v.level)}</span>}
                             {v.qualityOverrides.length > 0 && (
                               <span className="chip bg-sky-500/15 text-sky-300" title={v.qualityOverrides.map(o => `${QUALITY_LABELS[o.quality]} ${silver(o.unitPrice)}`).join(tr('，'))}>{tr('有品质专属价')}</span>
                             )}
@@ -422,9 +422,9 @@ function PriceDetailModal({ base, onClose, onChanged }: { base: BaseRow; onClose
                             value={v.manual?.unitPrice ?? null}
                             onSave={val => after(() => put('/admin/prices/item', { itemId: v.itemId, unitPrice: val }), val === null ? tr('已清除，回到行情') : tr('已保存'))}
                           />
-                          {v.manual && <div className="mt-0.5 text-right text-[10px] text-slate-500">{v.manual.setBy} · {ago(v.manual.setAt)}</div>}
+                          {v.manual && <div className="mt-0.5 text-right text-[11px] text-slate-500">{v.manual.setBy} · {ago(v.manual.setAt)}</div>}
                         </td>
-                        <td className="text-right font-mono font-semibold text-white">{v.regear ? silver(v.regear.unitPrice) : <span className="text-amber-400">{tr('待定价')}</span>}</td>
+                        <td className="text-right font-mono font-semibold text-slate-100">{v.regear ? silver(v.regear.unitPrice) : <span className="text-amber-400">{tr('待定价')}</span>}</td>
                       </tr>
                     ))
                 )}

@@ -38,7 +38,7 @@ function EventCard({ e, from, dim }: { e: BsEvent; from: string; dim?: boolean }
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className={clsx('chip', STATUS_TONE[e.status])}>{statusLabel(e.status)}</span>
-          <span className="min-w-0 truncate font-semibold text-white">{e.title}</span>
+          <span className="min-w-0 truncate font-semibold text-slate-100">{e.title}</span>
           {e.caller && (
             <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border border-boar-400/50 bg-boar-500/15 px-2 py-0.5 text-xs" title={tr('指挥')}>
               <span className="text-boar-300/80">{tr('指挥')}</span>
@@ -83,7 +83,7 @@ function BsListInner() {
       </div>
       {ended.length > 0 && (
         <>
-          <div className="mb-2 mt-6 text-[10.5px] font-medium uppercase tracking-wider text-slate-500">{tr('已结束 · 还可以补报')}</div>
+          <div className="mb-2 mt-6 text-xs font-medium text-slate-500">{tr('已结束 · 还可以补报')}</div>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {ended.map(e => <EventCard key={e.code} e={e} from={code} dim />)}
           </div>

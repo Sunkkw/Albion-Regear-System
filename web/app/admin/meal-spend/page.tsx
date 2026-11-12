@@ -152,14 +152,14 @@ export default function MealSpendPage() {
           </div>
 
           <section>
-            <h2 className="mb-2 text-sm font-semibold text-white">{tr('每个公会')}</h2>
+            <h2 className="mb-2 text-sm font-semibold text-slate-100">{tr('每个公会')}</h2>
             <div className="space-y-3">
               {byGuild
                 .filter(g => !guild || g.id === guild)
                 .map(g => (
                   <div key={g.id} className="card p-4">
                     <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-                      <span className="font-semibold text-white">{guildName(g.id)}</span>
+                      <span className="font-semibold text-slate-100">{guildName(g.id)}</span>
                       <span className="text-sm text-slate-300">{tr('{0} 张饭票', g.tickets)}</span>
                       <span className="text-sm text-slate-300">{tr('{0} 人', g.members)}</span>
                       <span className="text-sm text-slate-300">{tr('{0} 件', g.count)}</span>
@@ -174,7 +174,7 @@ export default function MealSpendPage() {
           </section>
 
           <section>
-            <h2 className="mb-2 text-sm font-semibold text-white">{tr('每天')}{guild && ` · ${guildName(guild)}`}</h2>
+            <h2 className="mb-2 text-sm font-semibold text-slate-100">{tr('每天')}{guild && ` · ${guildName(guild)}`}</h2>
             <div className="card overflow-x-auto">
               <table className="table">
                 <thead>
@@ -207,7 +207,7 @@ export default function MealSpendPage() {
                       </tr>
                       {openDay === d.day && (
                         <tr>
-                          <td colSpan={6} className="bg-black/20">
+                          <td colSpan={6} className="bg-ink-950/40">
                             {itemGrid(d.items, `day:${d.day}:${guild}`, 12)}
                           </td>
                         </tr>

@@ -48,7 +48,7 @@ export default function MealTicketsPage() {
         <ApplyForm balance={data?.balance ?? 0} onDone={reload} />
       )}
 
-      <h2 className="mb-2 mt-8 text-sm font-semibold text-white">{tr('我的申请')}</h2>
+      <h2 className="mb-2 mt-8 text-sm font-semibold text-slate-100">{tr('我的申请')}</h2>
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}
       {data && tickets.length === 0 && <Empty icon={<Utensils className="h-10 w-10" />} title={tr('还没有饭票申请')} />}
@@ -284,7 +284,7 @@ function ApplyForm({ balance, onDone }: { balance: number; onDone: () => void })
           {items.length === 0 && <div className="rounded-lg border border-dashed border-white/[0.12] p-4 text-center text-xs text-slate-500">{tr('还没有选择物品')}</div>}
         </div>
         <Field label={tr('备注（选填）')} hint={menuOnly ? tr('菜单里没有的东西写在这里，可以配一张截图。') : tr('物品目录里找不到的东西写在这里，可以配一张截图。')}>
-          <textarea className="input min-h-[70px]" maxLength={500} placeholder={tr('如：某某坐骑 ×1')} value={request} onChange={e => setRequest(e.target.value)} />
+          <textarea className="input min-h-[72px]" maxLength={500} placeholder={tr('如：某某坐骑 ×1')} value={request} onChange={e => setRequest(e.target.value)} />
         </Field>
         <button className="btn-primary w-full py-2" disabled={busy} onClick={submit}>
           {busy && <Spinner />} {tr('提交饭票申请')}
@@ -341,7 +341,7 @@ function MenuPicker({ items, onPick }: { items: MenuItem[]; onPick: (item: MenuI
           <input className="input pl-8" placeholder={tr('在菜单里找…')} value={q} onChange={e => setQ(e.target.value)} />
         </div>
       )}
-      <div className="max-h-80 space-y-2 overflow-y-auto rounded-lg border border-white/[0.08] bg-black/20 p-2">
+      <div className="max-h-80 space-y-2 overflow-y-auto rounded-lg border border-white/[0.08] bg-ink-950/40 p-2">
         {groups.map(group => (
           <div key={group || '-'}>
             {groups.length > 1 && <div className="mb-1 px-1 text-[11px] font-semibold text-slate-400">{group || tr('其他')}</div>}

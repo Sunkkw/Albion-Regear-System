@@ -31,7 +31,7 @@ export default function FeedbackPage() {
       {loading && !data && <Loading />}
       {data && <FeedbackForm categories={data.categories} onDone={reload} />}
 
-      <h2 className="mb-2 mt-8 text-sm font-semibold text-white">{tr('我的反馈')}</h2>
+      <h2 className="mb-2 mt-8 text-sm font-semibold text-slate-100">{tr('我的反馈')}</h2>
       {data && list.length === 0 && <Empty icon={<MessageSquareText className="h-10 w-10" />} title={tr('还没有反馈')} />}
       <div className="space-y-3">
         {list.map(f => (

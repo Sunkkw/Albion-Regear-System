@@ -189,7 +189,7 @@ export function Select({
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
               <input
                 ref={search}
-                className="w-full rounded-lg border border-white/10 bg-black/30 py-1.5 pl-8 pr-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-boar-400/70 focus:outline-none"
+                className="w-full rounded-lg border border-white/10 bg-ink-950/60 py-1.5 pl-8 pr-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-boar-400/70 focus:outline-none"
                 placeholder={tr('搜索…')}
                 value={query}
                 onChange={e => {
@@ -213,8 +213,8 @@ export function Select({
                   aria-selected={isSelected}
                   aria-disabled={opt.disabled || undefined}
                   className={clsx(
-                    'flex min-h-[34px] cursor-pointer items-center gap-2 rounded-lg px-2.5 text-sm transition-colors duration-100',
-                    opt.disabled ? 'cursor-not-allowed text-slate-600' : index === active ? 'bg-white/[0.09] text-white' : 'text-slate-200',
+                    'flex min-h-[36px] cursor-pointer items-center gap-2 rounded-lg px-2.5 text-sm transition-colors duration-100',
+                    opt.disabled ? 'cursor-not-allowed text-slate-600' : index === active ? 'bg-white/[0.09] text-slate-100' : 'text-slate-200',
                     isSelected && 'font-medium text-boar-200'
                   )}
                   onMouseEnter={() => !opt.disabled && setActive(index)}

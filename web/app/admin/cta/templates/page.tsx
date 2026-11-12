@@ -153,7 +153,7 @@ export default function CtaTemplatesPage() {
         {data?.templates.map(t => (
           <div key={t.id} className="card flex items-start gap-2 p-4 transition-colors hover:bg-white/[0.07]">
             <button className="min-w-0 flex-1 text-left" onClick={() => setEditing(t.id)}>
-              <div className="font-semibold text-white">{t.name}</div>
+              <div className="font-semibold text-slate-100">{t.name}</div>
               <div className="mt-1 text-[13px] text-slate-400">
                 {tr('{0} 队 · {1} 个位置', t.teams, t.slots)}
                 {t.fixed > 0 && <span className="text-boar-300"> · {tr('固定 {0} 人', t.fixed)}</span>}

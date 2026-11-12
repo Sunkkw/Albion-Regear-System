@@ -565,14 +565,17 @@ export interface EventInput {
   caller?: unknown;
   massLocation?: unknown;
   sets?: unknown;
+  /** 计入出勤率 */
+  countsForRate?: unknown;
 }
 
 /** 表头信息（指挥 / 集合点 / 套数）：只改传了的 */
 function headerFields(input: EventInput) {
-  const out: { caller?: string | null; massLocation?: string | null; sets?: string | null } = {};
+  const out: { caller?: string | null; massLocation?: string | null; sets?: string | null; countsForRate?: boolean } = {};
   if (input.caller !== undefined) out.caller = cleanText(input.caller, '指挥', 40) || null;
   if (input.massLocation !== undefined) out.massLocation = cleanText(input.massLocation, '集合点', 60) || null;
   if (input.sets !== undefined) out.sets = cleanText(input.sets, '套数', 20) || null;
+  if (input.countsForRate !== undefined) out.countsForRate = input.countsForRate === true;
   return out;
 }
 
@@ -938,6 +941,7 @@ export async function listEvents(status?: string) {
     slots: e._count.slots,
     filled: e.signups.filter(s => s.slotId).length,
     pending: e.signups.filter(s => !s.slotId).length,
+    countsForRate: e.countsForRate,
   }));
 }
 
@@ -1012,6 +1016,8 @@ export async function getBoard(event: CtaEvent, options: BoardOptions = {}) {
       awardedAt: event.awardedAt,
       /** 成员自填：主链接上成员自己加位置 */
       selfFill: event.selfFill,
+      /** 计入出勤率 */
+      countsForRate: event.countsForRate,
       /** BS 位置还能不能自己报 / 改（大团锁了也行，发分后不行） */
       bsOpen: bsClosedReason(event) === null,
       ...(options.admin ? { awardedBy: event.awardedBy, award: event.awardJson ? (JSON.parse(event.awardJson) as AwardRecord) : null } : {}),

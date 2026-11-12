@@ -2,6 +2,7 @@
 
 import { switchLang, tr, trText } from '@/lib/i18n';
 import { LangSwitch } from '@/components/lang-switch';
+import { ThemeSwitch } from '@/components/theme-switch';
 import clsx from 'clsx';
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -120,7 +121,7 @@ function LoginForm({ onForgot }: { onForgot: () => void }) {
       {f.error && <div className="text-sm text-rose-300">{f.error}</div>}
       <button className="btn-primary w-full py-2" disabled={f.busy || !username || !password}>
         {f.busy && <Spinner />}{' '}{tr('登录')}</button>
-      <button type="button" className="w-full text-center text-xs text-slate-400 hover:text-white" onClick={onForgot}>{tr('忘记密码？')}</button>
+      <button type="button" className="w-full text-center text-xs text-slate-400 hover:text-slate-100" onClick={onForgot}>{tr('忘记密码？')}</button>
     </form>
   );
 }
@@ -142,7 +143,7 @@ function RegisterForm() {
           onSubmit={code => void f.run(async () => go(await post('/auth/register/verify', { verifyId, code, remember: rememberChoice(), next: nextPath() })))}
         />
         {f.error && <div className="mt-2 text-sm text-rose-300">{f.error}</div>}
-        <button className="mt-2 w-full text-xs text-slate-400 hover:text-white" onClick={() => setVerifyId(null)}>{tr('返回修改')}</button>
+        <button className="mt-2 w-full text-xs text-slate-400 hover:text-slate-100" onClick={() => setVerifyId(null)}>{tr('返回修改')}</button>
       </>
     );
   }
@@ -211,7 +212,7 @@ function ResetForm({ onBack }: { onBack: () => void }) {
       {f.error && <div className="text-sm text-rose-300">{f.error}</div>}
       <button className="btn-primary w-full py-2" disabled={f.busy || !username}>
         {f.busy && <Spinner />}{' '}{tr('发送验证码')}</button>
-      <button type="button" className="w-full text-center text-xs text-slate-400 hover:text-white" onClick={onBack}>{tr('返回登录')}</button>
+      <button type="button" className="w-full text-center text-xs text-slate-400 hover:text-slate-100" onClick={onBack}>{tr('返回登录')}</button>
     </form>
   );
 }
@@ -233,7 +234,8 @@ function LoginInner() {
 
   return (
     <div className="relative flex min-h-screen items-center justify-center p-6">
-      <div className="absolute right-4 top-4">
+      <div className="absolute right-4 top-4 flex flex-wrap justify-end gap-2">
+        <ThemeSwitch />
         <LangSwitch onChange={switchLang} />
       </div>
       <div className="glass-strong w-full max-w-sm rounded-3xl p-8">
@@ -242,7 +244,7 @@ function LoginInner() {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/boar.png" alt="" className="h-12 w-12" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Boar Army Regear</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-100">Boar Army Regear</h1>
         </div>
 
         {error && <div className="mb-4 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-sm text-rose-200">{trText(error)}</div>}
@@ -250,9 +252,9 @@ function LoginInner() {
         {providers?.password && (
           <>
             {mode !== 'reset' && (
-              <div className="mb-5 grid grid-cols-2 rounded-xl border border-white/10 bg-black/20 p-1">
+              <div className="mb-5 grid grid-cols-2 rounded-xl border border-white/10 bg-ink-950/40 p-1">
                 {(['login', 'register'] as const).map(m => (
-                  <button key={m} onClick={() => setMode(m)} aria-pressed={mode === m} className={clsx('min-h-[34px] rounded-lg text-sm font-medium transition-colors duration-150', mode === m ? 'bg-boar-500 text-ink-950' : 'text-slate-300 hover:text-white')}>
+                  <button key={m} onClick={() => setMode(m)} aria-pressed={mode === m} className={clsx('min-h-[36px] rounded-lg text-sm font-medium transition-colors duration-150', mode === m ? 'bg-boar-500 text-onaccent' : 'text-slate-300 hover:text-slate-100')}>
                     {m === 'login' ? tr('账号登录') : tr('注册')}
                   </button>
                 ))}
@@ -273,10 +275,10 @@ function LoginInner() {
             )}
             <div className="flex flex-col gap-2">
               {providers?.discord && (
-                <a href={withNext(`/api/auth/discord/login${remember ? '' : '?remember=0'}`)} className="btn w-full bg-[#5865F2] py-2.5 text-white hover:bg-[#6d78f5]">{tr('用 Discord 登录')}</a>
+                <a href={withNext(`/api/auth/discord/login${remember ? '' : '?remember=0'}`)} className="btn w-full bg-[#5865F2] py-2.5 text-slate-100 hover:bg-[#6d78f5]">{tr('用 Discord 登录')}</a>
               )}
               {providers?.kook && (
-                <a href={withNext(`/api/auth/kook/login${remember ? '' : '?remember=0'}`)} className="btn w-full bg-[#87eb00] py-2.5 text-ink-950 hover:bg-[#9cf51f]">{tr('用 KOOK 登录')}</a>
+                <a href={withNext(`/api/auth/kook/login${remember ? '' : '?remember=0'}`)} className="btn w-full bg-[#87eb00] py-2.5 text-onaccent hover:bg-[#9cf51f]">{tr('用 KOOK 登录')}</a>
               )}
             </div>
           </>

@@ -134,10 +134,10 @@ export function BuildDesigner({
       <div className="grid gap-5 lg:grid-cols-[auto_minmax(0,1fr)]">
         {/* 左：装备格 + 当前部位的备选 */}
         <div className="min-w-0">
-          <div className="inline-grid grid-cols-3 gap-2 rounded-2xl bg-black/20 p-3 ring-1 ring-white/[0.06]">
+          <div className="inline-grid grid-cols-3 gap-2 rounded-2xl bg-ink-950/40 p-3 ring-1 ring-white/[0.06]">
             {GRID.flat().map((part, i) => {
               if (!part) return <div key={i} style={{ width: cell, height: cell }} />;
-              if (part === 'Bag') return <div key={i} className="rounded-lg bg-black/25 opacity-40 ring-1 ring-white/[0.05]" style={{ width: cell, height: cell }} />;
+              if (part === 'Bag') return <div key={i} className="rounded-lg bg-ink-950/40 opacity-40 ring-1 ring-white/[0.05]" style={{ width: cell, height: cell }} />;
               const items = slots[part] ?? [];
               const on = active === part;
               return (
@@ -160,7 +160,7 @@ export function BuildDesigner({
                       {items.length > 2 && <span className="absolute -bottom-1.5 -right-1.5 rounded-md bg-ink-950 px-1 text-[11px] font-semibold leading-5 text-slate-200 ring-1 ring-white/20">+{items.length - 1}</span>}
                     </>
                   ) : (
-                    <span className="flex h-full w-full items-center justify-center rounded-lg bg-black/25 text-[11px] text-slate-500 ring-1 ring-white/[0.08]">{SLOT_LABELS[part]}</span>
+                    <span className="flex h-full w-full items-center justify-center rounded-lg bg-ink-950/40 text-[11px] text-slate-500 ring-1 ring-white/[0.08]">{SLOT_LABELS[part]}</span>
                   )}
                 </button>
               );
@@ -178,7 +178,7 @@ export function BuildDesigner({
                     <ItemIcon itemId={id} size={30} />
                     <span className="min-w-0 flex-1 truncate text-xs text-slate-200">{stripTierPrefix(names[id] ?? id)}</span>
                     {i > 0 && (
-                      <button className="rounded p-0.5 text-slate-500 hover:text-white" title={tr('设为首选')} onClick={() => makeFirst(active, id)}>
+                      <button className="rounded p-0.5 text-slate-500 hover:text-slate-100" title={tr('设为首选')} onClick={() => makeFirst(active, id)}>
                         <ArrowLeft className="h-3.5 w-3.5 rotate-90" />
                       </button>
                     )}
@@ -271,7 +271,7 @@ function ItemSearchPanel({ part, onPart, onPick }: { part: string; onPart: (part
             title={`${catalogName(item)} · ${catalogSubName(item)}`}
           >
             <ItemIcon itemId={idFor(item)} size={52} title="" />
-            <span className="line-clamp-2 text-[10.5px] leading-tight text-slate-300 group-hover:text-white">{catalogName(item)}</span>
+            <span className="line-clamp-2 text-xs leading-tight text-slate-300 group-hover:text-slate-100">{catalogName(item)}</span>
           </button>
         ))}
         {!loading && results.length === 0 && <div className="col-span-full px-2 py-6 text-center text-sm text-slate-500">{tr('没找到')}</div>}

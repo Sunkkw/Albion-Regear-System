@@ -134,7 +134,7 @@ function RuleSetEditor({ initial, base, roles, labels, onSaved }: { initial: Reg
       </div>
 
       <div className="card overflow-x-auto p-4">
-        <div className="mb-1 font-semibold text-white">{tr('职责 × 部位')}</div>
+        <div className="mb-1 font-semibold text-slate-100">{tr('职责 × 部位')}</div>
         <p className="mb-3 text-xs text-slate-400">{sharedMins ? tr('上限：穿得更高按上限补（审核里可以单独调回去）。下限跟「{0}」一样，要改去那套改。', base!.label) : tr('上限：穿得更高按上限补（审核里可以单独调回去）。下限：没穿到会红框提示，选「—」不检查。7.3 / 8.3 等其他规则的下限都跟这里。')}</p>
         <table className="w-full min-w-[640px] text-sm">
           <thead>
@@ -154,7 +154,7 @@ function RuleSetEditor({ initial, base, roles, labels, onSaved }: { initial: Reg
                   <td className="py-2 pr-3">
                     <label className="flex items-center gap-2 whitespace-nowrap">
                       <input type="checkbox" checked={Boolean(rule)} onChange={e => setRole(role, e.target.checked ? roleFromFlat(rules.flat) : null)} />
-                      <span className={rule ? 'text-white' : 'text-slate-500'}>{roleLabel(role)}</span>
+                      <span className={rule ? 'text-slate-100' : 'text-slate-500'}>{roleLabel(role)}</span>
                     </label>
                     {!rule && <div className="mt-0.5 pl-6 text-[11px] text-slate-500">{tr('按表外上限 {0}', levelText(rules.flat))}</div>}
                   </td>
@@ -193,7 +193,7 @@ function RuleSetEditor({ initial, base, roles, labels, onSaved }: { initial: Reg
       </div>
 
       <div className="card p-4">
-        <div className="mb-1 font-semibold text-white">{tr('单件例外')}</div>
+        <div className="mb-1 font-semibold text-slate-100">{tr('单件例外')}</div>
         <p className="mb-3 text-xs text-slate-400">{tr('某件装备在这套规则下单独定等级，优先于上面的表。可以只对某个职责生效。上限选「不限」= 穿多少补多少。')}</p>
         {rules.items.length === 0 && <Empty icon={<Scale className="h-8 w-8" />} title={tr('没有单件例外')} />}
         <div className="space-y-2">
@@ -201,8 +201,8 @@ function RuleSetEditor({ initial, base, roles, labels, onSaved }: { initial: Reg
             <div key={item.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.08] p-2">
               <ItemIcon itemId={`T8_${item.item}`} size={36} />
               <div className="min-w-[140px] flex-1">
-                <div className="truncate text-sm text-white">{itemName(item.item)}</div>
-                <div className="truncate font-mono text-[10px] text-slate-500">{item.item}</div>
+                <div className="truncate text-sm text-slate-100">{itemName(item.item)}</div>
+                <div className="truncate font-mono text-[11px] text-slate-500">{item.item}</div>
               </div>
               <Select className="input w-auto px-1.5 py-0.5 text-xs" value={item.role ?? ''} onChange={e => setItem(index, { role: e.target.value || null })}>
                 <option value="">{tr('所有职责')}</option>

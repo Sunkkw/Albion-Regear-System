@@ -58,7 +58,7 @@ export default function AttendanceScoresPage() {
           <div className="grid gap-4 xl:grid-cols-[1fr_300px]">
             <div className="card overflow-hidden">
               <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] px-4 py-2">
-                <span className="text-sm font-semibold text-white">{tr('累计分数排行')}</span>
+                <span className="text-sm font-semibold text-slate-100">{tr('累计分数排行')}</span>
                 {(data.guilds?.length ?? 0) > 1 &&
                   data.guilds.map(g => (
                     <button
@@ -91,12 +91,12 @@ export default function AttendanceScoresPage() {
                     <tbody>
                       {shown.map(row => (
                         <tr key={row.playerId} className={clsx(row.mine && 'bg-boar-500/10')}>
-                          <td className="font-mono text-slate-500">{row.rank <= 3 ? ['🥇', '🥈', '🥉'][row.rank - 1] : row.rank}</td>
+                          <td className={clsx('font-mono', row.rank <= 3 ? 'text-boar-300' : 'text-slate-500')}>{row.rank}</td>
                           <td>
-                            <button className={clsx('hover:text-boar-300', row.mine ? 'font-semibold text-boar-400' : 'text-white')} title={tr('看分数构成')} onClick={() => setViewing({ playerId: row.playerId, name: row.name })}>
+                            <button className={clsx('hover:text-boar-300', row.mine ? 'font-semibold text-boar-400' : 'text-slate-100')} title={tr('看分数构成')} onClick={() => setViewing({ playerId: row.playerId, name: row.name })}>
                               {row.name}
                             </button>
-                            {guildName(row.guildId) && <span className="chip ml-1.5 whitespace-nowrap bg-sky-500/10 text-[10px] text-sky-300">{guildName(row.guildId)}</span>}
+                            {guildName(row.guildId) && <span className="chip ml-1.5 whitespace-nowrap bg-sky-500/10 text-[11px] text-sky-300">{guildName(row.guildId)}</span>}
                             {row.memberName && <span className="ml-1 text-[11px] text-slate-500">{row.memberName}</span>}
                           </td>
                           <td className="text-right font-mono">{row.claims}</td>
@@ -109,7 +109,7 @@ export default function AttendanceScoresPage() {
               )}
             </div>
             <div className="card self-start overflow-hidden">
-              <div className="border-b border-white/[0.08] px-4 py-2 text-sm font-semibold text-white">{tr('我的分数（按类型）')}</div>
+              <div className="border-b border-white/[0.08] px-4 py-2 text-sm font-semibold text-slate-100">{tr('我的分数（按类型）')}</div>
               {data.myKinds.length === 0 ? (
                 <div className="p-4 text-sm text-slate-500">{tr('这段时间没有已批准的申请')}</div>
               ) : (
@@ -124,7 +124,7 @@ export default function AttendanceScoresPage() {
                   <tbody>
                     {data.myKinds.map(k => (
                       <tr key={k.kind}>
-                        <td className="text-white">{trText(k.kind)}</td>
+                        <td className="text-slate-100">{trText(k.kind)}</td>
                         <td className="text-right font-mono">{k.count}</td>
                         <td className="text-right font-mono text-boar-400">{k.score}</td>
                       </tr>

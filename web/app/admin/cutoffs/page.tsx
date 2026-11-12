@@ -145,7 +145,7 @@ export default function CutoffsPage() {
         {data?.cutoffs.map(c => (
           <button key={c.id} className="card p-4 text-left transition hover:border-boar-500/60" onClick={() => setOpenId(c.id)}>
             <div className="flex items-center justify-between">
-              <span className="font-semibold text-white">{c.name}</span>
+              <span className="font-semibold text-slate-100">{c.name}</span>
               <span className={clsx('chip', STATUS[c.status]?.cls)}>{STATUS[c.status]?.label}</span>
             </div>
             <div className="mt-1 text-xs text-slate-500">
@@ -279,7 +279,7 @@ function CreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
                 onSaved={lockerLabel => setData(prev => (prev ? { claims: prev.claims.map(x => (x.memberId === c.memberId ? { ...x, lockerLabel } : x)) } : prev))}
               />
             </span>
-            <span className="flex-1 text-sm text-white">
+            <span className="flex-1 text-sm text-slate-100">
               {c.characterName} <span className="text-slate-500">({c.memberName})</span>
             </span>
             <RoleBadge role={c.role} />
@@ -344,7 +344,7 @@ function CutoffModal({ id, onClose }: { id: string; onClose: () => void }) {
             ) : (
               <>
                 {data.name}
-                <button onClick={() => setRenaming(data.name)} className="text-slate-500 hover:text-white" aria-label={tr('改名')}>
+                <button onClick={() => setRenaming(data.name)} className="text-slate-500 hover:text-slate-100" aria-label={tr('改名')}>
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
               </>
@@ -429,7 +429,7 @@ function CutoffModal({ id, onClose }: { id: string; onClose: () => void }) {
                 {recipients.map(r => (
                   <div key={r.memberId} className={clsx('rounded-xl border p-3', r.delivered ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-white/[0.08] bg-white/[0.04]')}>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-white">{r.characters.join(' / ')}</span>
+                      <span className="font-semibold text-slate-100">{r.characters.join(' / ')}</span>
                       <span className="text-xs text-slate-400">@{r.discordName ?? r.kookName ?? r.memberName}</span>
                       {r.roles.map(role => (
                         <RoleBadge key={role} role={role} />

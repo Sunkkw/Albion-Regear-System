@@ -36,7 +36,7 @@ function CompactLang({ long }: { long?: boolean }) {
             await put('/me/language', { language: option.value }).catch(() => undefined);
             switchLang(option.value);
           }}
-          className={clsx('rounded-md px-2 py-1 text-xs font-medium', option.value === current ? 'bg-white/[0.14] text-white' : 'text-slate-400 hover:text-white')}
+          className={clsx('rounded-md px-2 py-1 text-xs font-medium', option.value === current ? 'bg-white/[0.14] text-slate-100' : 'text-slate-400 hover:text-slate-100')}
         >
           {long ? option.long : option.short}
         </button>
@@ -144,7 +144,7 @@ function SlotSheet({
       <div className="flex items-center gap-3.5">
         <SlotIcon slot={slot} size={72} />
         <div className="min-w-0">
-          <div className="text-xl font-semibold text-white">{slotTitle(slot)}</div>
+          <div className="text-xl font-semibold text-slate-100">{slotTitle(slot)}</div>
           {slot.label === 'Caller' && <span className="chip mt-1 bg-boar-500/15 text-boar-200">{tr('指挥')}</span>}
         </div>
       </div>
@@ -162,7 +162,7 @@ function SlotSheet({
                   type="button"
                   disabled={locked && !on}
                   onClick={() => setWeaponId(w.id)}
-                  className={clsx('flex min-h-[44px] items-center gap-2 rounded-[10px] border px-2 py-1.5 text-left text-sm', on ? 'border-boar-400/80 bg-boar-500/[0.12] text-white' : 'border-white/[0.1] bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]')}
+                  className={clsx('flex min-h-[44px] items-center gap-2 rounded-[10px] border px-2 py-1.5 text-left text-sm', on ? 'border-boar-400/80 bg-boar-500/[0.12] text-slate-100' : 'border-white/[0.1] bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]')}
                 >
                   <SlotIcon slot={{ weaponId: w.id, role: slot.role }} size={34} />
                   <span className="min-w-0 flex-1 truncate font-medium">{w.name}</span>
@@ -241,10 +241,10 @@ function SlotSheet({
             </label>
           ) : (
             <p className="text-sm text-slate-400">
-              {tr('报名角色')}：<strong className="text-white">{characters[0].name}</strong>
+              {tr('报名角色')}：<strong className="text-slate-100">{characters[0].name}</strong>
             </p>
           )}
-          <button className="btn-primary w-full min-h-[46px] text-[15px] font-semibold" disabled={busy} onClick={join}>
+          <button className="btn-primary w-full min-h-[48px] text-[15px] font-semibold" disabled={busy} onClick={join}>
             {busy && <Spinner />} {mineSlot ? tr('从 {0} #{1} 换到这里', teamOf(mineSlot), mineSlot.position) : tr('确认报名')}
           </button>
         </div>
@@ -322,7 +322,7 @@ function AddSelfSlotModal({ board, onClose, onDone }: { board: CtaBoard; onClose
           <div>
             <div className="label">{tr('武器')}</div>
             {weapon && (
-              <div className="mb-1.5 flex items-center gap-2 rounded-[10px] border border-boar-400/60 bg-boar-500/[0.1] px-2 py-1.5 text-sm font-medium text-white">
+              <div className="mb-1.5 flex items-center gap-2 rounded-[10px] border border-boar-400/60 bg-boar-500/[0.1] px-2 py-1.5 text-sm font-medium text-slate-100">
                 <SlotIcon slot={{ weaponId: weapon.id, role: role ?? '' }} size={30} /> <span className="min-w-0 truncate">{weapon.name}</span>
               </div>
             )}
@@ -338,7 +338,7 @@ function AddSelfSlotModal({ board, onClose, onDone }: { board: CtaBoard; onClose
               </select>
             </label>
           )}
-          <button className="btn-primary w-full min-h-[46px] text-[15px] font-semibold" disabled={busy || !party || !role || !weapon} onClick={submit}>
+          <button className="btn-primary w-full min-h-[48px] text-[15px] font-semibold" disabled={busy || !party || !role || !weapon} onClick={submit}>
             {busy && <Spinner />} {mineSlot ? tr('从 {0} #{1} 换到这里', teamLabel(mineSlot.team, board.event.teams[mineSlot.team]), mineSlot.position) : tr('确认报名')}
           </button>
           {error && <div className="text-sm text-rose-300">{error}</div>}
@@ -459,8 +459,8 @@ function CtaEventInner() {
     <>
       {mineSlot ? <SlotIcon slot={mineSlot} size={40} /> : <span className="avatar h-10 w-10 text-sm">{[...(board.mine?.characterName ?? board.characters?.[0]?.name ?? '?')][0]}</span>}
       <div className="min-w-0 flex-1">
-        <div className="text-[11.5px] text-slate-400">{board.mine ? tr('你的位置 · {0}', board.mine.characterName) : tr('你还没报名')}</div>
-        <div className="truncate text-[14.5px] font-semibold text-white">
+        <div className="text-xs text-slate-400">{board.mine ? tr('你的位置 · {0}', board.mine.characterName) : tr('你还没报名')}</div>
+        <div className="truncate text-[15px] font-semibold text-slate-100">
           {mineSlot
             ? `${teamLabel(mineSlot.team, board.event.teams[mineSlot.team])} #${mineSlot.position} · ${slotTitle(mineSlot)}`
             : tentativeMine
@@ -504,7 +504,7 @@ function CtaEventInner() {
         </button>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/boar.png" alt="" className="h-7 w-7" />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">Boar Army</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-100">Boar Army</span>
         <CompactLang />
         <button onClick={copyLink} className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10" aria-label={tr('复制分享链接')}>
           <Link2 className="h-[18px] w-[18px]" />
@@ -516,11 +516,11 @@ function CtaEventInner() {
           <div className="flex flex-wrap items-start gap-3">
             <div className="min-w-0 flex-1">
               {fromBs && /^[A-Za-z0-9]{6,12}$/.test(fromBs) && (
-                <Link href={`/cta-bs?c=${fromBs}`} className="mb-1 inline-flex items-center gap-1 text-[13px] text-slate-400 hover:text-white">
+                <Link href={`/cta-bs?c=${fromBs}`} className="mb-1 inline-flex items-center gap-1 text-[13px] text-slate-400 hover:text-slate-100">
                   <ChevronLeft className="h-4 w-4" /> {tr('全部场次')}
                 </Link>
               )}
-              <h1 className="text-[22px] font-semibold tracking-tight text-white [text-wrap:balance]">{board.event.title}</h1>
+              <h1 className="text-[22px] font-semibold tracking-tight text-slate-100 [text-wrap:balance]">{board.event.title}</h1>
               {closeAt && <div className="mt-0.5 text-[13px] text-slate-400">{tr('截止还有 {0}', closeAt)}</div>}
             </div>
             <div className="glass hidden min-w-[360px] items-center gap-3 rounded-[14px] px-3.5 py-2.5 lg:flex">{mineSummary}</div>

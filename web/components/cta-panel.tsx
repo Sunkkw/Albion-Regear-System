@@ -92,7 +92,7 @@ function PlayerRow({
         <Star className={clsx('h-3.5 w-3.5', pinned && 'fill-current')} />
       </button>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm text-white">{player.name}</span>
+        <span className="block truncate text-sm text-slate-100">{player.name}</span>
         {displayName !== player.name && <span className="block truncate text-[11px] text-slate-500">{displayName}</span>}
       </span>
       {where && <span className="shrink-0 rounded bg-white/[0.08] px-1.5 py-0.5 text-[11px] text-slate-300">{where}</span>}
@@ -162,7 +162,7 @@ export function PlayerPicker({
           </>
         ) : (
           <>
-            <div className="px-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <div className="px-1.5 pb-1 text-[11px] font-semibold text-slate-400">
               {tr('我固定的 ID')} <span className="font-normal text-slate-500">{pins.length}</span>
             </div>
             {pins.map(p => (
@@ -208,16 +208,16 @@ export function CtaSidePanel({
   const weaponTarget = target?.side === 'weapon' ? target.slot : null;
   const playerTarget = target?.side === 'player' ? target.slot : null;
   return (
-    <aside className="glass sticky top-4 flex h-[calc(100vh-2rem)] min-h-0 flex-col rounded-2xl p-3">
+    <aside className="glass sticky top-16 flex h-[calc(100vh-5rem)] min-h-0 flex-col rounded-2xl p-3">
       <div className="mb-2 flex items-center gap-1.5">
         <div className="inline-flex flex-1 rounded-lg border border-white/[0.1] p-0.5" role="tablist">
           {(['weapon', 'player'] as const).map(t => (
-            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={clsx('flex-1 rounded-md px-2.5 py-1 text-xs font-medium', tab === t ? 'bg-white/[0.14] text-white' : 'text-slate-400 hover:text-white')}>
+            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={clsx('flex-1 rounded-md px-2.5 py-1 text-xs font-medium', tab === t ? 'bg-white/[0.14] text-slate-100' : 'text-slate-400 hover:text-slate-100')}>
               {t === 'weapon' ? tr('武器') : tr('玩家')}
             </button>
           ))}
         </div>
-        <button className="rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white" onClick={onClose} title={tr('收起面板')} aria-label={tr('收起面板')}>
+        <button className="rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-slate-100" onClick={onClose} title={tr('收起面板')} aria-label={tr('收起面板')}>
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -231,7 +231,7 @@ export function CtaSidePanel({
               {tr('备选 / 配装')}
             </button>
           )}
-          <button className="shrink-0 text-slate-400 hover:text-white" onClick={onClearTarget} aria-label={tr('取消')}>
+          <button className="shrink-0 text-slate-400 hover:text-slate-100" onClick={onClearTarget} aria-label={tr('取消')}>
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -244,7 +244,7 @@ export function CtaSidePanel({
         />
       </div>
       <div className={clsx('min-h-0 flex-1 flex-col', tab === 'player' ? 'flex' : 'hidden')}>
-        <p className="mb-2 text-[11.5px] leading-snug text-slate-400">{playerTarget ? tr('点一个人放到这个位置') : tr('点一个人再点目标位置；也可以直接拖到位置、待定或待安排。')}</p>
+        <p className="mb-2 text-xs leading-snug text-slate-400">{playerTarget ? tr('点一个人放到这个位置') : tr('点一个人再点目标位置；也可以直接拖到位置、待定或待安排。')}</p>
         <PlayerPicker pins={pins} onTogglePin={onTogglePin} onPick={onPlayer} whereIs={whereIs} draggable focusKey={playerTarget?.id ?? null} />
       </div>
     </aside>

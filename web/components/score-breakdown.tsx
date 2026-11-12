@@ -42,7 +42,7 @@ export function ScoreBreakdownModal({ api, player, range, onClose }: { api: stri
                 <tbody>
                   {data.kinds.map(k => (
                     <tr key={k.kind}>
-                      <td className="text-white">{trText(k.kind)}</td>
+                      <td className="text-slate-100">{trText(k.kind)}</td>
                       <td className="text-right font-mono">{k.claims}</td>
                       <td className="text-right font-mono text-slate-400">{k.count}</td>
                       <td className="text-right font-mono text-boar-400">{k.score}</td>

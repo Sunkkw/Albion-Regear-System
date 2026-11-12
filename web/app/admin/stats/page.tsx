@@ -59,7 +59,7 @@ export default function StatsPage() {
   }, [table.data, search, sort]);
 
   const th = (key: SortKey, label: string) => (
-    <th className="cursor-pointer select-none text-right hover:text-white" onClick={() => setSort(key)}>
+    <th className="cursor-pointer select-none text-right hover:text-slate-100" onClick={() => setSort(key)}>
       {label} {sort === key && <ArrowDown className="inline h-3 w-3" />}
     </th>
   );
@@ -68,7 +68,7 @@ export default function StatsPage() {
     <>
       <PageHeader
         title={tr('成员统计')}
-        subtitle={tr('数据来自自动同步的战斗、死亡、补装和出勤记录。')}
+        subtitle={tr('数据来自自动同步的战斗、死亡、补装和出勤记录')}
         actions={
           <>
             <RangeSelect value={range} onChange={setRange} />
@@ -128,7 +128,7 @@ export default function StatsPage() {
               {rows.map(row => (
                 <tr key={row.playerId}>
                   <td className="whitespace-nowrap">
-                    <Link href={`/admin/stats/member?id=${encodeURIComponent(row.playerId)}`} className="font-medium text-white hover:text-boar-400">
+                    <Link href={`/admin/stats/member?id=${encodeURIComponent(row.playerId)}`} className="font-medium text-slate-100 hover:text-boar-400">
                       {row.name}
                     </Link>
                     {!row.inGuild && <span className="chip ml-1 bg-rose-500/10 text-rose-300">{tr('已离会')}</span>}
@@ -155,7 +155,7 @@ export default function StatsPage() {
                   <td className="text-right font-mono">{silverShort(row.fame)}</td>
                   <td className="text-right font-mono">{row.battles}</td>
                   <td className="text-right font-mono">
-                    {row.attendanceRate}% <span className="text-[10px] text-slate-500">({row.attended}/{table.data!.totalSessions})</span>
+                    {row.attendanceRate}% <span className="text-[11px] text-slate-500">({row.attended}/{table.data!.totalSessions})</span>
                   </td>
                   <td className="text-right font-mono text-boar-400">{row.score}</td>
                   <td className="text-right font-mono">{row.regears}</td>

@@ -4,7 +4,7 @@ import { tr } from '@/lib/i18n';
 import { roleLabel } from '@/lib/roles';
 import clsx from 'clsx';
 import { AlertCircle, CheckCircle2, Loader2, X } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 /* ------------------------------ Toast ------------------------------ */
@@ -28,12 +28,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={t.id}
             className={clsx(
-              'glass-strong pointer-events-auto flex max-w-sm items-start gap-2.5 rounded-xl px-4 py-3 text-sm text-slate-100',
-              t.kind === 'ok' ? 'border-l-4 border-l-emerald-400' : 'border-l-4 border-l-rose-400'
+              'glass-strong pointer-events-auto flex max-w-sm items-start gap-2.5 rounded-xl px-4 py-3 text-sm text-slate-100'
             )}
             role={t.kind === 'error' ? 'alert' : 'status'}
           >
-            {t.kind === 'ok' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" /> : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />}
+            {t.kind === 'ok' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#7fb88f]" /> : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#e07a6e]" />}
             <span>{t.text}</span>
           </div>
         ))}
@@ -66,9 +65,9 @@ export function Loading({ text = tr('加载中…') }: { text?: string }) {
 
 export function ErrorBox({ error, onRetry }: { error: string; onRetry?: () => void }) {
   return (
-    <div className="card flex items-center justify-between gap-4 !border-rose-400/30 !bg-rose-500/[0.08] p-4 text-sm text-rose-100" role="alert">
+    <div className="card flex items-center justify-between gap-4 !border-[#e07a6e]/25 p-4 text-sm text-slate-200" role="alert">
       <span className="flex items-center gap-2">
-        <AlertCircle className="h-4 w-4 shrink-0 text-rose-300" />
+        <AlertCircle className="h-4 w-4 shrink-0 text-[#e07a6e]" />
         {error}
       </span>
       {onRetry && (
@@ -81,7 +80,7 @@ export function ErrorBox({ error, onRetry }: { error: string; onRetry?: () => vo
 export function Empty({ title, hint, icon }: { title: string; hint?: ReactNode; icon?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
-      {icon && <div className="mb-1 flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-slate-400">{icon}</div>}
+      {icon && <div className="mb-1 flex h-14 w-14 items-center justify-center rounded-xl border border-white/[0.08] bg-ink-800 text-slate-500">{icon}</div>}
       <div className="text-sm font-medium text-slate-300">{title}</div>
       {hint && <div className="max-w-md text-xs text-slate-500">{hint}</div>}
     </div>
@@ -89,11 +88,33 @@ export function Empty({ title, hint, icon }: { title: string; hint?: ReactNode; 
 }
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
+  // 长说明（规则、流程）默认只露两行，点「展开」看全文，不把正文往下推
+  const ref = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || expanded) return;
+    const check = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [subtitle, expanded]);
   return (
     <div className="mb-4 flex flex-wrap items-end justify-between gap-3 sm:mb-6">
-      <div className="min-w-0">
-        <h1 className="text-xl font-semibold tracking-tight text-white [text-wrap:balance] sm:text-2xl">{title}</h1>
-        {subtitle && <div className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">{subtitle}</div>}
+      <div className="min-w-0 max-w-3xl">
+        <h1 className="text-xl font-medium tracking-tight text-slate-100 [text-wrap:balance] sm:text-2xl">{title}</h1>
+        {subtitle && (
+          <>
+            <div ref={ref} className={clsx('mt-1 text-sm leading-relaxed text-slate-400', !expanded && 'line-clamp-2')}>{subtitle}</div>
+            {(overflows || expanded) && (
+              <button type="button" onClick={() => setExpanded(v => !v)} className="mt-0.5 text-xs text-slate-500 transition-colors hover:text-slate-100">
+                {expanded ? tr('收起') : tr('展开说明')}
+              </button>
+            )}
+          </>
+        )}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -110,7 +131,7 @@ export function Tabs<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div className="glass mb-4 flex max-w-full gap-1 overflow-x-auto rounded-xl p-1 [scrollbar-width:none] sm:inline-flex [&::-webkit-scrollbar]:hidden" role="tablist">
+    <div className="glass mb-4 flex max-w-full gap-0.5 overflow-x-auto rounded-[10px] p-0.5 [scrollbar-width:none] sm:inline-flex [&::-webkit-scrollbar]:hidden" role="tablist">
       {tabs.map(tab => (
         <button
           key={tab.value}
@@ -118,13 +139,13 @@ export function Tabs<T extends string>({
           aria-selected={value === tab.value}
           onClick={() => onChange(tab.value)}
           className={clsx(
-            'flex min-h-[34px] items-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-medium transition-colors duration-150',
-            value === tab.value ? 'bg-boar-500 text-ink-950' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white'
+            'flex min-h-[32px] items-center gap-2 whitespace-nowrap rounded-lg px-3.5 text-sm transition-colors duration-150',
+            value === tab.value ? 'bg-ink-600 text-slate-100 shadow-[inset_0_0_0_1px_rgb(var(--c-white)/0.08)]' : 'text-slate-400 hover:text-slate-100'
           )}
         >
           {tab.label}
           {tab.count !== undefined && tab.count > 0 && (
-            <span className={clsx('rounded-md px-1.5 text-[10px] font-bold', value === tab.value ? 'bg-ink-950/80 text-boar-300' : 'bg-rose-500 text-white')}>{tab.count}</span>
+            <span className="font-mono text-xs text-boar-300">{tab.count}</span>
           )}
         </button>
       ))}
@@ -157,17 +178,17 @@ export function Modal({
   // 挂到 body 上：弹窗里再开弹窗（选武器、新建配装）时不会被外层弹窗的 backdrop-filter 框住
   return createPortal(
     // 手机（< 640px）：从底部弹出的抽屉，按钮全宽、留出 iPhone 底部安全区；电脑：居中的对话框
-    <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-[rgba(3,5,12,0.6)] backdrop-blur-md sm:items-start sm:p-4 sm:pt-[6vh]" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center overflow-y-auto bg-black/60 sm:items-start sm:p-4 sm:pt-[6vh]" onMouseDown={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         className={clsx('glass-strong w-full rounded-t-2xl sm:rounded-2xl', wide === 'xl' ? 'sm:max-w-6xl' : wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}
         onMouseDown={e => e.stopPropagation()}
       >
-        <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-white/15 sm:hidden" />
+        <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-white/[0.12] sm:hidden" />
         <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
-          <div className="text-base font-semibold text-white">{title}</div>
-          <button onClick={onClose} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/10 hover:text-white" aria-label={tr('关闭')}>
+          <div className="text-base font-medium text-slate-100">{title}</div>
+          <button onClick={onClose} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-ink-700 hover:text-slate-100" aria-label={tr('关闭')}>
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -185,10 +206,9 @@ export function Modal({
 
 export function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: ReactNode }) {
   return (
-    <div className="card relative overflow-hidden p-4">
-      <div className="absolute inset-x-0 top-0 h-0.5 bg-boar-500/60" />
-      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{label}</div>
-      <div className="mt-1.5 text-2xl font-semibold tracking-tight text-white">{value}</div>
+    <div className="card p-4">
+      <div className="text-xs text-slate-400">{label}</div>
+      <div className="mt-1 text-2xl font-medium tracking-tight text-slate-100">{value}</div>
       {hint && <div className="mt-0.5 text-xs text-slate-500">{hint}</div>}
     </div>
   );
@@ -203,13 +223,13 @@ export const RANGES = [
 
 export function RangeSelect({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
-    <div className="glass inline-flex rounded-[10px] p-0.5">
+    <div className="glass inline-flex gap-0.5 rounded-[10px] p-0.5">
       {RANGES.map(r => (
         <button
           key={r.value}
           onClick={() => onChange(r.value)}
           aria-pressed={value === r.value}
-          className={clsx('min-h-[30px] rounded-lg px-3 text-xs font-medium transition-colors duration-150', value === r.value ? 'bg-boar-500 text-ink-950' : 'text-slate-300 hover:bg-white/[0.07] hover:text-white')}
+          className={clsx('min-h-[32px] rounded-lg px-3 text-xs transition-colors duration-150', value === r.value ? 'bg-ink-600 text-slate-100 shadow-[inset_0_0_0_1px_rgb(var(--c-white)/0.08)]' : 'text-slate-400 hover:text-slate-100')}
         >
           {r.label}
         </button>
@@ -230,39 +250,64 @@ export function Pager({ page, pageSize, total, onChange }: { page: number; pageS
   );
 }
 
-const ROLE_STYLES: Record<string, string> = {
-  Tank: 'bg-sky-500/15 text-sky-300 ring-sky-500/40',
-  DPS: 'bg-rose-500/15 text-rose-300 ring-rose-500/40',
-  Support: 'bg-violet-500/15 text-violet-300 ring-violet-500/40',
-  'Demon': 'bg-fuchsia-500/15 text-fuchsia-300 ring-fuchsia-500/40',
-  Healer: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/40',
-  BM: 'bg-amber-500/15 text-amber-300 ring-amber-500/40',
-  Looter: 'bg-slate-500/20 text-slate-300 ring-slate-500/40',
+/* 职责 / 状态 / 标签：灰底 + 一个小色点，颜色只表达类别，不铺满整块 */
+const ROLE_DOTS: Record<string, string> = {
+  Tank: 'bg-[#7aa3c8]',
+  DPS: 'bg-[#d98270]',
+  Support: 'bg-[#a493c9]',
+  Demon: 'bg-[#b98ad0]',
+  Healer: 'bg-[#7fb88f]',
+  BM: 'bg-[#d6a85a]',
+  Looter: 'bg-slate-500',
 };
 
 export function RoleBadge({ role }: { role: string | null | undefined }) {
-  if (!role) return <span className="chip bg-white/[0.08] text-slate-400">{tr('未定')}</span>;
-  return <span className={clsx('chip ring-1', ROLE_STYLES[role] ?? 'bg-white/[0.08] text-slate-300 ring-white/20')}>{roleLabel(role)}</span>;
+  if (!role) return <span className="chip bg-ink-700 text-slate-500">{tr('未定')}</span>;
+  return (
+    <span className="chip bg-ink-700 text-slate-300">
+      <span className={clsx('chip-dot', ROLE_DOTS[role] ?? 'bg-slate-500')} />
+      {roleLabel(role)}
+    </span>
+  );
 }
 
-const STATUS_STYLES: Record<string, string> = {
-  pending: 'bg-amber-500/15 text-amber-300',
-  approved: 'bg-sky-500/15 text-sky-300',
-  packed: 'bg-violet-500/15 text-violet-300',
-  delivered: 'bg-emerald-500/15 text-emerald-300',
-  points_credited: 'bg-emerald-500/15 text-emerald-300',
-  rejected: 'bg-rose-500/15 text-rose-300',
+const STATUS_DOTS: Record<string, string> = {
+  pending: 'bg-[#d6a85a]',
+  approved: 'bg-[#7aa3c8]',
+  packed: 'bg-[#a493c9]',
+  delivered: 'bg-[#7fb88f]',
+  points_credited: 'bg-[#7fb88f]',
+  rejected: 'bg-[#e07a6e]',
 };
 
 export function StatusBadge({ status, label }: { status: string; label: string }) {
-  return <span className={clsx('chip', STATUS_STYLES[status] ?? 'bg-white/[0.08] text-slate-300')}>{label}</span>;
+  return (
+    <span className="chip bg-ink-700 text-slate-300">
+      <span className={clsx('chip-dot', STATUS_DOTS[status] ?? 'bg-slate-500')} />
+      {label}
+    </span>
+  );
 }
 
 export function TagBadge({ tag }: { tag: string }) {
-  if (tag === '7.3') return <span className="chip bg-fuchsia-500 text-white">7.3 Regear</span>;
-  if (tag === '8.3') return <span className="chip bg-cyan-400 text-ink-950">8.3 Regear</span>;
-  if (tag.startsWith('BS:')) return <span className="chip bg-orange-500/20 text-orange-200">{tag.slice(3)} BS</span>;
-  return <span className="chip bg-white/[0.08] text-slate-300">{tag}</span>;
+  const dot = tag === '7.3' ? 'bg-[#b98ad0]' : tag === '8.3' ? 'bg-[#6fb7bf]' : tag.startsWith('BS:') ? 'bg-[#d6a85a]' : null;
+  const text = tag === '7.3' || tag === '8.3' ? `${tag} Regear` : tag.startsWith('BS:') ? `${tag.slice(3)} BS` : tag;
+  return (
+    <span className="chip bg-ink-700 text-slate-300">
+      {dot && <span className={clsx('chip-dot', dot)} />}
+      {text}
+    </span>
+  );
+}
+
+/** 箱子编号货签 */
+export function LockerTag({ label, className }: { label: string; className?: string }) {
+  return (
+    <span className={clsx('locker-tag', className)}>
+      <span className="mr-1.5 border-r border-white/[0.14] pr-1.5 font-sans text-slate-500">{tr('箱')}</span>
+      {label}
+    </span>
+  );
 }
 
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {

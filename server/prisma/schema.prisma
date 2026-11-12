@@ -784,6 +784,7 @@ model CtaEvent {
   awardedBy    String?
   awardJson    String? // 发了哪些类型、谁到谁没到 { types: [{ name, count }], present, absent }
   selfFill     Boolean     @default(false) // 成员自填：没有阵容，成员自己选队（pt1 ~ pt7）、职责和武器加位置
+  countsForRate Boolean    @default(false) // 计入出勤率：只有勾了的已结束场次进出勤率（分母和分子）；和出勤分数无关
   slots        CtaSlot[]
   signups      CtaSignup[]
   posts        CtaPost[]

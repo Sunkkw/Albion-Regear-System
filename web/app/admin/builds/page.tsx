@@ -28,7 +28,7 @@ export default function AdminBuildsPage() {
         }
       />
       <div className="mb-4 flex flex-wrap gap-2">
-        <button className={`btn btn-sm ${role === '' ? 'bg-white/[0.14] text-white' : 'text-slate-400'}`} onClick={() => setRole('')}>{tr('全部')}</button>
+        <button className={`btn btn-sm ${role === '' ? 'bg-white/[0.14] text-slate-100' : 'text-slate-400'}`} onClick={() => setRole('')}>{tr('全部')}</button>
         {me.settings.roles.map(r => (
           <button key={r} className={`rounded-full ${role === r ? 'ring-2 ring-boar-500 ring-offset-2 ring-offset-ink-950' : 'opacity-70'}`} onClick={() => setRole(r)}>
             <RoleBadge role={r} />
@@ -46,7 +46,7 @@ export default function AdminBuildsPage() {
             labels={data.labels}
             actions={
               <div className="flex gap-1">
-                <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-white" onClick={() => setEditing(b)} aria-label={tr('编辑')}>
+                <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100" onClick={() => setEditing(b)} aria-label={tr('编辑')}>
                   <Pencil className="h-4 w-4" />
                 </button>
                 <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-rose-300" onClick={() => setDeleting(b)} aria-label={tr('删除')}>

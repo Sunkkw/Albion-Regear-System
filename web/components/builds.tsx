@@ -26,7 +26,7 @@ export function BuildCard({ build, labels, actions }: { build: Build; labels: Re
     <div className="card flex flex-col p-4">
       <div className="mb-3 flex items-start justify-between gap-2">
         <div>
-          <div className="font-semibold text-white">{build.name}</div>
+          <div className="font-semibold text-slate-100">{build.name}</div>
           <div className="mt-1 flex items-center gap-2">
             <RoleBadge role={build.role} />
             {build.ctaDefault && <span className="chip bg-boar-500/15 text-boar-200">{tr('CTA 默认')}</span>}

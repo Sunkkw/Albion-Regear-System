@@ -3,7 +3,7 @@ import { getSettings, ourGuilds } from './settings';
 
 /**
  * 出勤次数 / 出勤率：按 CTA 报名算。
- *   总场次 = 时间范围内已结束（ended）的 CTA 场次；
+ *   总场次 = 时间范围内已结束（ended）、勾了「计入出勤率」的 CTA 场次；
  *   出勤 = 这个角色在其中占了位置的场次（只报了「待定」/ 被移到「待安排」、或被标「缺勤」的不算）。
  *
  * 出勤分数：全部来自成员自己提交、管理员批准的「出勤申请」（services/attendanceClaims.ts）。
@@ -17,10 +17,10 @@ function rangeWhere(range: Range, field = 'startTime') {
 
 const pct = (n: number, total: number) => (total ? Math.round((n / total) * 1000) / 10 : 0);
 
-/** 已结束的 CTA 场次 + 谁在里面占了位置。characterIds / memberId 给了就只看这些人 */
+/** 已结束、计入出勤率的 CTA 场次 + 谁在里面占了位置。characterIds / memberId 给了就只看这些人 */
 export async function ctaAttendance(range: Range, options: { characterIds?: string[]; memberId?: string } = {}) {
   const events = await prisma.ctaEvent.findMany({
-    where: { status: 'ended', ...rangeWhere(range) },
+    where: { status: 'ended', countsForRate: true, ...rangeWhere(range) },
     orderBy: { startTime: 'asc' },
     select: { id: true, title: true, startTime: true },
   });
@@ -61,7 +61,7 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * 出勤矩阵 + 分数：行 = 角色，列 = 已结束的 CTA 场次。
- * 出勤率 = 占了位置的场次 / 时间范围内已结束的总场次；分数 = 时间范围内已批准的出勤申请之和。
+ * 出勤率 = 占了位置的场次 / 时间范围内已结束、计入出勤率的总场次；分数 = 时间范围内已批准的出勤申请之和。
  */
 export async function attendanceMatrix(range: Range, options: { playerIds?: string[] } = {}) {
   const [{ events, signups }, scores] = await Promise.all([ctaAttendance(range, { characterIds: options.playerIds }), scoreTotals(range, options.playerIds)]);

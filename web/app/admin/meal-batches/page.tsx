@@ -7,6 +7,7 @@ import { useMemo, useState } from 'react';
 import { post, useApi } from '@/lib/api';
 import { silver, SLOT_LABELS, utc } from '@/lib/format';
 import { ItemLine } from '@/components/items';
+import { groupByLevel, levelParts, type LevelGroup } from '@/lib/mealLevel';
 import { Lightbox } from '@/components/attendance';
 import { MEAL_STATUS, MealItemList, MealRejectModal, type MealTicket } from '@/components/meal';
 import { Empty, ErrorBox, Loading, Modal, PageHeader, Spinner, Tabs, useToast } from '@/components/ui';
@@ -78,6 +79,18 @@ function guildTotals(all: TotalRow[], tickets: GuildTicket[], guild: string): To
   });
 }
 
+/** 同一件物品、同一平级合并一行（6.3 / 7.2 / 8.1 = 平 9），同一种物品排在一起 */
+const levelSub = (p: LevelGroup<TotalRow>) => {
+  const slot = p.parts[0].slot;
+  const parts = levelParts(p);
+  return `${tr('{0} · {1} 张饭票', slot ? SLOT_LABELS[slot] ?? slot : '—', p.ticketIds.length)}${parts ? ` · ${parts}` : ''}`;
+};
+
+function levelTotals(rows: TotalRow[], labels: Record<string, string>) {
+  const slots = new Map(rows.map(r => [r.itemId, r.slot]));
+  return groupByLevel(rows, labels, id => slots.get(id));
+}
+
 /** 公会切换：全部 / 每个自家公会 / 不在公会，带人数；没人的公会不显示 */
 function GuildChips({ guilds, tickets, value, onChange }: { guilds: Array<{ id: string; name: string }>; tickets: GuildTicket[]; value: string; onChange: (guild: string) => void }) {
   const live = tickets.filter(t => t.status !== 'rejected');
@@ -133,7 +146,7 @@ export default function MealBatchesPage() {
         {data?.batches.map(b => (
           <button key={b.id} className="card p-4 text-left transition hover:border-boar-500/60" onClick={() => setOpenId(b.id)}>
             <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-white">{b.name}</span>
+              <span className="font-semibold text-slate-100">{b.name}</span>
               <span className={clsx('chip', BATCH_STATUS[b.status]?.cls)}>{BATCH_STATUS[b.status]?.label}</span>
             </div>
             <div className="mt-1 text-xs text-slate-500">
@@ -191,7 +204,7 @@ function CloseBatchModal({ onClose, onClosed }: { onClose: () => void; onClosed:
   const { data, error } = useApi<BatchPreview>('/admin/meal-batches/preview');
   const [busy, setBusy] = useState(false);
   const [guild, setGuild] = useState('');
-  const items = useMemo(() => (data ? guildTotals(data.items, data.tickets, guild) : []), [data, guild]);
+  const items = useMemo(() => (data ? levelTotals(guildTotals(data.items, data.tickets, guild), data.labels) : []), [data, guild]);
   const notes = useMemo(() => {
     const ids = new Set(data?.tickets.filter(t => inGuild(t, guild)).map(t => t.id));
     return data?.notes.filter(n => ids.has(n.id)) ?? [];
@@ -266,19 +279,19 @@ function CloseBatchModal({ onClose, onClosed }: { onClose: () => void; onClosed:
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {items.map(p => (
                 <ItemLine
-                  key={`${p.itemId}|${p.quality}`}
+                  key={p.key}
                   itemId={p.itemId}
                   quality={p.quality}
                   count={p.count}
-                  label={data.labels[p.itemId] ?? p.itemId}
-                  sub={tr('{0} · {1} 张饭票', p.slot ? SLOT_LABELS[p.slot] ?? p.slot : '—', p.ticketIds.length)}
+                  label={p.label}
+                  sub={levelSub(p)}
                 />
               ))}
             </div>
           )}
           {notes.length > 0 && (
             <div className="mt-4">
-              <div className="mb-2 text-sm font-semibold text-white">{tr('备注里要的东西')}</div>
+              <div className="mb-2 text-sm font-semibold text-slate-100">{tr('备注里要的东西')}</div>
               <div className="space-y-1">
                 {notes.map(n => (
                   <div key={n.id} className="flex gap-2 rounded-lg bg-amber-500/10 px-2 py-1 text-sm">
@@ -309,10 +322,10 @@ function BatchModal({ id, onClose }: { id: string; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
 
   const shown = useMemo(() => data?.tickets.filter(t => inGuild(t, guild)) ?? [], [data, guild]);
-  const items = useMemo(() => (data ? guildTotals(data.items, data.tickets, guild) : []), [data, guild]);
+  const items = useMemo(() => (data ? levelTotals(guildTotals(data.items, data.tickets, guild), data.labels) : []), [data, guild]);
 
   const filtered = useMemo(() => {
-    const ids = itemFilter ? new Set(items.find(i => `${i.itemId}|${i.quality}` === itemFilter)?.ticketIds ?? []) : null;
+    const ids = itemFilter ? new Set(items.find(i => i.key === itemFilter)?.ticketIds ?? []) : null;
     const n = search.trim().toLowerCase();
     return shown.filter(t => (!ids || ids.has(t.id)) && (!n || (t.memberName ?? '').toLowerCase().includes(n) || t.request.toLowerCase().includes(n)));
   }, [shown, items, itemFilter, search]);
@@ -334,7 +347,7 @@ function BatchModal({ id, onClose }: { id: string; onClose: () => void }) {
   const shownLive = shown.filter(t => t.status !== 'rejected');
   const short = shownLive.filter(t => t.shortBalance && t.status === 'approved');
   const guildName = (id: string) => data?.guilds.find(g => g.id === id)?.name ?? id;
-  const filterLabel = itemFilter && data ? data.labels[itemFilter.split('|')[0]] ?? itemFilter.split('|')[0] : null;
+  const filterLabel = itemFilter ? items.find(i => i.key === itemFilter)?.label ?? null : null;
 
   return (
     <Modal
@@ -405,10 +418,10 @@ function BatchModal({ id, onClose }: { id: string; onClose: () => void }) {
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {items.map(p => (
                     <button
-                      key={`${p.itemId}|${p.quality}`}
+                      key={p.key}
                       className="text-left"
                       onClick={() => {
-                        setItemFilter(`${p.itemId}|${p.quality}`);
+                        setItemFilter(p.key);
                         setTab('tickets');
                       }}
                     >
@@ -416,8 +429,8 @@ function BatchModal({ id, onClose }: { id: string; onClose: () => void }) {
                         itemId={p.itemId}
                         quality={p.quality}
                         count={p.count}
-                        label={data.labels[p.itemId] ?? p.itemId}
-                        sub={tr('{0} · {1} 张饭票', p.slot ? SLOT_LABELS[p.slot] ?? p.slot : '—', p.ticketIds.length)}
+                        label={p.label}
+                        sub={levelSub(p)}
                       />
                     </button>
                   ))}
@@ -425,7 +438,7 @@ function BatchModal({ id, onClose }: { id: string; onClose: () => void }) {
               )}
               {shownLive.some(t => t.request) && (
                 <div className="mt-4">
-                  <div className="mb-2 text-sm font-semibold text-white">{tr('备注里要的东西')}</div>
+                  <div className="mb-2 text-sm font-semibold text-slate-100">{tr('备注里要的东西')}</div>
                   <div className="space-y-1">
                     {shownLive
                       .filter(t => t.request)
@@ -457,7 +470,7 @@ function BatchModal({ id, onClose }: { id: string; onClose: () => void }) {
                 {filtered.map(t => (
                   <div key={t.id} className={clsx('rounded-xl border p-3', t.status === 'rejected' ? 'border-white/[0.05] opacity-60' : 'border-white/[0.08] bg-white/[0.04]')}>
                     <div className="mb-2 flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-white">{t.memberName}</span>
+                      <span className="font-semibold text-slate-100">{t.memberName}</span>
                       <span className={clsx('chip', MEAL_STATUS[t.status]?.cls)}>{MEAL_STATUS[t.status]?.label ?? t.status}</span>
                       {t.guildIds?.map(g => (
                         <span key={g} className="chip whitespace-nowrap bg-sky-500/10 text-sky-300">{guildName(g)}</span>
@@ -479,7 +492,7 @@ function BatchModal({ id, onClose }: { id: string; onClose: () => void }) {
                       {t.evidenceUrl && (
                         <button onClick={() => setViewing(t.evidenceUrl)} className="shrink-0" title={tr('点击放大')}>
                           {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={t.evidenceUrl} alt={tr('截图')} className="max-h-20 max-w-[110px] rounded-lg border border-white/[0.12] hover:border-boar-500" />
+                          <img src={t.evidenceUrl} alt={tr('截图')} className="max-h-20 max-w-[112px] rounded-lg border border-white/[0.12] hover:border-boar-500" />
                         </button>
                       )}
                     </div>

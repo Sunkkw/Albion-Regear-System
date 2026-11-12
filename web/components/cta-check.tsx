@@ -207,7 +207,7 @@ function BindBattleModal({ eventId, onClose, onChanged }: { eventId: string; onC
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-lg border border-white/[0.1] p-0.5 text-xs">
           {[false, true].map(w => (
-            <button key={String(w)} className={clsx('rounded-md px-2 py-0.5', wide === w ? 'bg-white/[0.14] text-white' : 'text-slate-400 hover:text-white')} onClick={() => setWide(w)}>
+            <button key={String(w)} className={clsx('rounded-md px-2 py-0.5', wide === w ? 'bg-white/[0.14] text-slate-100' : 'text-slate-400 hover:text-slate-100')} onClick={() => setWide(w)}>
               {w ? tr('前后 6 小时') : tr('开打前 15 分钟 ~ 后 2.5 小时')}
             </button>
           ))}
@@ -224,8 +224,8 @@ function BindBattleModal({ eventId, onClose, onChanged }: { eventId: string; onC
         {list?.length === 0 && <div className="py-6 text-center text-sm text-slate-500">{tr('这个时间段没有同步到战斗')}</div>}
         {list?.map(b => (
           <div key={b.id} className={clsx('flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-2.5 py-1.5 text-[13px]', b.bound ? 'border-emerald-400/40 bg-emerald-500/[0.07]' : 'border-white/[0.08] bg-white/[0.03]')}>
-            <span className="w-[150px] shrink-0 text-slate-300">{battleTime(b)}</span>
-            <span className={clsx('w-[92px] shrink-0 font-semibold', b.hits ? 'text-white' : 'text-slate-500')}>{tr('命中 {0} 人', b.hits)}</span>
+            <span className="w-[152px] shrink-0 text-slate-300">{battleTime(b)}</span>
+            <span className={clsx('w-[96px] shrink-0 font-semibold', b.hits ? 'text-slate-100' : 'text-slate-500')}>{tr('命中 {0} 人', b.hits)}</span>
             <Matchup b={b} />
             <span className="text-xs text-slate-500">{tr('共 {0} 人', b.totalPlayers)}</span>
             {b.otherEvents.length > 0 && <span className="text-xs text-sky-300">{tr('已绑给：{0}', b.otherEvents.map(e => e.title).join('、'))}</span>}
@@ -256,7 +256,7 @@ function Fold({ title, count, tone, children, defaultOpen = false }: { title: st
   if (!count) return null;
   return (
     <div>
-      <button className="flex items-center gap-1 text-[13px] text-slate-300 hover:text-white" onClick={() => setOpen(!open)}>
+      <button className="flex items-center gap-1 text-[13px] text-slate-300 hover:text-slate-100" onClick={() => setOpen(!open)}>
         <ChevronRight className={clsx('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
         <span className={tone}>{title}</span>
         <span className="text-slate-500">{count}</span>
@@ -313,7 +313,7 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
   const unslottedSeen = bound ? [...board.pending, ...board.tentative].filter(p => p.memberId && check.signups[p.memberId]?.seen) : [];
 
   const outsiderChip = (o: CtaCheck['outsiders'][number]) => (
-    <span key={o.memberId} className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] py-0.5 pl-2 pr-0.5 text-[12.5px] text-slate-200">
+    <span key={o.memberId} className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] py-0.5 pl-2 pr-0.5 text-[13px] text-slate-200">
       {o.name}
       {o.bs.map(g => <BsChip key={g} group={g} />)}
       <span className="text-[11px] text-slate-500">{tr('{0}/{1} 场', o.seen, check!.battles.length)}</span>
@@ -326,7 +326,7 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
   return (
     <section className="glass rounded-[14px] px-3.5 py-2.5">
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
-        <span className="text-[10.5px] font-medium uppercase tracking-wider text-slate-500">{tr('战报核对')}</span>
+        <span className="text-xs font-medium text-slate-500">{tr('战报核对')}</span>
         {!bound && <span className="text-xs text-slate-500">{tr('没绑定战斗：不做任何判断，发分照旧。')}</span>}
         <button className="btn-ghost btn-sm ml-auto" onClick={() => setBinding(true)}>
           <Swords className="h-3.5 w-3.5" /> {tr('绑定战斗')}
@@ -336,8 +336,8 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
         <div className="grid gap-1.5">
           <div className="grid gap-1">
             {check.battles.map(b => (
-              <span key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg border border-emerald-400/30 bg-emerald-500/[0.06] py-0.5 pl-2 pr-0.5 text-[12.5px] text-slate-200">
-                <a href={b.url} target="_blank" rel="noreferrer" className="w-[150px] shrink-0 hover:underline">{battleTime(b)}</a>
+              <span key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg border border-emerald-400/30 bg-emerald-500/[0.06] py-0.5 pl-2 pr-0.5 text-[13px] text-slate-200">
+                <a href={b.url} target="_blank" rel="noreferrer" className="w-[152px] shrink-0 hover:underline">{battleTime(b)}</a>
                 <Matchup b={b} />
                 <button className="btn-ghost btn-sm ml-auto !px-1.5 !py-0.5" disabled={busy !== null} title={tr('重新拉名单')} onClick={() => void refresh(b.id)}>
                   {busy === `r${b.id}` ? <Spinner /> : <RefreshCw className="h-3 w-3" />}
@@ -365,7 +365,7 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
           {missingNormal.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {missingNormal.map(p => (
-                <span key={p.memberId} className="rounded-lg border border-amber-400/40 bg-amber-500/[0.08] px-2 py-0.5 text-[12.5px] text-amber-100">
+                <span key={p.memberId} className="rounded-lg border border-amber-400/40 bg-amber-500/[0.08] px-2 py-0.5 text-[13px] text-amber-100">
                   {p.where} {p.name}
                 </span>
               ))}
@@ -376,7 +376,7 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
           )}
           <Fold title={tr('BS 未见参战（豁免）')} count={missingBs.length}>
             {missingBs.map(p => (
-              <span key={p.memberId} className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] px-2 py-0.5 text-[12.5px] text-slate-300">
+              <span key={p.memberId} className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] px-2 py-0.5 text-[13px] text-slate-300">
                 {p.where} {p.name} {p.bs?.map(g => <BsChip key={g} group={g} />)}
               </span>
             ))}
@@ -389,7 +389,7 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
           </Fold>
           <Fold title={tr('没绑定网站的角色（只列名字）')} count={check.unbound.length}>
             {check.unbound.map(u => (
-              <span key={u.playerId} className="rounded-lg border border-white/[0.06] px-2 py-0.5 text-[12.5px] text-slate-400">{u.name}</span>
+              <span key={u.playerId} className="rounded-lg border border-white/[0.06] px-2 py-0.5 text-[13px] text-slate-400">{u.name}</span>
             ))}
           </Fold>
         </div>

@@ -11,7 +11,7 @@ import type { Claim, ClaimItem } from '@/lib/types';
 import { useMe } from '@/components/shell';
 import { ItemIcon, LoadoutGrid, tierOf } from '@/components/items';
 import { cappedTier, overRule, parseTier, ruleSummary, slotLimit, tierLabel, underRule } from '@/lib/regearLevel';
-import { Empty, ErrorBox, Loading, Modal, PageHeader, Pager, RoleBadge, Spinner, StatusBadge, TagBadge, Tabs, useToast } from '@/components/ui';
+import { Empty, ErrorBox, Loading, LockerTag, Modal, PageHeader, Pager, RoleBadge, Spinner, StatusBadge, TagBadge, Tabs, useToast } from '@/components/ui';
 import { ClipPlayer } from '@/components/video-clip';
 import { Select } from '@/components/select';
 import { DateInput } from '@/components/date-input';
@@ -170,7 +170,7 @@ export default function ReviewPage() {
             key={t}
             className={clsx(
               'btn btn-sm border',
-              tag === t ? (t === '7.3' ? 'border-fuchsia-400 bg-fuchsia-500/15 text-fuchsia-200' : 'border-cyan-400 bg-cyan-500/15 text-cyan-200') : 'border-white/[0.12] text-slate-400'
+              tag === t ? 'border-white/[0.14] bg-ink-600 text-slate-100' : 'border-white/[0.08] text-slate-400'
             )}
             onClick={() => setTag(tag === t ? '' : t)}
           >
@@ -188,19 +188,19 @@ export default function ReviewPage() {
       </div>
 
       {selected.size > 0 && (
-        <div className="sticky top-2 z-20 mb-4 flex items-center gap-3 glass-strong rounded-xl !border-boar-500/40 px-4 py-2">
+        <div className="sticky top-2 z-20 mb-4 lg:top-14 flex items-center gap-3 glass-strong rounded-xl !border-boar-500/40 px-4 py-2">
           <span className="text-sm">{tr('已选 {0} 条', selected.size)}</span>
           <button className="btn-success btn-sm" disabled={busy} onClick={() => approve([...selected])}>
             {busy ? <Spinner /> : <Check className="h-3.5 w-3.5" />}{' '}{tr('批量批准')}</button>
           <button className="btn-danger btn-sm" onClick={() => setRejecting([...selected])}>
             <X className="h-3.5 w-3.5" />{' '}{tr('批量驳回')}</button>
-          <button className="ml-auto text-xs text-slate-400 hover:text-white" onClick={() => setSelected(new Set())}>{tr('取消选择')}</button>
+          <button className="ml-auto text-xs text-slate-400 hover:text-slate-100" onClick={() => setSelected(new Set())}>{tr('取消选择')}</button>
         </div>
       )}
 
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}
-      {data && data.claims.length === 0 && <Empty icon={<ClipboardCheck className="h-10 w-10" />} title={tab === 'pending' ? tr('没有待审核的申请 🎉') : tr('没有记录')} />}
+      {data && data.claims.length === 0 && <Empty icon={<ClipboardCheck className="h-10 w-10" />} title={tab === 'pending' ? tr('没有待审核的申请') : tr('没有记录')} />}
       <div className={clsx('grid gap-4 xl:grid-cols-2', loading && 'opacity-60')}>
         {data?.claims.map(claim => (
           <ReviewCard
@@ -338,10 +338,10 @@ function ReviewCard({
   const payout = claim.mode === 'points' ? Math.round((value * claim.pointsRate) / 100) : Math.round((value * claim.regearRate) / 100);
 
   return (
-    <div className={clsx('card p-4', selected && 'border-boar-500/70', claim.tags.includes('8.3') ? 'shadow-[inset_3px_0_0_#22d3ee]' : claim.tags.includes('7.3') && 'shadow-[inset_3px_0_0_#d946ef]')}>
+    <div className={clsx('card p-4', selected && '!border-boar-500/60')}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {selectable && <input type="checkbox" className="h-4 w-4 accent-boar-500" checked={selected} onChange={e => onSelect(e.target.checked)} />}
-        <span className="font-semibold text-white">{claim.characterName}</span>
+        <span className="font-semibold text-slate-100">{claim.characterName}</span>
         <RoleBadge role={claim.role} />
         {claim.tags.map(t => (
           <TagBadge key={t} tag={t} />
@@ -352,12 +352,12 @@ function ReviewCard({
             {tr('{0} 不在规则表 · 按平 {1}', roleLabel(claim.role), tier.flat)}
           </span>
         )}
-        <span className={clsx('chip', claim.mode === 'points' ? 'bg-amber-500/15 text-amber-300' : 'bg-sky-500/15 text-sky-300')}>{MODE_LABELS[claim.mode]}</span>
-        {claim.source === 'ocb' && <span className="chip bg-orange-500/15 text-orange-300">OCB</span>}
+        <span className="chip bg-ink-700 text-slate-300">{MODE_LABELS[claim.mode]}</span>
+        {claim.source === 'ocb' && <span className="chip bg-ink-700 font-mono text-slate-300">OCB</span>}
         {!selectable && <StatusBadge status={claim.status} label={STATUS_LABELS[claim.status]} />}
         <span className="ml-auto text-right text-[11px] text-slate-500">
           {claim.memberName}
-          {claim.lockerLabel && <span className="ml-1 font-mono text-boar-400">📦 {claim.lockerLabel}</span>}
+          {claim.lockerLabel && <LockerTag label={claim.lockerLabel} className="ml-1.5" />}
           <br />
           {claim.deathEventId && <span className="font-mono">#{claim.deathEventId}</span>}
         </span>
@@ -367,16 +367,16 @@ function ReviewCard({
         <div className="flex items-start justify-between gap-3">
           <div>
             <div className="mb-1 text-[11px] leading-tight">
-              <div className="uppercase text-emerald-400">{claim.death.killerGuild || tr('无公会')}</div>
-              <div className="font-medium text-white">{claim.death.killerName}</div>
+              <div className="text-slate-500">{claim.death.killerGuild || tr('无公会')}</div>
+              <div className="font-medium text-slate-100">{claim.death.killerName}</div>
             </div>
             <LoadoutGrid equip={claim.death.killerEquip} labels={labels} size={46} />
           </div>
           <Swords className="mt-10 hidden h-5 w-5 shrink-0 text-slate-600 sm:block" />
           <div className="text-right">
             <div className="mb-1 text-[11px] leading-tight">
-              <div className="uppercase text-rose-400">{claim.death.victimGuild || 'Boar Army'}</div>
-              <div className="font-medium text-white">{claim.characterName}</div>
+              <div className="text-slate-500">{claim.death.victimGuild || 'Boar Army'}</div>
+              <div className="font-medium text-slate-100">{claim.characterName}</div>
             </div>
             <LoadoutGrid
               equip={claim.death.victimEquip}
@@ -413,32 +413,32 @@ function ReviewCard({
       )}
 
       {claim.templateMismatch && claim.templateMismatch.length > 0 && (
-        <div className="mt-3 flex items-center gap-2 rounded-lg bg-amber-500/10 px-3 py-1.5 text-xs text-amber-300">
-          <AlertTriangle className="h-3.5 w-3.5" />{' '}{tr('和')}{' '}{roleLabel(claim.role)}{' '}{tr('配装模板不一致：')}{claim.templateMismatch.map(s => SLOT_LABELS[s] ?? s).join(tr('、'))}
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-slate-400">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-slate-500" />{' '}{tr('和')}{' '}{roleLabel(claim.role)}{' '}{tr('配装模板不一致：')}{claim.templateMismatch.map(s => SLOT_LABELS[s] ?? s).join(tr('、'))}
         </div>
       )}
       {underItems.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-200">
-          <AlertTriangle className="h-3.5 w-3.5" />{tr('没穿到 {0} 规则等级', tierLabel(tier))}{tr('：')}{underItems.map(item => `${tierOf(item.originalItemId ?? item.itemId)} ${SLOT_LABELS[item.slot] ?? item.slot}`).join(tr('、'))}
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-slate-400 !text-slate-200">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#e07a6e]" />{tr('没穿到 {0} 规则等级', tierLabel(tier))}{tr('：')}{underItems.map(item => `${tierOf(item.originalItemId ?? item.itemId)} ${SLOT_LABELS[item.slot] ?? item.slot}`).join(tr('、'))}
         </div>
       )}
       {ruleCapped.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
-          <ArrowDownToLine className="h-3.5 w-3.5" />{tr('已按 {0} 规则降级', tierLabel(tier))}{tr('：')}{ruleCapped.map(item => `${tierOf(item.originalItemId!)} → ${tierOf(item.itemId)} ${SLOT_LABELS[item.slot] ?? item.slot}${manualNote(item)}`).join(tr('、'))}
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-slate-400">
+          <ArrowDownToLine className="h-3.5 w-3.5 shrink-0 text-slate-500" />{tr('已按 {0} 规则降级', tierLabel(tier))}{tr('：')}{ruleCapped.map(item => `${tierOf(item.originalItemId!)} → ${tierOf(item.itemId)} ${SLOT_LABELS[item.slot] ?? item.slot}${manualNote(item)}`).join(tr('、'))}
         </div>
       )}
       {overItems.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
-          <AlertTriangle className="h-3.5 w-3.5" />{tr('高于 {0} 规则', tierLabel(tier))}{tr('：')}{overItems.map(({ item }) => `${tierOf(item.itemId)} ${SLOT_LABELS[item.slot] ?? item.slot}`).join(tr('、'))}
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-slate-400 !text-slate-200">
+          <ArrowDownToLine className="h-3.5 w-3.5 shrink-0 text-[#d6a85a]" />{tr('高于 {0} 规则', tierLabel(tier))}{tr('：')}{overItems.map(({ item }) => `${tierOf(item.itemId)} ${SLOT_LABELS[item.slot] ?? item.slot}`).join(tr('、'))}
           {editable && (
-            <button className="btn btn-sm ml-auto border border-amber-400/60 text-amber-100 hover:bg-amber-500/20" onClick={capAll}>
+            <button className="btn-ghost btn-sm ml-auto" onClick={capAll}>
               <ArrowDownToLine className="h-3.5 w-3.5" />{' '}{tr('全部降到规则等级')}</button>
           )}
         </div>
       )}
       {claim.note && <div className="mt-2 text-xs text-slate-400">{tr('备注：{0}', claim.note)}</div>}
 
-      <button className="mt-3 flex items-center gap-1 text-xs text-slate-400 hover:text-white" onClick={() => setOpen(!open)}>
+      <button className="mt-3 flex items-center gap-1 text-xs text-slate-400 hover:text-slate-100" onClick={() => setOpen(!open)}>
         {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}{' '}{tr('明细 · {0} 件', claim.items.length)}{showPrice && claim.items.some(i => i.unpriced && typeof i.override !== 'number') && <span className="font-semibold text-rose-400">{tr('（有待定价）')}</span>}
       </button>
       {open && (
@@ -465,7 +465,7 @@ function ReviewCard({
         ) : (
           <span />
         )}
-        <div className="flex-1 text-center font-mono text-[10px] leading-tight text-slate-500">
+        <div className="flex-1 text-center font-mono text-[11px] leading-tight text-slate-500">
           <div>{claim.source === 'ocb' ? tr('破损：{0}', utc(claim.eventTime)) : tr('死亡：{0}', utc(claim.eventTime))}</div>
           <div>{tr('申请：{0}', utc(claim.createdAt))}</div>
           {claim.reviewedBy && (
@@ -488,7 +488,7 @@ function ReviewCard({
         </div>
         {showPrice ? (
           <div className="text-right">
-            <div className="text-[10px] text-slate-500">{tr('BA币 (')}{claim.pointsRate}%)
+            <div className="text-[11px] text-slate-500">{tr('BA币 (')}{claim.pointsRate}%)
               {value !== claim.estValue && <span className="ml-1 line-through">{silver(claim.estValue)}</span>}
             </div>
             <div className="font-mono text-sm font-semibold text-boar-400">{silver(claim.points ?? payout)}</div>
@@ -545,7 +545,7 @@ function ItemRow({
         <div className="truncate text-xs text-slate-100">
           {label} {item.count > 1 && `×${item.count}`}
         </div>
-        <div className="truncate text-[10px] text-slate-500">
+        <div className="truncate text-[11px] text-slate-500">
           {SLOT_LABELS[item.slot] ?? item.slot}{' '}{tr('· 品质')}{' '}{item.quality}
           {item.originalItemId && <span className="text-sky-300">{' '}{tr('· 已调整，原 {0}', originalLabel ?? tierOf(item.originalItemId))}</span>}
           {showPrice && item.priceNote && ` · ${trText(item.priceNote)}`}
@@ -579,11 +579,11 @@ function ItemRow({
           title={overridden ? tr('审核里改过的价') : manualPrice ? tr('管理员定价') : undefined}
         >
           {item.unpriced && !overridden ? tr('无价') : silver(effective)}
-          {overridden && <div className="text-[9px] text-slate-500 line-through">{silver(item.unitPrice)}</div>}
+          {overridden && <div className="text-[11px] text-slate-500 line-through">{silver(item.unitPrice)}</div>}
           {overridden ? (
-            <div className="font-sans text-[9px] font-normal text-violet-300/80">{tr('审核改价')}</div>
+            <div className="font-sans text-[11px] font-normal text-violet-300/80">{tr('审核改价')}</div>
           ) : (
-            manualPrice && <div className="font-sans text-[9px] font-normal text-sky-300/80">{tr('管理员定价')}</div>
+            manualPrice && <div className="font-sans text-[11px] font-normal text-sky-300/80">{tr('管理员定价')}</div>
           )}
         </div>
       )}
@@ -603,7 +603,7 @@ function ItemRow({
             />
           )}
           <button
-            className={clsx('btn btn-sm border text-[10px]', item.excluded ? 'border-rose-500/60 bg-rose-500/15 text-rose-200' : 'border-white/[0.12] text-slate-400')}
+            className={clsx('btn btn-sm border text-[11px]', item.excluded ? 'border-rose-500/60 bg-rose-500/15 text-rose-200' : 'border-white/[0.12] text-slate-400')}
             onClick={() => onEdit({ excluded: !item.excluded })}
             title={tr('标记这件不补')}
           >
@@ -649,7 +649,7 @@ function RejectModal({ count, onClose, onSubmit }: { count: number; onClose: () 
           </button>
         ))}
       </div>
-      <textarea className="input min-h-[90px]" placeholder={tr('驳回原因（成员能看到）')} maxLength={300} value={reason} onChange={e => setReason(e.target.value)} />
+      <textarea className="input min-h-[88px]" placeholder={tr('驳回原因（成员能看到）')} maxLength={300} value={reason} onChange={e => setReason(e.target.value)} />
       <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm text-slate-300">
         <input type="checkbox" className="mt-0.5" checked={noResubmit} onChange={e => setNoResubmit(e.target.checked)} />
         <span>

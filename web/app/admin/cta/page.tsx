@@ -23,6 +23,7 @@ interface EventRow {
   slots: number;
   filled: number;
   pending: number;
+  countsForRate: boolean;
 }
 
 interface TemplateRow {
@@ -45,6 +46,7 @@ function CreateModal({ onClose }: { onClose: () => void }) {
   const [startTime, setStartTime] = useState('');
   const [closeAt, setCloseAt] = useState('');
   const [note, setNote] = useState('');
+  const [countsForRate, setCountsForRate] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
@@ -59,6 +61,7 @@ function CreateModal({ onClose }: { onClose: () => void }) {
         startTime: toIso(startTime),
         closeAt: toIso(closeAt) || null,
         note,
+        countsForRate,
       });
       if (skipped.length) toast.error(tr('这些人没排上（角色不在会了或重复）：{0}', skipped.join('、')));
       else if (seated) toast.ok(tr('已按模板排好 {0} 人', seated));
@@ -105,8 +108,13 @@ function CreateModal({ onClose }: { onClose: () => void }) {
           </Field>
         </div>
         <Field label={tr('全员说明（可空）')}>
-          <textarea className="input min-h-[70px]" maxLength={300} value={note} onChange={e => setNote(e.target.value)} />
+          <textarea className="input min-h-[72px]" maxLength={300} value={note} onChange={e => setNote(e.target.value)} />
         </Field>
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-200">
+          <input type="checkbox" className="accent-boar-500" checked={countsForRate} onChange={e => setCountsForRate(e.target.checked)} />
+          {tr('计入出勤率')}
+          <span className="text-xs text-slate-500">{tr('只有勾了的场次进出勤率统计；出勤分数不受影响，之后也能改')}</span>
+        </label>
         <p className="text-xs text-slate-500">{tr('建好是草稿，成员看不到；在场次页面里可以改阵容，确认后再「发布」。')}</p>
       </div>
     </Modal>
@@ -130,12 +138,12 @@ function BsGroupLinks() {
   };
   return (
     <section className="glass mb-4 rounded-[14px] px-3.5 py-2.5">
-      <div className="mb-1 text-[10.5px] font-medium uppercase tracking-wider text-slate-500">{tr('BS 固定链接')}</div>
+      <div className="mb-1 text-xs font-medium text-slate-500">{tr('BS 固定链接')}</div>
       <p className="mb-2 text-xs text-slate-500">{tr('每个 BS 一条，发一次就行：打开能看到所有还能报的场次，自己点进去报名。')}</p>
       <div className="grid gap-1.5">
         {data.links.map(l => (
           <div key={l.group} className="flex flex-wrap items-center gap-2 text-[13px]">
-            <span className="font-semibold text-white">{bsLabel(l.group)}</span>
+            <span className="font-semibold text-slate-100">{bsLabel(l.group)}</span>
             <span className="ml-auto flex gap-1.5">
               <button className="btn-ghost btn-sm" onClick={() => void copy(l.code)}>
                 <Link2 className="h-3.5 w-3.5" /> {tr('复制 BS 链接')}
@@ -207,7 +215,8 @@ export default function AdminCtaPage() {
           <Link key={e.id} href={`/admin/cta/event?id=${e.id}`} className="card block p-4 transition-colors hover:bg-white/[0.07]">
             <div className="flex items-center gap-2">
               <span className={clsx('chip', STATUS_TONE[e.status])}>{statusLabel(e.status)}</span>
-              <span className="truncate font-semibold text-white">{e.title}</span>
+              <span className="truncate font-semibold text-slate-100">{e.title}</span>
+              {e.countsForRate && <span className="chip ml-auto shrink-0 border border-white/10 text-slate-400">{tr('计入出勤率')}</span>}
             </div>
             <div className="mt-1 text-[13px] text-slate-400">
               {utc(e.startTime)} · {tr('已报名 {0} / {1}', e.filled, e.slots)}

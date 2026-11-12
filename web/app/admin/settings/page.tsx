@@ -135,7 +135,7 @@ const parseIds = (text: string) =>
 function Section({ title, desc, children }: { title: string; desc?: string; children: React.ReactNode }) {
   return (
     <section className="card p-5">
-      <h2 className="font-semibold text-white">{title}</h2>
+      <h2 className="font-semibold text-slate-100">{title}</h2>
       {desc && <p className="mb-4 mt-0.5 text-sm text-slate-400">{desc}</p>}
       <div className={desc ? '' : 'mt-4'}>{children}</div>
     </section>
@@ -409,7 +409,7 @@ export default function SettingsPage() {
                   <button
                     key={slot}
                     onClick={() => setS({ ...s, slots: on ? s.slots.filter(x => x !== slot) : [...s.slots, slot] })}
-                    className={`chip px-3 py-1 text-xs ${on ? 'bg-boar-500 text-ink-950' : 'border border-white/[0.12] text-slate-400'}`}
+                    className={`chip px-3 py-1 text-xs ${on ? 'bg-boar-500 text-onaccent' : 'border border-white/[0.12] text-slate-400'}`}
                   >
                     {SLOT_LABELS[slot] ?? slot}
                   </button>
@@ -570,7 +570,7 @@ export default function SettingsPage() {
                 const excluded = s.attendanceExcludedGuildIds ?? [];
                 const on = !excluded.includes(g.id);
                 return (
-                  <label key={g.id} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm ${on ? 'border-boar-500/60 bg-boar-500/10 text-white' : 'border-white/[0.12] text-slate-400'}`}>
+                  <label key={g.id} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm ${on ? 'border-boar-500/60 bg-boar-500/10 text-slate-100' : 'border-white/[0.12] text-slate-400'}`}>
                     <input
                       type="checkbox"
                       className="accent-boar-500"
@@ -590,7 +590,7 @@ export default function SettingsPage() {
             {data.jobs.map(job => (
               <div key={job.name} className="flex items-center gap-3 rounded-lg border border-white/[0.08] px-3 py-2 text-sm">
                 <div className="min-w-0 flex-1">
-                  <div className="text-white">
+                  <div className="text-slate-100">
                     {trText(job.label)}
                     {job.running && <span className="ml-2 text-xs text-sky-300">{tr('运行中{0}…', job.progress ? ` ${job.progress}` : '')}</span>}
                   </div>

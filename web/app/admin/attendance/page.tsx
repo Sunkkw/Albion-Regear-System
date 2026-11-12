@@ -19,7 +19,7 @@ export default function AttendancePage() {
 
   return (
     <>
-      <PageHeader title={tr('出勤')} subtitle={tr('列 = 这段时间已结束的 CTA 场次；报名上位置算出勤（只报了待定、或被标缺勤的不算）。分数来自成员的「出勤申请」。')} actions={<RangeSelect value={range} onChange={setRange} />} />
+      <PageHeader title={tr('出勤')} subtitle={tr('列 = 这段时间已结束、计入出勤率的 CTA 场次；报名上位置算出勤（只报了待定、或被标缺勤的不算）。分数来自成员的「出勤申请」。')} actions={<RangeSelect value={range} onChange={setRange} />} />
       <MatrixTab range={r} />
     </>
   );
@@ -57,8 +57,8 @@ function MatrixTab({ range }: { range: string }) {
             <tbody>
               {rows.map(r => (
                 <tr key={r.playerId}>
-                  <td className="sticky left-0 whitespace-nowrap bg-[#0d1224]">
-                    <span className="text-white">{r.name}</span>
+                  <td className="sticky left-0 whitespace-nowrap bg-ink-850">
+                    <span className="text-slate-100">{r.name}</span>
                     {r.member && <span className="ml-1 text-[11px] text-slate-500">{r.member.name}</span>}
                   </td>
                   <td className="text-right font-mono">

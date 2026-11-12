@@ -65,13 +65,20 @@ export function LockerAssign({
           if (!label) void suggest();
         }}
         className={clsx(
-          'group inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-xs transition',
-          label ? 'text-boar-400 hover:bg-white/[0.08]' : 'border border-dashed border-amber-400/50 text-amber-300 hover:bg-amber-500/10',
+          'group inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded border px-1.5 text-xs transition-colors',
+          label ? 'border-white/[0.14] text-slate-100 hover:bg-ink-700' : 'border-dashed border-white/[0.16] text-slate-400 hover:border-white/25 hover:text-slate-100',
           className
         )}
         title={tr('点击分配 / 修改箱子')}
       >
-        📦 {label ?? tr('分配箱子')}
+        {label ? (
+          <>
+            <span className="border-r border-white/[0.14] pr-1.5 text-slate-500">{tr('箱')}</span>
+            <span className="font-mono">{label}</span>
+          </>
+        ) : (
+          tr('分配箱子')
+        )}
         <Pencil className="h-3 w-3 opacity-40 group-hover:opacity-100" />
       </button>
     );

@@ -129,7 +129,7 @@ export function DateInput({
             role="button"
             tabIndex={-1}
             aria-label={tr('清除')}
-            className="-mr-1 flex h-5 w-5 items-center justify-center rounded text-slate-500 hover:bg-white/10 hover:text-white"
+            className="-mr-1 flex h-5 w-5 items-center justify-center rounded text-slate-500 hover:bg-white/10 hover:text-slate-100"
             onClick={e => {
               e.stopPropagation();
               emit('');
@@ -155,7 +155,7 @@ export function DateInput({
               <button type="button" className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10" onClick={() => shift(-1)} aria-label={tr('上个月')}>
                 <ChevronLeft className="h-4 w-4" />
               </button>
-              <div className="text-sm font-semibold text-white">{monthTitle}</div>
+              <div className="text-sm font-semibold text-slate-100">{monthTitle}</div>
               <button type="button" className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10" onClick={() => shift(1)} aria-label={tr('下个月')}>
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -177,7 +177,7 @@ export function DateInput({
                     aria-pressed={isSelected}
                     className={clsx(
                       'h-8 rounded-lg text-sm tabular-nums transition-colors duration-100',
-                      isSelected ? 'bg-boar-500 font-semibold text-ink-950' : c.inMonth ? 'text-slate-200 hover:bg-white/10' : 'text-slate-600 hover:bg-white/[0.06]',
+                      isSelected ? 'bg-boar-500 font-semibold text-onaccent' : c.inMonth ? 'text-slate-200 hover:bg-white/10' : 'text-slate-600 hover:bg-white/[0.06]',
                       !isSelected && key === todayKey && 'ring-1 ring-inset ring-boar-400/70'
                     )}
                   >

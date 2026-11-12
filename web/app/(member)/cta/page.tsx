@@ -37,7 +37,7 @@ export default function MyCtaPage() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className={clsx('chip', e.status === 'open' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300')}>{statusLabel(e.status)}</span>
-                <span className="min-w-0 truncate font-semibold text-white">{e.title}</span>
+                <span className="min-w-0 truncate font-semibold text-slate-100">{e.title}</span>
                 {e.caller && (
                   <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border border-boar-400/50 bg-boar-500/15 px-2 py-0.5 text-xs" title={tr('指挥')}>
                     <span className="text-boar-300/80">{tr('指挥')}</span>

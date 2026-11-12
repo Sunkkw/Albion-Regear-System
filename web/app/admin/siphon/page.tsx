@@ -33,7 +33,7 @@ export default function SiphonPage() {
   const th = (key: SortKey, label: string, right = true) => (
     <th className={right ? 'text-right' : undefined}>
       <button
-        className={`inline-flex items-center gap-1 hover:text-white ${sort.key === key ? 'text-white' : ''}`}
+        className={`inline-flex items-center gap-1 hover:text-slate-100 ${sort.key === key ? 'text-slate-100' : ''}`}
         onClick={() => setSort(cur => ({ key, desc: cur.key === key ? !cur.desc : key !== 'player' }))}
       >
         {label}
@@ -95,13 +95,13 @@ export default function SiphonPage() {
                 <tbody>
                   {rows.map(row => (
                     <tr key={row.player} className="cursor-pointer" onClick={() => setPlayer(row.player)}>
-                      <td className="font-medium text-white">{row.player}</td>
+                      <td className="font-medium text-slate-100">{row.player}</td>
                       <td className="text-right font-mono text-emerald-300">{silver(row.deposit)}</td>
                       <td className="text-right font-mono text-rose-300">{silver(row.withdrawal)}</td>
                       <td className={`text-right font-mono ${row.adjust > 0 ? 'text-sky-300' : row.adjust < 0 ? 'text-amber-300' : 'text-slate-600'}`}>
                         {row.adjust ? `${row.adjust > 0 ? '+' : ''}${silver(row.adjust)}` : '—'}
                       </td>
-                      <td className={`text-right font-mono font-semibold ${row.net >= 0 ? 'text-white' : 'text-rose-300'}`}>{silver(row.net)}</td>
+                      <td className={`text-right font-mono font-semibold ${row.net >= 0 ? 'text-slate-100' : 'text-rose-300'}`}>{silver(row.net)}</td>
                       <td className="text-right font-mono text-slate-400">{row.count}</td>
                       <td className="text-right">
                         <button
@@ -196,7 +196,7 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
         <div className="space-y-2 text-sm">
           <div>{tr('共')}{' '}{result.lines}{' '}{tr('行：新增')}{' '}<span className="font-semibold text-emerald-300">{result.inserted}</span>{' '}{tr('条，重复跳过')}{' '}{result.duplicates}{' '}{tr('条。')}</div>
           {!!result.beforeStart && <div className="text-slate-400">{tr('早于 2026-10-20 12:30 UTC 的 {0} 条已忽略（虹吸从这个时间开始记录）。', result.beforeStart)}</div>}
-          {result.errors.length > 0 && <pre className="max-h-48 overflow-auto rounded bg-black/25 p-2 text-xs text-amber-300">{result.errors.join('\n')}</pre>}
+          {result.errors.length > 0 && <pre className="max-h-48 overflow-auto rounded bg-ink-950/40 p-2 text-xs text-amber-300">{result.errors.join('\n')}</pre>}
         </div>
       ) : (
         <>
@@ -270,7 +270,7 @@ function AdjustModal({ player: initial, onClose, onDone }: { player: string; onC
                 <button
                   key={v}
                   onClick={() => setSign(v)}
-                  className={`min-h-[30px] rounded-lg px-3 text-xs font-medium ${sign === v ? (v > 0 ? 'bg-sky-500 text-ink-950' : 'bg-amber-500 text-ink-950') : 'text-slate-300 hover:bg-white/[0.07]'}`}
+                  className={`min-h-[30px] rounded-lg px-3 text-xs font-medium ${sign === v ? (v > 0 ? 'bg-sky-500 text-onaccent' : 'bg-amber-500 text-onaccent') : 'text-slate-300 hover:bg-white/[0.07]'}`}
                 >
                   {v > 0 ? tr('增加') : tr('减少')}
                 </button>

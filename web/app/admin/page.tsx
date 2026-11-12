@@ -106,7 +106,7 @@ export default function AdminDashboardPage() {
 
   return (
     <div>
-      <PageHeader title={tr('管理看板')} subtitle={tr('你有权限的待办都在这里，点进去处理。')} />
+      <PageHeader title={tr('管理看板')} subtitle={tr('你有权限的待办都在这里，点进去处理')} />
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}
       {data && (
@@ -118,14 +118,14 @@ export default function AdminDashboardPage() {
               <section className="card overflow-hidden">
                 <div className="flex items-center gap-2 border-b border-white/[0.06] px-4 py-3">
                   <CalendarRange className="h-4 w-4 text-boar-300" />
-                  <h2 className="text-sm font-semibold text-white">{tr('报名中的 CTA')}</h2>
+                  <h2 className="text-sm font-semibold text-slate-100">{tr('报名中的 CTA')}</h2>
                 </div>
                 {data.attendance.openCta.length ? (
                   <div className="divide-y divide-white/[0.06]">
                     {data.attendance.openCta.map(e => (
                       <Link key={e.id} href={`/admin/cta/event?id=${e.id}`} className="block px-4 py-3 transition-colors hover:bg-white/[0.05]">
                         <div className="flex items-baseline gap-2">
-                          <span className="min-w-0 flex-1 truncate text-sm font-medium text-white">{e.title}</span>
+                          <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-100">{e.title}</span>
                           <span className="shrink-0 text-xs text-slate-400">{tr('已报名 {0} / {1}', e.filled, e.slots)}</span>
                         </div>
                         <div className="mt-0.5 text-xs text-slate-500">{when(e.startTime)}</div>
@@ -145,7 +145,7 @@ export default function AdminDashboardPage() {
               <Link href="/admin/settings" className="card block p-4 transition-colors hover:bg-white/[0.07]">
                 <div className="flex items-center gap-2.5">
                   <span className={clsx('h-2.5 w-2.5 rounded-full', data.system.ok ? 'bg-emerald-400' : 'bg-rose-400')} />
-                  <span className="text-sm font-semibold text-white">{data.system.ok ? tr('系统正常') : tr('系统有问题')}</span>
+                  <span className="text-sm font-semibold text-slate-100">{data.system.ok ? tr('系统正常') : tr('系统有问题')}</span>
                 </div>
                 {!data.system.ok && (
                   <ul className="mt-2 space-y-1 text-xs text-slate-400">
@@ -210,7 +210,7 @@ interface Charts {
 const total = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
 function SectionTitle({ children }: { children: ReactNode }) {
-  return <h2 className="mb-3 mt-8 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">{children}</h2>;
+  return <h2 className="mb-3 mt-8 text-[11px] font-semibold text-slate-500">{children}</h2>;
 }
 
 /** 每个公会一个数（图下面那一排），带和图里一样的颜色块 */
@@ -221,7 +221,7 @@ function GuildTotals({ rows, format }: { rows: Array<{ name: string; value: numb
         <span key={r.name} className="inline-flex items-center gap-1.5 text-slate-400">
           <span className="h-2.5 w-2.5 rounded-sm" style={{ background: r.color }} />
           {r.name}
-          <span className="font-semibold text-white">{format(r.value)}</span>
+          <span className="font-semibold text-slate-100">{format(r.value)}</span>
         </span>
       ))}
     </div>
@@ -283,7 +283,7 @@ function AdminCharts() {
                     key: m.memberId,
                     label: (
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="shrink-0 rounded bg-white/[0.07] px-1.5 py-px text-[10px] text-slate-400">{guildName(m.guildId)}</span>
+                        <span className="shrink-0 rounded bg-white/[0.07] px-1.5 py-px text-[11px] text-slate-400">{guildName(m.guildId)}</span>
                         <span className="truncate">{m.name}</span>
                       </span>
                     ),
@@ -374,7 +374,7 @@ function AdminCharts() {
           <Modal open={showInactive} onClose={() => setShowInactive(false)} title={tr('{0} 天没有出勤的在会成员（{1}）', activity.inactiveDays, activity.inactive.length)} wide>
             <div className="max-h-[60vh] overflow-auto">
               <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-[#0d111c] text-xs text-slate-400">
+                <thead className="sticky top-0 bg-ink-850 text-xs text-slate-400">
                   <tr>
                     <th className="py-1.5 text-left font-medium">{tr('角色')}</th>
                     <th className="py-1.5 text-left font-medium">{tr('公会')}</th>
@@ -387,7 +387,7 @@ function AdminCharts() {
                   {activity.inactive.map(m => (
                     <tr key={m.playerId} className="border-t border-white/[0.05]">
                       <td className="py-1.5">
-                        <Link href={`/admin/stats/member?id=${m.playerId}`} className="text-white hover:underline">
+                        <Link href={`/admin/stats/member?id=${m.playerId}`} className="text-slate-100 hover:underline">
                           {m.name}
                         </Link>
                       </td>

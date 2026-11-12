@@ -144,7 +144,7 @@ export function MealItemList({
 /** 已发放的饭票在哪拿：成员自己的箱子 */
 export function MealLockerInfo({ ticket: t, lockerLabel }: { ticket: MealTicket; lockerLabel: string | null }) {
   if (t.status !== 'delivered') return null;
-  return <div className="rounded-lg bg-emerald-500/10 px-2 py-1 text-xs text-emerald-200">{tr('📦 放在你的箱子：{0}', lockerLabel ?? tr('还没分配箱子，请联系管理'))}</div>;
+  return <div className="rounded-lg bg-emerald-500/10 px-2 py-1 text-xs text-emerald-200">{tr('放在你的箱子：{0}', lockerLabel ?? tr('还没分配箱子，请联系管理'))}</div>;
 }
 
 /** 驳回饭票（审批页、批次页共用） */
@@ -192,7 +192,7 @@ export function MealRejectModal({ ticket, defaultReason = '', onClose, onDone }:
           </button>
         ))}
       </div>
-      <textarea className="input min-h-[90px]" placeholder={tr('驳回原因（成员能看到）')} maxLength={300} value={reason} onChange={e => setReason(e.target.value)} />
+      <textarea className="input min-h-[88px]" placeholder={tr('驳回原因（成员能看到）')} maxLength={300} value={reason} onChange={e => setReason(e.target.value)} />
     </Modal>
   );
 }

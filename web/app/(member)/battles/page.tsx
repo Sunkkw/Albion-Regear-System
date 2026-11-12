@@ -93,7 +93,7 @@ export default function BattleReportPage() {
           <button className="rounded-l-lg px-2 py-1.5 text-slate-300 hover:bg-white/[0.08]" onClick={() => setWeek(w => w - 1)} aria-label={tr('上一周')}>
             <ChevronLeft className="h-4 w-4" />
           </button>
-          <span className="min-w-[72px] px-2 text-center text-sm text-white">{week === 0 ? tr('本周') : week === -1 ? tr('上周') : tr('{0} 周前', -week)}</span>
+          <span className="min-w-[72px] px-2 text-center text-sm text-slate-100">{week === 0 ? tr('本周') : week === -1 ? tr('上周') : tr('{0} 周前', -week)}</span>
           <button className="rounded-r-lg px-2 py-1.5 text-slate-300 hover:bg-white/[0.08] disabled:opacity-30" disabled={week >= 0} onClick={() => setWeek(w => Math.min(0, w + 1))} aria-label={tr('下一周')}>
             <ChevronRight className="h-4 w-4" />
           </button>
@@ -151,7 +151,7 @@ export default function BattleReportPage() {
                     <tbody>
                       {data.byGuild.map(g => (
                         <tr key={g.id}>
-                          <td className="text-white">{g.name}</td>
+                          <td className="text-slate-100">{g.name}</td>
                           <td className="text-right font-mono">{g.battles}</td>
                           <td className="text-right font-mono">{g.players}</td>
                           <td className="text-right font-mono">{g.appearances}</td>
@@ -172,7 +172,7 @@ export default function BattleReportPage() {
               </div>
 
               <div className="mb-2 flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-white">{tr('排行榜')}</h2>
+                <h2 className="text-sm font-semibold text-slate-100">{tr('排行榜')}</h2>
                 <button className="btn-ghost btn-sm" onClick={() => setExpanded(v => !v)}>
                   {expanded ? tr('只看前 {0}', data.settings.topN) : tr('展开到前 50')}
                 </button>
@@ -189,7 +189,7 @@ export default function BattleReportPage() {
                 ))}
               </div>
 
-              <h2 className="mb-2 text-sm font-semibold text-white">{tr('战斗列表 · {0} 场', data.battles.length)}</h2>
+              <h2 className="mb-2 text-sm font-semibold text-slate-100">{tr('战斗列表 · {0} 场', data.battles.length)}</h2>
               <div className="card overflow-x-auto">
                 <table className="table">
                   <thead>
@@ -257,7 +257,7 @@ function DailyBars({ title, days, pick, barClass }: { title: string; days: Repor
   return (
     <div className="card p-4">
       <div className="mb-2 flex items-baseline justify-between">
-        <div className="text-sm font-medium text-white">{title}</div>
+        <div className="text-sm font-medium text-slate-100">{title}</div>
         <div className="text-xs text-slate-400">{active ? tr('{0} · {1}（{2} 场）', active.day.slice(5), pick(active), active.battles) : tr('最多 {0}', max)}</div>
       </div>
       <div className="flex h-28 items-end gap-[2px] border-b border-white/[0.12]" onMouseLeave={() => setHover(null)}>
@@ -273,7 +273,7 @@ function DailyBars({ title, days, pick, barClass }: { title: string; days: Repor
           );
         })}
       </div>
-      <div className="mt-1 flex gap-[2px] text-[10px] text-slate-500">
+      <div className="mt-1 flex gap-[2px] text-[11px] text-slate-500">
         {days.map(d => (
           <div key={d.day} className="flex-1 text-center">
             {d.day.slice(8)}
@@ -287,7 +287,7 @@ function DailyBars({ title, days, pick, barClass }: { title: string; days: Repor
 function Leaderboard({ title, rows, value, sub }: { title: string; rows: Row[]; value: (r: Row) => string; sub: (r: Row) => string }) {
   return (
     <div className="card p-3">
-      <div className="mb-2 text-sm font-medium text-white">{title}</div>
+      <div className="mb-2 text-sm font-medium text-slate-100">{title}</div>
       {rows.length === 0 && <div className="py-4 text-center text-xs text-slate-500">{tr('暂无')}</div>}
       <ol className="space-y-1">
         {rows.map((r, i) => (
@@ -296,7 +296,7 @@ function Leaderboard({ title, rows, value, sub }: { title: string; rows: Row[]; 
             <div className="min-w-0 flex-1 leading-tight">
               <div className="truncate text-slate-100">
                 {r.name}
-                {r.guild && <span className="ml-1 text-[10px] text-slate-500">{r.guild}</span>}
+                {r.guild && <span className="ml-1 text-[11px] text-slate-500">{r.guild}</span>}
               </div>
               <div className="truncate text-[11px] text-slate-500">
                 {r.member ? `${r.member} · ` : ''}

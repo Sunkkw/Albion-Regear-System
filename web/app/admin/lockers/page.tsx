@@ -145,7 +145,7 @@ export default function LockersPage() {
                           title={!known ? tr('系统设置的公会里还没有这个名字') : elsewhere ? tr('已经在别的套里') : ''}
                         >
                           {g}
-                          {!known && ' ⚠'}
+                          {!known && <span className="text-amber-300"> ?</span>}
                         </button>
                       );
                     })}
@@ -241,7 +241,7 @@ function HolderList({ title, rows, onSaved }: { title: string; rows: Holder[]; o
   if (rows.length === 0) return null;
   return (
     <section>
-      <h2 className="mb-2 text-sm font-semibold text-white">{title}</h2>
+      <h2 className="mb-2 text-sm font-semibold text-slate-100">{title}</h2>
       <div className="card flex flex-wrap gap-x-6 gap-y-2 p-3">
         {rows.map(r => (
           <div key={r.memberId} className="flex items-center gap-2 text-sm">

@@ -17,7 +17,7 @@ export function SlotIcon({ slot, size = 44, dim }: { slot: Pick<CtaSlotView, 'we
   const alts = slot.altWeapons ?? [];
   const icon = (
     <span
-      className={clsx('relative flex shrink-0 items-center justify-center overflow-hidden rounded-md bg-black/25 ring-1 ring-white/[0.12]', dim && 'opacity-45 grayscale-[0.6]')}
+      className={clsx('relative flex shrink-0 items-center justify-center overflow-hidden rounded-md bg-ink-950/40 ring-1 ring-white/[0.12]', dim && 'opacity-45 grayscale-[0.6]')}
       style={{ width: size, height: size }}
     >
       {slot.weaponId ? (
@@ -39,7 +39,7 @@ export function SlotIcon({ slot, size = 44, dim }: { slot: Pick<CtaSlotView, 'we
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={weaponIcon(alts[0].id)} alt="" className="h-full w-full" loading="lazy" />
       </span>
-      {alts.length > 1 && <span className="absolute -right-1 -top-1 rounded bg-ink-950 px-0.5 text-[9px] font-bold leading-3 text-slate-200 ring-1 ring-white/25">+{alts.length - 1}</span>}
+      {alts.length > 1 && <span className="absolute -right-1 -top-1 rounded bg-ink-950 px-0.5 text-[11px] font-semibold leading-3 text-slate-200 ring-1 ring-white/25">+{alts.length - 1}</span>}
     </span>
   );
 }
@@ -48,7 +48,7 @@ export function SlotIcon({ slot, size = 44, dim }: { slot: Pick<CtaSlotView, 'we
 export function WeaponMini({ weaponId, size = 20 }: { weaponId: string; size?: number }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={weaponIcon(weaponId)} alt="" className="shrink-0 rounded bg-black/30 ring-1 ring-white/15" style={{ width: size, height: size }} loading="lazy" />
+    <img src={weaponIcon(weaponId)} alt="" className="shrink-0 rounded bg-ink-950/60 ring-1 ring-white/15" style={{ width: size, height: size }} loading="lazy" />
   );
 }
 
@@ -64,7 +64,7 @@ const noteLine = (slot: Pick<CtaSlotView, 'weaponName' | 'note'>) => Boolean(slo
 export function PersonChip({ person, className }: { person: CtaPerson; className?: string }) {
   return (
     <span className={clsx('inline-flex min-w-0 items-center gap-1.5 text-[13px]', person.mine ? 'font-semibold text-boar-200' : 'text-slate-300', className)} title={person.name}>
-      <span className={clsx('flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full text-[11px] font-semibold', person.mine ? 'bg-boar-500 text-ink-950' : 'bg-boar-500/20 text-boar-200')}>
+      <span className={clsx('flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full text-[11px] font-semibold', person.mine ? 'bg-boar-500 text-onaccent' : 'bg-boar-500/20 text-boar-200')}>
         {[...person.name][0] ?? '?'}
       </span>
       <span className="truncate">{person.mine ? tr('你') : person.name}</span>
@@ -75,7 +75,7 @@ export function PersonChip({ person, className }: { person: CtaPerson; className
 
 /** 这个人 / 这一队是谁的 BS */
 export function BsChip({ group }: { group: string }) {
-  return <span className="chip shrink-0 bg-orange-500/20 !px-1.5 !py-0 text-[10px] text-orange-200">{bsLabel(group)}</span>;
+  return <span className="chip shrink-0 bg-orange-500/20 !px-1.5 !py-0 text-[11px] text-orange-200">{bsLabel(group)}</span>;
 }
 
 /* ------------------------------ 配装 ------------------------------ */
@@ -99,18 +99,18 @@ export function BuildGrid({ build, names, size = 44 }: { build: CtaBuild; names:
       {BUILD_GRID.flat().map((part, i) => {
         if (!part) return <div key={i} style={{ width: size, height: size }} />;
         const items = build[part] ?? [];
-        if (!items.length) return <div key={i} className="rounded-md bg-black/20 ring-1 ring-white/[0.06]" style={{ width: size, height: size }} title={SLOT_LABELS[part]} />;
+        if (!items.length) return <div key={i} className="rounded-md bg-ink-950/40 ring-1 ring-white/[0.06]" style={{ width: size, height: size }} title={SLOT_LABELS[part]} />;
         const title = `${SLOT_LABELS[part] ?? part}：${items.map(label).join(` ${tr('或')} `)}`;
         const small = Math.round(size * 0.46);
         return (
           <div key={i} className="relative" style={{ width: size, height: size }} title={title}>
             <ItemIcon itemId={items[0]} size={size} title={title} />
             {items.length === 2 && (
-              <span className="absolute -bottom-1 -right-1 rounded-md bg-ink-950 p-px shadow-[0_0_0_1px_rgba(255,255,255,0.12)]">
+              <span className="absolute -bottom-1 -right-1 rounded-md bg-ink-950 p-px shadow-[0_0_0_1px_rgb(var(--c-white)/0.12)]">
                 <ItemIcon itemId={items[1]} size={small} title={title} className="!ring-0" />
               </span>
             )}
-            {items.length > 2 && <span className="absolute -bottom-1 -right-1 rounded-md bg-ink-950 px-1 text-[10px] font-semibold leading-4 text-slate-200 ring-1 ring-white/20">+{items.length - 1}</span>}
+            {items.length > 2 && <span className="absolute -bottom-1 -right-1 rounded-md bg-ink-950 px-1 text-[11px] font-semibold leading-4 text-slate-200 ring-1 ring-white/20">+{items.length - 1}</span>}
           </div>
         );
       })}
@@ -138,7 +138,7 @@ function BuildPopover({ slot, rect, names }: { slot: CtaSlotView; rect: DOMRect;
       <div className="flex gap-4">
         {sets.map(({ weapon, build }) => (
           <div key={weapon?.id ?? '_'} className="min-w-0">
-            <div className="mb-2 flex items-center gap-1.5 truncate text-[13px] font-semibold text-white" style={{ maxWidth: one }}>
+            <div className="mb-2 flex items-center gap-1.5 truncate text-[13px] font-semibold text-slate-100" style={{ maxWidth: one }}>
               {weapon && sets.length > 1 && <WeaponMini weaponId={weapon.id} size={18} />}
               <span className="truncate">{weapon && sets.length > 1 ? weapon.name : slotTitle(slot)}</span>
             </div>
@@ -301,7 +301,7 @@ export function SlotRow({
       onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onClick?.())}
       {...drop}
       className={clsx(
-        'grid w-full cursor-pointer grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-1.5 rounded-[11px] text-left outline-none focus-visible:ring-2 focus-visible:ring-boar-400/70',
+        'grid w-full cursor-pointer grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-1.5 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-boar-400/70',
         flash && 'animate-[cta-flash_1.4s_ease-out]',
         over && 'ring-2 ring-sky-400/80'
       )}
@@ -322,17 +322,17 @@ export function SlotRow({
         title={onLeft ? tr('改武器 / 配装') : undefined}
         className={clsx(
           'flex min-w-0 items-center rounded-[10px] border transition-colors duration-150 hover:brightness-125',
-          compact ? 'h-[34px] gap-1.5 px-1' : 'h-[52px] gap-2 px-1.5 lg:h-[46px]',
+          compact ? 'h-9 gap-1.5 px-1' : 'h-[52px] gap-2 px-1.5 lg:h-12',
           CTA_ROLE_CELL[slot.role] ?? 'border-white/10 bg-white/[0.05]',
           (target === 'weapon' || weaponOver) && 'ring-2 ring-boar-400'
         )}
       >
-        <span className={clsx('shrink-0 text-right text-slate-400', compact ? 'w-3.5 text-[9.5px]' : 'w-4 text-[11px]')}>{slot.position}</span>
+        <span className={clsx('shrink-0 text-right text-slate-400', compact ? 'w-3.5 text-[11px]' : 'w-4 text-[11px]')}>{slot.position}</span>
         <SlotIcon slot={slot} size={compact ? 26 : 36} />
         <span className="min-w-0 flex-1" title={slot.note || undefined}>
           <span className="flex min-w-0 items-center gap-1">
-            <span className={clsx('truncate font-semibold text-white', compact ? 'text-[11.5px]' : 'text-[13.5px]')}>{slotTitle(slot)}</span>
-            {slot.label === 'Caller' && <span className="chip shrink-0 bg-boar-500/20 !px-1.5 !py-0 text-[10px] text-boar-200">{tr('指挥')}</span>}
+            <span className={clsx('truncate font-semibold text-slate-100', compact ? 'text-xs' : 'text-sm')}>{slotTitle(slot)}</span>
+            {slot.label === 'Caller' && <span className="chip shrink-0 bg-boar-500/20 !px-1.5 !py-0 text-[11px] text-boar-200">{tr('指挥')}</span>}
           </span>
           {!compact && noteLine(slot) && <span className="block truncate text-[11px] leading-tight text-boar-300">{slot.note}</span>}
         </span>
@@ -353,7 +353,7 @@ export function SlotRow({
           }
           className={clsx(
             'flex min-w-0 items-center gap-1 rounded-[10px] border px-2.5',
-            compact ? 'h-[34px]' : 'h-[52px] lg:h-[46px]',
+            compact ? 'h-9' : 'h-[52px] lg:h-12',
             slot.taken.mark === 'absent'
               ? 'border-rose-400/60 bg-rose-500/[0.14]'
               : slot.taken.mark === 'skip'
@@ -372,8 +372,8 @@ export function SlotRow({
             className={clsx(
               'min-w-0 truncate font-semibold',
               onName ? 'hover:underline' : 'flex-1',
-              compact ? 'text-[11.5px]' : 'text-[13.5px]',
-              slot.taken.mark === 'absent' ? 'text-rose-200' : slot.taken.mark === 'skip' ? 'text-amber-200' : mine ? 'text-boar-200' : 'text-white'
+              compact ? 'text-xs' : 'text-sm',
+              slot.taken.mark === 'absent' ? 'text-rose-200' : slot.taken.mark === 'skip' ? 'text-amber-200' : mine ? 'text-boar-200' : 'text-slate-100'
             )}
             title={onName ? `${slot.taken.name} · ${tr('点名字：缺勤 → 不发分 → 清除')}` : slot.taken.name}
             onClick={
@@ -390,18 +390,18 @@ export function SlotRow({
           {onName && <span className="flex-1" />}
           {!compact && slot.taken.bs?.map(group => <BsChip key={group} group={group} />)}
           {gone && <span className="shrink-0 text-[11px] text-rose-400">{tr('刚被报')}</span>}
-          {slot.taken.mark === 'absent' && <span className="shrink-0 rounded bg-rose-500/25 px-1 text-[10px] font-semibold text-rose-200">{tr('缺勤')}</span>}
-          {slot.taken.mark === 'skip' && <span className="shrink-0 rounded bg-amber-500/25 px-1 text-[10px] font-semibold text-amber-200">{tr('不发分')}</span>}
+          {slot.taken.mark === 'absent' && <span className="shrink-0 rounded bg-rose-500/25 px-1 text-[11px] font-semibold text-rose-200">{tr('缺勤')}</span>}
+          {slot.taken.mark === 'skip' && <span className="shrink-0 rounded bg-amber-500/25 px-1 text-[11px] font-semibold text-amber-200">{tr('不发分')}</span>}
         </span>
       ) : (
         <span
           className={clsx(
             'flex min-w-0 items-center rounded-[10px] border border-dashed border-white/[0.12] px-2.5 text-slate-500 transition-colors hover:border-boar-400/60 hover:text-boar-200',
             target === 'player' && '!border-solid !border-boar-400 text-boar-200 ring-2 ring-boar-400',
-            compact ? 'h-[34px] text-[11.5px]' : 'h-[52px] text-[13px] lg:h-[46px]'
+            compact ? 'h-9 text-xs' : 'h-[52px] text-[13px] lg:h-12'
           )}
         >
-          {joinButton ? <span className={clsx('btn-primary', compact ? '!px-2 !py-0.5 text-[11px]' : 'btn-sm')}>{action ?? tr('报名')}</span> : <span className="truncate">{action ?? tr('报名')}</span>}
+          {joinButton ? <span className={clsx('btn-ghost !text-boar-300', compact ? '!min-h-[24px] !px-2 !py-0.5 text-[11px]' : 'btn-sm')}>{action ?? tr('报名')}</span> : <span className="truncate">{action ?? tr('报名')}</span>}
         </span>
       )}
     </div>
@@ -448,7 +448,7 @@ export function CtaFilters({ board, view, setView, wide, visibleTeams }: { board
                   view.team === i ? 'border-boar-500/70 bg-boar-500/10' : 'border-white/[0.08] bg-white/[0.03]'
                 )}
               >
-                <span className="flex items-baseline justify-between gap-1 whitespace-nowrap text-[13px] font-semibold text-white">
+                <span className="flex items-baseline justify-between gap-1 whitespace-nowrap text-[13px] font-semibold text-slate-100">
                   <span className="truncate">{teamLabel(i, name)}</span>
                   <small className={clsx('text-[11px] font-medium', full ? 'text-emerald-300' : 'text-slate-500')}>{full ? tr('已满') : `${filled}/${all.length}`}</small>
                 </span>
@@ -487,10 +487,10 @@ export function RoleCounts({ board }: { board: CtaBoard }) {
   const filled = board.slots.filter(s => s.taken).length;
   const callers = board.slots.filter(s => s.label === 'Caller');
   const chip = (key: string, label: string, value: string, dot?: string) => (
-    <span key={key} className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11.5px]">
+    <span key={key} className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-xs">
       {dot && <span className={clsx('h-2 w-2 rounded-[3px]', dot)} />}
-      <span className="font-medium uppercase tracking-wide text-slate-400">{label}</span>
-      <b className="font-semibold text-white">{value}</b>
+      <span className="font-medium text-slate-400">{label}</span>
+      <b className="font-semibold text-slate-100">{value}</b>
     </span>
   );
   return (
@@ -537,8 +537,8 @@ export function EventInfo({ event }: { event: CtaBoard['event'] }) {
   const fmt = (timeZone?: string) => start.toLocaleString(locale, { month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', ...(timeZone ? { timeZone } : {}) });
   const cell = (label: string, value: ReactNode, key: string) => (
     <div key={key} className="min-w-0">
-      <div className="text-[10.5px] font-medium uppercase tracking-wider text-slate-500">{label}</div>
-      <div className="truncate text-[13px] font-medium text-white">{value}</div>
+      <div className="text-xs font-medium text-slate-500">{label}</div>
+      <div className="truncate text-[13px] font-medium text-slate-100">{value}</div>
     </div>
   );
   return (
@@ -546,7 +546,7 @@ export function EventInfo({ event }: { event: CtaBoard['event'] }) {
       <div className="col-span-2 flex min-w-0 items-center gap-2 sm:col-span-1 sm:pr-2">
         <Clock className={clsx('h-4 w-4 shrink-0', until.started ? 'text-emerald-300' : 'text-boar-300')} />
         <div className="min-w-0">
-          <div className="text-[10.5px] font-medium uppercase tracking-wider text-slate-500">{until.started ? tr('状态') : tr('距开打')}</div>
+          <div className="text-xs font-medium text-slate-500">{until.started ? tr('状态') : tr('距开打')}</div>
           <div className={clsx('font-mono text-[18px] font-semibold leading-tight', until.started ? 'text-emerald-300' : 'text-boar-200')}>{until.text}</div>
         </div>
       </div>
@@ -611,7 +611,7 @@ export function LayoutControls({ layout, setLayout }: { layout: CtaLayout; setLa
             key={size}
             aria-pressed={layout.size === size}
             onClick={() => setLayout({ size })}
-            className={clsx('rounded-md px-2.5 py-1 text-xs font-medium', layout.size === size ? 'bg-white/[0.14] text-white' : 'text-slate-400 hover:text-white')}
+            className={clsx('rounded-md px-2.5 py-1 text-xs font-medium', layout.size === size ? 'bg-white/[0.14] text-slate-100' : 'text-slate-400 hover:text-slate-100')}
             title={size === 'full' ? tr('正常大小，一行放不下自动换行') : tr('所有队缩到一屏')}
           >
             {size === 'full' ? tr('正常') : tr('一屏')}
@@ -773,7 +773,7 @@ export function CtaBoardView({
             <section key={t} className={clsx(wide && 'glass rounded-2xl', wide && !fit && 'min-w-0 p-3', fit && 'min-w-0 p-1.5')}>
               {wide && (
                 <div className={clsx('flex items-center gap-2', fit ? 'mb-1 px-0.5' : 'mb-2')}>
-                  <h2 className={clsx('truncate font-semibold text-white', fit ? 'text-[13px]' : 'text-base')}>{teamLabel(t, board.event.teams[t])}</h2>
+                  <h2 className={clsx('truncate font-semibold text-slate-100', fit ? 'text-[13px]' : 'text-base')}>{teamLabel(t, board.event.teams[t])}</h2>
                   {all[0]?.bsGroup && <BsChip group={all[0].bsGroup} />}
                   <span className="shrink-0 text-xs text-slate-400">
                     {filled}/{all.length}
@@ -793,7 +793,7 @@ export function CtaBoardView({
                     <div key={role} className={fit ? 'mt-1' : 'mt-2.5'}>
                       <div className={clsx('flex items-center gap-2 px-0.5', fit ? 'pb-0.5' : 'pb-1.5 pt-1')}>
                         <span className={clsx('h-2 w-2 rounded-[3px]', CTA_ROLE_DOT[role] ?? 'bg-slate-400')} />
-                        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{roleLabel(role)}</span>
+                        <span className="text-[11px] font-semibold text-slate-400">{roleLabel(role)}</span>
                         <em className="ml-auto text-xs not-italic text-slate-500">{tr('空 {0}/{1}', inRole.filter(s => !s.taken).length, inRole.length)}</em>
                       </div>
                       <div className={clsx('grid', fit ? 'gap-1' : 'gap-1.5')}>{group.map(row)}</div>
@@ -810,7 +810,7 @@ export function CtaBoardView({
       {hover && <BuildPopover slot={hover.slot} rect={hover.rect} names={board.itemNames} />}
       {menu?.slot.taken?.memberId && onMark && (
         <div
-          className="glass-strong fixed z-50 grid min-w-[150px] gap-0.5 rounded-xl p-1 text-sm"
+          className="glass-strong fixed z-50 grid min-w-[152px] gap-0.5 rounded-xl p-1 text-sm"
           style={{ left: Math.min(menu.x, window.innerWidth - 170), top: Math.min(menu.y, window.innerHeight - 140) }}
           onClick={e => e.stopPropagation()}
         >
@@ -861,7 +861,7 @@ function PeopleZone({
   const drop = drag ? dropHandlers((memberId, characterId) => drag.onDrop(memberId, { zone }, characterId), setOver) : {};
   return (
     <section {...drop} className={clsx('glass min-w-0 rounded-2xl p-3 transition-shadow', over && 'ring-2 ring-sky-400/80')}>
-      <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-white">
+      <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-100">
         {icon}
         {title} <span className="text-xs font-normal text-slate-400">{people.length}</span>
         <span className="ml-auto truncate text-[11px] font-normal text-slate-500">{hint}</span>

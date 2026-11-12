@@ -8,6 +8,7 @@ import { patch, post, qs, useApi } from '@/lib/api';
 import { silver, SLOT_LABELS, utc } from '@/lib/format';
 import { useMe } from '@/components/shell';
 import { ItemLine } from '@/components/items';
+import { groupByLevel, levelParts } from '@/lib/mealLevel';
 import { LockerAssign } from '@/components/locker';
 import { Lightbox } from '@/components/attendance';
 import { MealItemList, type MealItem } from '@/components/meal';
@@ -122,7 +123,7 @@ export default function MealPacksPage() {
             {data?.packs.map(p => (
               <button key={p.id} className="card p-4 text-left transition hover:border-boar-500/60" onClick={() => setOpenId(p.id)}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-white">{p.name}</span>
+                  <span className="font-semibold text-slate-100">{p.name}</span>
                   <span className={clsx('chip', STATUS[p.status]?.cls)}>{STATUS[p.status]?.label}</span>
                 </div>
                 <div className="mt-1 text-xs text-slate-500">
@@ -180,6 +181,8 @@ function PackModal({ id, onClose }: { id: string; onClose: () => void }) {
   const open = data?.status === 'open';
   const manager = me.member.isAdmin || me.member.canMealDispatch;
   const recipients = (data?.recipients ?? []).filter(r => matches(search, r.memberName, r.discordName, r.kookName, r.lockerLabel));
+  // 拣货单：同一件物品、同一平级（6.3 / 7.2 / 8.1 = 平 9）合并一行，明细写在下面
+  const pickList = data ? groupByLevel(data.pickList, data.labels, id => data.pickList.find(p => p.itemId === id)?.slot) : [];
 
   return (
     <Modal
@@ -204,7 +207,7 @@ function PackModal({ id, onClose }: { id: string; onClose: () => void }) {
             ) : (
               <>
                 {data.name}
-                <button onClick={() => setRenaming(data.name)} className="text-slate-500 hover:text-white" aria-label={tr('改名')}>
+                <button onClick={() => setRenaming(data.name)} className="text-slate-500 hover:text-slate-100" aria-label={tr('改名')}>
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
               </>
@@ -268,16 +271,20 @@ function PackModal({ id, onClose }: { id: string; onClose: () => void }) {
               <div className="py-6 text-center text-sm text-slate-500">{tr('没有从物品目录选的东西（只有备注）')}</div>
             ) : (
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {data.pickList.map(p => (
-                  <ItemLine
-                    key={`${p.itemId}|${p.quality}`}
-                    itemId={p.itemId}
-                    quality={p.quality}
-                    count={p.count}
-                    label={data.labels[p.itemId] ?? p.itemId}
-                    sub={tr('{0} · {1} 张饭票', p.slot ? SLOT_LABELS[p.slot] ?? p.slot : '—', p.requestCount)}
-                  />
-                ))}
+                {pickList.map(p => {
+                  const slot = p.parts[0].slot;
+                  const parts = levelParts(p);
+                  return (
+                    <ItemLine
+                      key={p.key}
+                      itemId={p.itemId}
+                      quality={p.quality}
+                      count={p.count}
+                      label={p.label}
+                      sub={`${tr('{0} · {1} 张饭票', slot ? SLOT_LABELS[slot] ?? slot : '—', p.parts.reduce((sum, x) => sum + x.requestCount, 0))}${parts ? ` · ${parts}` : ''}`}
+                    />
+                  );
+                })}
               </div>
             )
           ) : (
@@ -400,7 +407,7 @@ function RecipientCard({
     <div className={clsx('rounded-xl border p-3', r.delivered ? 'border-emerald-500/30 bg-emerald-500/5' : skipped ? 'border-white/[0.05] opacity-60' : 'border-white/[0.08] bg-white/[0.04]')}>
       <div className="flex flex-wrap items-center gap-2">
         <LockerAssign memberId={r.memberId} memberName={r.memberName} label={r.lockerLabel} onSaved={onChanged} className="text-sm font-semibold" />
-        <span className="font-semibold text-white">{r.memberName}</span>
+        <span className="font-semibold text-slate-100">{r.memberName}</span>
         {(r.discordName ?? r.kookName) && <span className="text-xs text-slate-400">@{r.discordName ?? r.kookName}</span>}
         <span className="text-xs text-slate-500">{tr('余额 {0}', silver(r.balance))}</span>
         <div className="ml-auto flex items-center gap-2">
@@ -478,7 +485,7 @@ function RecipientCard({
             {t.evidenceUrl && (
               <button onClick={() => onView(t.evidenceUrl!)} className="shrink-0" title={tr('点击放大')}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={t.evidenceUrl} alt={tr('截图')} className="max-h-28 max-w-[150px] rounded-lg border border-white/[0.12] hover:border-boar-500" />
+                <img src={t.evidenceUrl} alt={tr('截图')} className="max-h-28 max-w-[152px] rounded-lg border border-white/[0.12] hover:border-boar-500" />
               </button>
             )}
           </div>
@@ -584,7 +591,7 @@ function Stats() {
       {data && data.tickets > 0 && (
         <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
           <div className="card p-4">
-            <div className="mb-3 text-sm font-semibold text-white">{tr('发了哪些东西')}</div>
+            <div className="mb-3 text-sm font-semibold text-slate-100">{tr('发了哪些东西')}</div>
             {data.items.length === 0 && <div className="text-sm text-slate-500">{tr('只有备注，没有从物品目录选的东西')}</div>}
             <div className="grid gap-2 sm:grid-cols-2">
               {data.items.map(item => (
@@ -611,7 +618,7 @@ function Stats() {
               <tbody>
                 {data.members.map(m => (
                   <tr key={m.memberId}>
-                    <td className="text-white">{m.memberName}</td>
+                    <td className="text-slate-100">{m.memberName}</td>
                     <td className="text-right text-slate-300">{m.tickets}</td>
                     <td className="text-right font-mono text-boar-400">{silver(m.amount)}</td>
                   </tr>

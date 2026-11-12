@@ -25,7 +25,7 @@ export default function BuildsPage() {
     <>
       <PageHeader title={tr('配装')} subtitle={tr('公会推荐的各职责配装。估值按当前市场价（品质 1、每个部位第一个备选）。')} />
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <button className={`btn-sm btn ${role === '' ? 'bg-white/[0.14] text-white' : 'text-slate-400'}`} onClick={() => setRole('')}>{tr('全部')}</button>
+        <button className={`btn-sm btn ${role === '' ? 'bg-white/[0.14] text-slate-100' : 'text-slate-400'}`} onClick={() => setRole('')}>{tr('全部')}</button>
         {me.settings.roles.map(r => (
           <button key={r} className={`rounded-full ${role === r ? 'ring-2 ring-boar-500 ring-offset-2 ring-offset-ink-950' : 'opacity-70'}`} onClick={() => setRole(r)}>
             <RoleBadge role={r} />

@@ -45,9 +45,11 @@ import {
 } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, post, put, useApi } from '@/lib/api';
-import { getLang, hasStoredLang, storeLang, tr } from '@/lib/i18n';
+import { getLang, hasStoredLang, storeLang, switchLang, tr, type Lang } from '@/lib/i18n';
 import { setRoleNames } from '@/lib/roles';
 import type { MeResponse } from '@/lib/types';
+import { LangMenu } from './lang-switch';
+import { ThemeToggle } from './theme-switch';
 import { Loading } from './ui';
 
 const MeContext = createContext<MeResponse | null>(null);
@@ -116,6 +118,24 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
 
   useEffect(() => setOpen(false), [pathname]);
 
+  // 右上角的语言切换：先存到账号（换设备也跟着走），再刷新页面
+  const [langBusy, setLangBusy] = useState(false);
+  const changeLang = async (lang: Lang) => {
+    setLangBusy(true);
+    try {
+      await put('/me/language', { language: lang });
+      switchLang(lang);
+    } catch {
+      setLangBusy(false);
+    }
+  };
+  const prefs = (
+    <div className="flex items-center gap-1">
+      <LangMenu onChange={changeLang} busy={langBusy} />
+      <ThemeToggle />
+    </div>
+  );
+
   // 语言跟着账号走：账号里选过就用账号的；没选过但这个浏览器在登录页选过，就记到账号上
   useEffect(() => {
     if (!me) return;
@@ -163,7 +183,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
         <div className="card max-w-md p-8 text-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/boar.png" alt="" className="mx-auto mb-3 h-14 w-14" />
-          <div className="mb-2 text-lg font-semibold text-white">{tr('无法进入')}</div>
+          <div className="mb-2 text-lg font-semibold text-slate-100">{tr('无法进入')}</div>
           <div className="mb-4 text-sm text-slate-400">{error}</div>
           <button
             className="btn-ghost"
@@ -289,53 +309,52 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
         href={item.href}
         aria-current={active ? 'page' : undefined}
         className={clsx(
-          'relative flex min-h-[36px] items-center gap-2.5 rounded-[10px] px-3 text-sm transition-colors duration-150',
-          active ? 'bg-boar-500/[0.14] font-medium text-boar-200' : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+          'flex min-h-[32px] items-center gap-2.5 rounded-lg px-2 text-sm transition-colors duration-150',
+          active ? 'bg-ink-700 text-slate-100 shadow-[inset_0_0_0_1px_rgb(var(--c-white)/0.07)]' : 'text-slate-400 hover:bg-ink-800 hover:text-slate-100'
         )}
       >
-        {active && <span className="absolute inset-y-2 left-0 w-[3px] rounded-r bg-boar-400" />}
-        <Icon className={clsx('h-4 w-4 shrink-0', active ? 'text-boar-300' : 'text-slate-400')} />
+        <Icon className={clsx('h-4 w-4 shrink-0', active ? 'text-boar-400' : 'text-slate-500')} />
         <span className="flex-1 truncate">{item.label}</span>
-        {item.badge ? <span className="rounded-md bg-rose-500 px-1.5 py-px text-[10px] font-bold text-white">{item.badge > 99 ? '99+' : item.badge}</span> : null}
+        {item.badge ? <span className="font-mono text-xs text-boar-300">{item.badge > 99 ? '99+' : item.badge}</span> : null}
       </Link>
     );
   };
 
   const sidebar = (
-    <nav className="flex h-full flex-col gap-5 overflow-y-auto p-3">
-      <Link href="/dashboard" className="flex items-center gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-white/[0.05]">
-        <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-boar-400/30 bg-boar-500/15">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/boar.png" alt="" className="h-8 w-8" />
-        </span>
+    <nav className="flex h-full flex-col">
+      <Link href="/dashboard" className="flex shrink-0 items-center gap-3 px-5 pb-4 pt-5">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/boar.png" alt="" className="-my-1 h-[52px] w-[52px]" />
         <div className="leading-tight">
-          <div className="text-[15px] font-bold tracking-tight text-white">Boar Army</div>
-          <div className="text-[11px] text-slate-400">{tr('Regear · 亚服')}</div>
+          <div className="text-base font-semibold tracking-tight text-slate-100">Boar Army</div>
+          <div className="text-xs text-slate-500">{tr('Regear · 亚服')}</div>
         </div>
       </Link>
-      <div>
-        <div className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">{tr('我的')}</div>
+      <div className="flex-1 overflow-y-auto px-3 pb-4 [scrollbar-width:thin]">
+      <div className="mt-1">
+        <div className="px-2 pb-1 text-xs text-slate-500">{tr('我的')}</div>
         <div className="flex flex-col gap-0.5">{memberNav.map(link)}</div>
       </div>
       {adminNav
         .map(group => ({ ...group, items: group.items.filter(item => (item.permissions ?? [group.permission]).some(p => can(me.member, p))) }))
         .filter(group => group.items.length > 0)
         .map(group => (
-          <div key={group.title}>
-            <div className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">{tr('管理 · {0}', group.title)}</div>
+          <div key={group.title} className="mt-5">
+            <div className="px-2 pb-1 text-xs text-slate-500">{tr('管理 · {0}', group.title)}</div>
             <div className="flex flex-col gap-0.5">{group.items.map(link)}</div>
           </div>
         ))}
-      <div className="mt-auto flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.04] p-2">
+      </div>
+      <div className="flex shrink-0 items-center gap-2.5 border-t border-white/[0.10] px-4 py-3">
         {me.member.avatarUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={me.member.avatarUrl} alt="" className="h-9 w-9 rounded-full ring-2 ring-boar-500/40" />
+          <img src={me.member.avatarUrl} alt="" className="h-8 w-8 shrink-0 rounded-full" />
         ) : (
-          <div className="avatar h-9 w-9">{me.member.displayName.slice(0, 1)}</div>
+          <div className="avatar h-8 w-8">{me.member.displayName.slice(0, 1)}</div>
         )}
         <div className="min-w-0 flex-1 leading-tight">
-          <div className="truncate text-sm text-white">{me.member.displayName}</div>
-          <div className="truncate text-[11px] text-slate-500">
+          <div className="truncate text-sm text-slate-100">{me.member.displayName}</div>
+          <div className="truncate text-xs text-slate-500">
             {me.member.isAdmin ? tr('管理员') : [me.member.canRegear && 'Regear', me.member.canAttendance && tr('出勤统计'), me.member.canMealDispatch && tr('饭票分发'), me.member.canMealPack && tr('饭票打包')].filter(Boolean).join(' · ') || tr('成员')}
             {me.member.lockerLabel ? tr(' · 箱子 {0}', me.member.lockerLabel) : ''}
           </div>
@@ -343,7 +362,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
         <button
           title={tr('退出登录')}
           aria-label={tr('退出登录')}
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-ink-700 hover:text-slate-100"
           onClick={async () => {
             await post('/auth/logout').catch(() => undefined);
             window.location.href = '/login';
@@ -358,30 +377,33 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
   return (
     <MeContext.Provider value={me}>
       <MenuContext.Provider value={() => setOpen(true)}>
-      <div className="min-h-screen lg:pl-[17rem]">
-        <aside className="glass fixed inset-y-3 left-3 z-30 hidden w-60 rounded-2xl lg:block">{sidebar}</aside>
-        <header className={clsx('glass sticky top-0 z-20 flex items-center gap-3 !border-x-0 !border-t-0 px-4 py-2 lg:hidden', bare && 'hidden')}>
-          <button onClick={() => setOpen(true)} className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10" aria-label={tr('菜单')}>
+      <div className="min-h-screen lg:pl-[248px]">
+        <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] border-r border-white/[0.10] bg-ink-850 lg:block">{sidebar}</aside>
+        <header className={clsx('sticky top-0 z-20 flex items-center gap-2 border-b border-white/[0.10] bg-ink-850 px-3 py-2 lg:hidden', bare && 'hidden')}>
+          <button onClick={() => setOpen(true)} className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-ink-700 hover:text-slate-100" aria-label={tr('菜单')}>
             <Menu className="h-5 w-5" />
           </button>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/boar.png" alt="" className="h-7 w-7" />
-          <span className="text-sm font-semibold text-white">Boar Army Regear</span>
+          <img src="/boar.png" alt="" className="h-9 w-9" />
+          <span className="text-sm font-semibold text-slate-100">Boar Army Regear</span>
+          <div className="ml-auto">{prefs}</div>
         </header>
         {open && (
-          <div className="fixed inset-0 z-40 bg-[rgba(3,5,12,0.6)] backdrop-blur-sm lg:hidden" onClick={() => setOpen(false)}>
-            <aside className="glass-strong relative h-full w-72 rounded-r-2xl" onClick={e => e.stopPropagation()}>
-              <button onClick={() => setOpen(false)} className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10" aria-label={tr('关闭菜单')}>
+          <div className="fixed inset-0 z-40 bg-black/60 lg:hidden" onClick={() => setOpen(false)}>
+            <aside className="relative h-full w-[280px] border-r border-white/[0.10] bg-ink-850" onClick={e => e.stopPropagation()}>
+              <button onClick={() => setOpen(false)} className="absolute right-3 top-5 z-10 flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-ink-700 hover:text-slate-100" aria-label={tr('关闭菜单')}>
                 <X className="h-5 w-5" />
               </button>
               {sidebar}
             </aside>
           </div>
         )}
-        {bare ? children : <main className={clsx('mx-auto max-w-[1500px] px-4 py-5 lg:px-8 lg:py-8', !admin && 'pb-[calc(88px+env(safe-area-inset-bottom))] lg:pb-8')}>{children}</main>}
+        {/* 电脑上：主区右上角固定一条，放语言和深色 / 亮色切换（手机上在顶栏右边） */}
+        <div className="sticky top-0 z-20 hidden h-12 items-center justify-end border-b border-white/[0.07] bg-ink-900/90 px-8 lg:flex">{prefs}</div>
+        {bare ? children : <main className={clsx('mx-auto max-w-[1500px] px-4 py-5 lg:px-8 lg:pb-8 lg:pt-6', !admin && 'pb-[calc(88px+env(safe-area-inset-bottom))] lg:pb-8')}>{children}</main>}
         {/* 手机上成员页的底部标签栏：最常用的几页一下就到，其余在「更多」（侧边栏抽屉） */}
         {!admin && !bare && (
-          <nav className="glass-strong fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 !border-x-0 !border-b-0 pb-[env(safe-area-inset-bottom)] lg:hidden" aria-label={tr('常用页面')}>
+          <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-white/[0.10] bg-ink-850 pb-[env(safe-area-inset-bottom)] lg:hidden" aria-label={tr('常用页面')}>
             {[
               { href: '/dashboard', label: tr('概览'), icon: LayoutDashboard },
               { href: '/deaths', label: tr('死亡'), icon: Skull },
@@ -391,13 +413,13 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
               const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
               const Icon = item.icon;
               return (
-                <Link key={item.href} href={item.href} aria-current={active ? 'page' : undefined} className={clsx('flex flex-col items-center gap-0.5 py-2 text-[11px]', active ? 'text-boar-300' : 'text-slate-400')}>
+                <Link key={item.href} href={item.href} aria-current={active ? 'page' : undefined} className={clsx('flex flex-col items-center gap-0.5 py-2 text-[11px]', active ? 'text-boar-300' : 'text-slate-500')}>
                   <Icon className="h-5 w-5" />
                   {item.label}
                 </Link>
               );
             })}
-            <button onClick={() => setOpen(true)} className="flex flex-col items-center gap-0.5 py-2 text-[11px] text-slate-400">
+            <button onClick={() => setOpen(true)} className="flex flex-col items-center gap-0.5 py-2 text-[11px] text-slate-500">
               <Menu className="h-5 w-5" />
               {tr('更多')}
             </button>

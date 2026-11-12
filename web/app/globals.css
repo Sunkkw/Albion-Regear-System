@@ -3,104 +3,105 @@
 @tailwind utilities;
 
 /*
- * 视觉：Glassmorphism + Flat Design
- *   - 结构层（侧边栏、卡片、弹窗、表头、提示）= 毛玻璃：半透明 + 背景模糊 + 1px 亮边 + 顶部一道反光
- *   - 操作层（按钮、标签、输入框、分段按钮）= 扁平：纯色、无阴影无渐变、150ms 颜色过渡
- *   - 背后是固定的彩色光斑（琥珀 = 野猪主色、紫、蓝），玻璃才看得出层次
+ * 视觉：暖石墨 + 野猪琥珀
+ *   - 背景、表面、边框、文字都从一条暖中性色阶来（tailwind.config.js 的 ink / slate）
+ *   - 层次靠表面深浅 + 6–8% 的细线，不用毛玻璃、光斑和发光
+ *   - 琥珀只用在主按钮、导航选中、关键数字；颜色留给装备图标和图表
+ *   - 类名沿用以前的（glass / card / btn-* / seg / chip），各页面不用改就换了外观
+ *   - 深色 / 亮色：颜色变量在 lib/theme-colors.js，<html data-theme="light"> 切到亮色（成员在侧边栏自己换）
  */
 :root {
   color-scheme: dark;
-  --bg: #05070f;
-  --glass: rgba(255, 255, 255, 0.045);
-  --glass-hover: rgba(255, 255, 255, 0.07);
-  --glass-strong: rgba(14, 19, 36, 0.78);
-  --glass-border: rgba(255, 255, 255, 0.09);
-  --glass-highlight: rgba(255, 255, 255, 0.07);
-  --line: rgba(255, 255, 255, 0.06);
-  --blur: 18px;
+  --bg: rgb(var(--c-ink-900));
+  --surface: rgb(var(--c-ink-850));
+  --surface-2: rgb(var(--c-ink-800));
+  --surface-3: rgb(var(--c-ink-700));
+  --line: rgb(var(--c-white) / 0.11);
+  --line-strong: rgb(var(--c-white) / 0.16);
+  --overlay-shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.6);
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+  --line: rgb(var(--c-white) / 0.18);
+  --line-strong: rgb(var(--c-white) / 0.26);
+  --border-boost: 1.8;
+  --overlay-shadow: 0 12px 32px -12px rgba(28, 27, 24, 0.22);
 }
 
 html { background: var(--bg); }
-body { color: #dbe3f4; background: transparent; }
+body { color: rgb(var(--c-slate-200)); background: var(--bg); }
 body { font-family: theme('fontFamily.sans'); font-variant-numeric: tabular-nums; min-height: 100vh; }
 /* 韩文界面：韩文字形优先用 KR 版（SC 版只带极少韩文字） */
 :lang(ko) body { font-family: 'Noto Sans KR Variable', theme('fontFamily.sans'); }
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(42rem 32rem at 6% -8%, rgba(224, 163, 58, 0.30), transparent 62%),
-    radial-gradient(38rem 30rem at 102% 4%, rgba(139, 92, 246, 0.26), transparent 60%),
-    radial-gradient(44rem 34rem at 55% 112%, rgba(14, 165, 233, 0.22), transparent 62%),
-    radial-gradient(30rem 24rem at 0% 100%, rgba(236, 72, 153, 0.12), transparent 60%);
-}
-/* 数字列：同一套字体，只是数字等宽 + 稍微收紧 */
-.font-mono { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+:lang(ko) .font-mono { font-family: 'IBM Plex Mono', 'Noto Sans KR Variable', theme('fontFamily.sans'); }
+.font-mono { font-variant-numeric: tabular-nums; }
 input, select, textarea, button { font-family: inherit; }
-select option, select optgroup { background: #0e1426; color: #e2e8f0; }
-::selection { background: rgba(224, 163, 58, 0.35); }
+select option, select optgroup { background: rgb(var(--c-ink-800)); color: rgb(var(--c-slate-100)); }
+::selection { background: rgba(224, 163, 58, 0.3); }
 
 /* 键盘操作时一定看得到焦点 */
-:focus-visible { outline: 2px solid rgba(240, 185, 85, 0.85); outline-offset: 2px; border-radius: 8px; }
+:focus-visible { outline: 2px solid rgba(232, 176, 76, 0.85); outline-offset: 2px; border-radius: 8px; }
 
 @layer components {
-  /* ---------- 玻璃 ---------- */
+  /* ---------- 表面（沿用 glass 的名字，已经不是毛玻璃） ---------- */
   .glass {
-    background: var(--glass);
-    border: 1px solid var(--glass-border);
-    box-shadow: inset 0 1px 0 var(--glass-highlight);
-    -webkit-backdrop-filter: blur(var(--blur)) saturate(140%);
-    backdrop-filter: blur(var(--blur)) saturate(140%);
+    background: var(--surface);
+    border: 1px solid var(--line);
   }
+  /* 浮层：弹窗、抽屉、提示、下拉 */
   .glass-strong {
-    background: var(--glass-strong);
-    border: 1px solid var(--glass-border);
-    box-shadow: inset 0 1px 0 var(--glass-highlight), 0 24px 60px -24px rgba(0, 0, 0, 0.7);
-    -webkit-backdrop-filter: blur(24px) saturate(150%);
-    backdrop-filter: blur(24px) saturate(150%);
+    background: var(--surface-2);
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--overlay-shadow);
   }
-  .card { @apply glass rounded-2xl; }
+  .card { @apply glass rounded-[14px]; }
 
-  /* ---------- 扁平按钮 ---------- */
+  /* ---------- 按钮 ---------- */
   .btn {
-    @apply inline-flex min-h-[36px] select-none items-center justify-center gap-1.5 rounded-[10px] px-3.5 py-1.5 text-sm font-medium
-      transition-colors duration-150 ease-out disabled:cursor-not-allowed disabled:opacity-45;
+    @apply inline-flex min-h-[36px] select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-sm font-medium
+      transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100;
+    transition-timing-function: var(--ease);
   }
-  .btn-primary { @apply btn bg-boar-500 text-ink-950 hover:bg-boar-400 active:bg-boar-600; }
-  .btn-ghost { @apply btn border border-white/10 bg-white/[0.04] text-slate-200 hover:border-white/20 hover:bg-white/[0.09] hover:text-white; }
-  .btn-danger { @apply btn border border-rose-400/30 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20; }
-  .btn-success { @apply btn bg-emerald-500 text-ink-950 hover:bg-emerald-400 active:bg-emerald-600; }
-  .btn-sm { @apply min-h-[28px] rounded-lg px-2.5 py-1 text-xs; }
+  .btn-primary { @apply btn bg-boar-500 text-onaccent hover:bg-[#e8b04c] active:bg-[#c2861f]; }
+  .btn-ghost { @apply btn border border-white/[0.12] bg-ink-800 text-slate-200 hover:bg-ink-700 hover:text-slate-100; }
+  .btn-danger { @apply btn border border-rose-400/30 bg-transparent text-rose-300 hover:bg-rose-500/10; }
+  .btn-success { @apply btn bg-[#7fb88f] text-onaccent hover:bg-[#92c6a1] active:bg-[#6ea27d]; }
+  .btn-sm { @apply min-h-[32px] rounded-lg px-3 py-1 text-xs; }
 
   /* ---------- 表单 ---------- */
   .input {
-    @apply w-full rounded-[10px] border border-white/10 bg-black/25 px-3 py-[7px] text-sm text-slate-100 placeholder:text-slate-500
-      transition-colors duration-150 hover:border-white/20 focus:border-boar-400/80 focus:bg-black/35 focus:outline-none focus:ring-2 focus:ring-boar-500/25;
+    @apply w-full rounded-lg border border-white/[0.11] bg-ink-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500
+      transition-colors duration-150 hover:border-white/[0.14] focus:border-boar-400/70 focus:outline-none focus:ring-2 focus:ring-boar-500/20;
   }
   .input:focus-visible { outline: none; }
   input[type='checkbox'], input[type='radio'] { accent-color: #e0a33a; }
-  .label { @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400; }
+  .label { @apply mb-1.5 block text-xs font-medium text-slate-400; }
 
   /* ---------- 标签 / 分段按钮 / 头像 ---------- */
-  .chip { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold; }
+  .chip { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium; }
+  /* 标签里的小色点：职责、标签、状态用它区分，不用整块彩色底 */
+  .chip-dot { @apply h-1.5 w-1.5 shrink-0 rounded-full; }
   .seg {
-    @apply inline-flex min-h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.03] px-3 text-xs font-medium text-slate-300
-      transition-colors duration-150 hover:bg-white/[0.08] hover:text-white;
+    @apply inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/[0.10] bg-ink-850 px-3 text-xs font-medium text-slate-400
+      transition-colors duration-150 hover:border-white/[0.14] hover:text-slate-100;
   }
-  .seg-on { @apply border-boar-500 bg-boar-500 text-ink-950 hover:bg-boar-400 hover:text-ink-950; }
-  .avatar { @apply flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-boar-500/20 text-xs font-semibold text-boar-200; }
+  /* 选中：浅一级的表面 + 细线，不再是整块琥珀 */
+  .seg-on { @apply border-white/[0.14] bg-ink-600 text-slate-100 hover:text-slate-100; }
+  .avatar { @apply flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink-600 text-xs font-medium text-slate-300; }
+  /* 箱子编号：货签样式，全站凡是显示箱子的地方都用它 */
+  .locker-tag {
+    @apply inline-flex h-[22px] items-center whitespace-nowrap rounded border border-white/[0.14] px-1.5 font-mono text-xs text-slate-100;
+  }
 
   /* ---------- 表格 ---------- */
   .table { @apply w-full text-left text-sm; }
   .table th {
-    @apply sticky top-0 z-10 whitespace-nowrap border-b border-white/[0.08] bg-[rgba(14,19,36,0.88)] px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 backdrop-blur-md;
+    @apply sticky top-0 z-10 whitespace-nowrap border-b border-white/[0.10] bg-ink-800 px-3 py-2.5 text-xs font-medium text-slate-500;
   }
-  .table td { @apply border-b border-white/[0.05] px-3 py-2.5; }
+  .table td { @apply border-b border-white/[0.07] px-3 py-2.5; }
   .table tbody tr { @apply transition-colors duration-150; }
-  .table tbody tr:hover { @apply bg-white/[0.035]; }
+  .table tbody tr:hover { @apply bg-white/[0.025]; }
   .table tbody tr:last-child td { @apply border-b-0; }
 }
 
@@ -119,8 +120,8 @@ select option, select optgroup { background: #0e1426; color: #e2e8f0; }
 }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
-::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.2); background-clip: padding-box; border: 2px solid transparent; }
+::-webkit-scrollbar-thumb { background: rgb(var(--c-white) / 0.14); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: rgb(var(--c-white) / 0.24); background-clip: padding-box; border: 2px solid transparent; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 @media (prefers-reduced-motion: reduce) {

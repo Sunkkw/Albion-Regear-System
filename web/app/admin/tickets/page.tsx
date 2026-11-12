@@ -70,7 +70,7 @@ function Tickets() {
       <BotStatusBar need={['discord']} />
       <SettingsCard />
 
-      <h2 className="mb-2 mt-6 text-sm font-semibold text-white">{tr('Ticket 列表')}</h2>
+      <h2 className="mb-2 mt-6 text-sm font-semibold text-slate-100">{tr('Ticket 列表')}</h2>
       <Tabs<Filter>
         value={filter}
         onChange={setFilter}
@@ -99,7 +99,7 @@ function Tickets() {
             <tbody>
               {rows.map(t => (
                 <tr key={t.id} className={clsx(highlight === t.id && 'bg-boar-500/10')}>
-                  <td className="font-mono text-white">#{t.numberLabel}</td>
+                  <td className="font-mono text-slate-100">#{t.numberLabel}</td>
                   <td>{t.category}</td>
                   <td className="text-slate-200">{t.openerName}</td>
                   <td className="whitespace-nowrap font-mono text-xs text-slate-400">{utc(t.openedAt)}</td>

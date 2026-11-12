@@ -135,11 +135,11 @@ export default function DeathPointsPage() {
 
           {!guild && (
             <section>
-              <h2 className="mb-2 text-sm font-semibold text-white">{tr('每个公会')}</h2>
+              <h2 className="mb-2 text-sm font-semibold text-slate-100">{tr('每个公会')}</h2>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {byGuild.map(g => (
                   <button key={g.id} type="button" className="card p-4 text-left hover:bg-white/[0.03]" onClick={() => setGuild(g.id)}>
-                    <div className="font-semibold text-white">{guildName(g.id)}</div>
+                    <div className="font-semibold text-slate-100">{guildName(g.id)}</div>
                     <div className="mt-1 font-mono text-lg text-boar-400">{silver(g.points)}</div>
                     <div className="text-sm text-slate-400">
                       {tr('总死亡 {0}', g.deaths)} · {tr('批准 {0}', g.claims)} · {tr('{0} 人', g.members)} · {Math.round((g.points / Math.max(1, total.points)) * 100)}%
@@ -151,7 +151,7 @@ export default function DeathPointsPage() {
           )}
 
           <section>
-            <h2 className="mb-2 text-sm font-semibold text-white">{tr('每天')}{guild && ` · ${guildName(guild)}`}</h2>
+            <h2 className="mb-2 text-sm font-semibold text-slate-100">{tr('每天')}{guild && ` · ${guildName(guild)}`}</h2>
             <div className="card overflow-x-auto">
               <table className="table">
                 <thead>
@@ -192,7 +192,7 @@ export default function DeathPointsPage() {
                       </tr>
                       {openDay === d.day && (
                         <tr>
-                          <td colSpan={6 + guildColumns.length} className="bg-black/20">
+                          <td colSpan={6 + guildColumns.length} className="bg-ink-950/40">
                             {d.people.length === 0 && <div className="text-sm text-slate-500">{tr('这天没有批准发BA币的死亡')}</div>}
                             <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2 xl:grid-cols-3">
                               {d.people.map(p => (
