@@ -100,6 +100,22 @@ export function createApp() {
   // 生产环境：托管 Next.js 静态导出
   if (fs.existsSync(config.webDir)) {
     const webRoot = path.resolve(config.webDir);
+    // /points.txt 是页面内跳转用的 RSC 数据；有的浏览器（搜狗/Edge/vivo/夸克，或从历史记录点进来）会把它当网页直接打开，
+    // 满屏代码。浏览器当文档打开（不带 RSC 请求头）时跳回对应页面。
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' || !req.path.endsWith('.txt') || req.get('rsc')) return next();
+      const dest = req.get('sec-fetch-dest');
+      const wantsPage = dest ? dest === 'document' || dest === 'iframe' : (req.get('accept') || '').includes('text/html');
+      if (!wantsPage) return next();
+      const pagePath = req.path.endsWith('/index.txt') ? req.path.slice(0, -'index.txt'.length) || '/' : req.path.slice(0, -4);
+      const html = pagePath === '/' ? path.join(webRoot, 'index.html') : path.resolve(webRoot, `.${pagePath.replace(/\/+$/, '')}.html`);
+      if (!html.startsWith(webRoot + path.sep) || !fs.existsSync(html)) return next();
+      const qs = new URLSearchParams(req.url.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '');
+      qs.delete('_rsc');
+      const q = qs.toString();
+      res.set('Cache-Control', 'no-store');
+      res.redirect(302, pagePath + (q ? `?${q}` : ''));
+    });
     // /admin/stats 既有 admin/stats.html 又有 admin/stats/ 目录：优先页面文件（static 会去找目录）
     app.use((req, res, next) => {
       if (req.method !== 'GET' || path.extname(req.path) || req.path === '/') return next();
@@ -115,6 +131,8 @@ export function createApp() {
         setHeaders: (res, file) => {
           if (file.includes(`${path.sep}_next${path.sep}static${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           else if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+          // RSC 数据按 RSC 头区分缓存：浏览器当网页打开同一个 .txt 时不会直接拿预取的缓存显示，而是回到服务器被上面跳转
+          else if (file.endsWith('.txt')) { res.setHeader('Cache-Control', 'no-cache'); res.setHeader('Vary', 'RSC'); }
         },
       })
     );
