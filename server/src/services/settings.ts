@@ -103,6 +103,8 @@ export interface Settings {
   auctionsEnabled: boolean;
   /** 饭票菜单里有东西时，成员只能选菜单里的（关掉 = 菜单只是快捷选择，还能搜整个物品目录） */
   mealMenuOnly: boolean;
+  /** 组队出勤（球 / 风）：加入的队友也必须传截图（不勾 = 只有发起人必传，队友选填） */
+  groupEntryEvidenceRequired: boolean;
   /** 「补装备」比例（%） */
   regearRate: number;
   /** 「发积分」比例（%）：积分 = 估价 × 比例 */
@@ -201,6 +203,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mealTicketsEnabled: true,
   auctionsEnabled: false,
   mealMenuOnly: true,
+  groupEntryEvidenceRequired: false,
   regearRate: 100,
   pointsRate: 100,
   awakenedWeaponPrice: 3_000_000,
@@ -411,6 +414,7 @@ export async function updateSettings(patch: Record<string, unknown>, actorId: st
   if ('mealTicketsEnabled' in patch) next.mealTicketsEnabled = Boolean(patch.mealTicketsEnabled);
   if ('auctionsEnabled' in patch) next.auctionsEnabled = Boolean(patch.auctionsEnabled);
   if ('mealMenuOnly' in patch) next.mealMenuOnly = Boolean(patch.mealMenuOnly);
+  if ('groupEntryEvidenceRequired' in patch) next.groupEntryEvidenceRequired = Boolean(patch.groupEntryEvidenceRequired);
   if ('regearRate' in patch) next.regearRate = rate(patch.regearRate, '补装备比例');
   if ('pointsRate' in patch) next.pointsRate = rate(patch.pointsRate, 'BA币比例');
   if ('awakenedWeaponPrice' in patch) {

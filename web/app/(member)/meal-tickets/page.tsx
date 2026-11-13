@@ -3,12 +3,13 @@
 import { catalogName, getLang, tr } from '@/lib/i18n';
 import clsx from 'clsx';
 import Link from 'next/link';
-import { ImagePlus, Search, Trash2, Utensils } from 'lucide-react';
+import { ImagePlus, Trash2, Utensils } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, post, qs, useApi } from '@/lib/api';
 import { silver, SLOT_LABELS, utc } from '@/lib/format';
 import { Lightbox } from '@/components/attendance';
-import { MEAL_STATUS, MealItemList, MealLockerInfo, PriceTags, type MealTicket } from '@/components/meal';
+import { MEAL_STATUS, MealItemList, MealLockerInfo, MenuPicker, PriceTags, type MealMenuItem as MenuItem, type MealTicket } from '@/components/meal';
+import { OnSiteChip } from '@/components/meal';
 import { ItemIcon } from '@/components/items';
 import { ItemPicker, type CatalogItem } from '@/components/itempicker';
 import { Confirm, Empty, ErrorBox, Field, Loading, PageHeader, Spinner, Stat, useToast } from '@/components/ui';
@@ -116,7 +117,7 @@ export default function MealTicketsPage() {
                     )}
                   </td>
                   <td>
-                    <span className={clsx('chip', MEAL_STATUS[t.status]?.cls)}>{MEAL_STATUS[t.status]?.label ?? t.status}</span>
+                    <span className={clsx('chip', MEAL_STATUS[t.status]?.cls)}>{MEAL_STATUS[t.status]?.label ?? t.status}</span> <OnSiteChip ticket={t} />
                     {(t.deliveredBy ?? t.reviewedBy) && <div className="mt-1 text-[11px] text-slate-500">{t.deliveredBy ?? t.reviewedBy}</div>}
                     {t.status === 'pending' && (
                       <div className="mt-1.5 space-y-1">
@@ -355,65 +356,6 @@ function ApplyForm({ balance, assignees, onDone }: { balance: number; assignees:
             {tr('换一张')}
           </button>
         )}
-      </div>
-    </div>
-  );
-}
-
-interface MenuItem {
-  id: string;
-  itemId: string;
-  group: string;
-  /** 还剩几个能申请；null = 没上限 */
-  stock: number | null;
-  /** 自定义物品图片版本 */
-  image: string | null;
-  name: string;
-  slot: string | null;
-}
-
-/** 饭票菜单（管理员在「饭票菜单」里配的）：按分组显示，点一下加一件 */
-function MenuPicker({ items, onPick }: { items: MenuItem[]; onPick: (item: MenuItem) => void }) {
-  const [q, setQ] = useState('');
-  const text = q.trim().toLowerCase();
-  const shown = text ? items.filter(i => i.name.toLowerCase().includes(text) || i.itemId.toLowerCase().includes(text) || i.group.toLowerCase().includes(text)) : items;
-  const groups = [...new Set(shown.map(i => i.group))];
-  return (
-    <div className="space-y-2">
-      {items.length > 12 && (
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-slate-500" />
-          <input className="input pl-8" placeholder={tr('在菜单里找…')} value={q} onChange={e => setQ(e.target.value)} />
-        </div>
-      )}
-      <div className="max-h-80 space-y-2 overflow-y-auto rounded-lg border border-white/[0.08] bg-ink-950/40 p-2">
-        {groups.map(group => (
-          <div key={group || '-'}>
-            {groups.length > 1 && <div className="mb-1 px-1 text-[11px] font-semibold text-slate-400">{group || tr('其他')}</div>}
-            <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-              {shown
-                .filter(i => i.group === group)
-                .map(item => (
-                  <button
-                    key={item.id}
-                    className="flex items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-                    disabled={item.stock === 0}
-                    onClick={() => onPick(item)}
-                    title={item.itemId.startsWith('CUSTOM_') ? item.name : item.itemId}
-                  >
-                    <ItemIcon itemId={item.itemId} version={item.image} size={32} title={item.name} />
-                    <span className="min-w-0 flex-1 truncate text-sm text-slate-100">{item.name}</span>
-                    {item.stock !== null && (
-                      <span className={clsx('shrink-0 text-[11px]', item.stock === 0 ? 'text-rose-300' : 'text-slate-400')}>
-                        {item.stock === 0 ? tr('已申请完') : tr('剩 {0}', item.stock)}
-                      </span>
-                    )}
-                  </button>
-                ))}
-            </div>
-          </div>
-        ))}
-        {shown.length === 0 && <div className="p-3 text-center text-xs text-slate-500">{tr('菜单里没有找到')}</div>}
       </div>
     </div>
   );

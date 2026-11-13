@@ -5,6 +5,7 @@ import { hasPermission } from '../auth/session';
 import { botStatus } from '../bot/events';
 import { jobStatus } from '../jobs/scheduler';
 import { attendanceCharacterIds } from './attendanceClaims';
+import { pendingGroupCount } from './attendanceGroups';
 import { myScoreRank } from './attendance';
 import { claimDeadline, resubmitDeadline } from './claims';
 import { memberEvents } from './cta';
@@ -145,6 +146,7 @@ export async function adminDashboard(member: Member, options: { countsOnly?: boo
       ? Promise.all([
           prisma.attendanceClaim.count({ where: { status: 'pending', ctaConflict: null } }),
           prisma.attendanceClaim.count({ where: { status: 'pending', ctaConflict: { not: null } } }),
+          pendingGroupCount(),
           options.countsOnly
             ? []
             : prisma.ctaEvent.findMany({
@@ -152,9 +154,10 @@ export async function adminDashboard(member: Member, options: { countsOnly?: boo
                 orderBy: { startTime: 'asc' },
                 select: { code: true, id: true, title: true, status: true, startTime: true, _count: { select: { slots: true } }, signups: { where: { slotId: { not: null } }, select: { id: true } } },
               }),
-        ]).then(([pending, ctaConflict, events]) => ({
+        ]).then(([pending, ctaConflict, groups, events]) => ({
           pending,
           ctaConflict,
+          groups,
           openCta: events.filter(e => e.status === 'open').map(e => ({ id: e.id, title: e.title, startTime: e.startTime, filled: e.signups.length, slots: e._count.slots })),
           // 开打时间已过、还没发出勤分的（锁定 / 结束都算）
           unawardedCta: events.filter(e => e.status !== 'open' && e.startTime.getTime() < Date.now()).map(e => ({ id: e.id, title: e.title, startTime: e.startTime })),

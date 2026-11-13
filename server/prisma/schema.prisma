@@ -54,6 +54,7 @@ model Member {
   canAttendance   Boolean   @default(false) // 出勤统计权限：出勤批准、出勤、出勤分数、成员统计
   canMealDispatch Boolean   @default(false) // 饭票分发权限：把备好货的批次分成打包单、指派给 Regear officer
   canMealPack     Boolean   @default(false) // 饭票打包权限：只能进「饭票打包单」（领包、逐人发放）
+  mealAssignable  Boolean   @default(false) // 饭票：成员能不能把申请指定给这个管理（管理自己在「饭票审批」里打开，默认关）
   mealHouse       String? // 已停用（以前 officer 放饭票的房子，现在饭票放成员自己的箱子）；保留旧数据
   isMember        Boolean   @default(true) // 是否还在 DC/KOOK 服务器、有成员身份组
   lockerLabel     String? // 固定箱子编号，如 "Boar Army A-01"（布局见 services/lockers.ts）
@@ -68,6 +69,7 @@ model Member {
   ledger           PointsLedger[]
   tags             MemberTag[]
   attendanceClaims AttendanceClaim[]
+  attendanceGroups AttendanceGroup[]
   mealTickets      MealTicket[]
   feedbacks        Feedback[]
   auctionsSold     Auction[]         @relation("AuctionSeller")
@@ -272,6 +274,7 @@ model MealTicket {
   chestReleasedAt DateTime?
   deliveredAt     DateTime?
   deliveredBy     String?
+  onSite          Boolean    @default(false) // 现场兑换：管理员当面选东西、直接扣款（一步到「已发放」；撤销 = 整单作废、退钱退库存）
   createdAt       DateTime   @default(now())
   member          Member     @relation(fields: [memberId], references: [id])
   pack            MealPack?  @relation(fields: [packId], references: [id])
@@ -415,6 +418,7 @@ model AttendanceClaim {
   rejectReason  String?
   ctaEventId    String? // CTA 一键发分写的记录（撤销时按它删）
   ctaConflict   String? // 提交时报了某场 CTA、超过 24 小时还没发分（场次标题快照）：审批列表里单独一类，排在最后
+  groupId       String? // 组队出勤（球 / 风）整组批准时写的记录（撤销时按它删）
   createdAt     DateTime  @default(now())
   member        Member?   @relation(fields: [memberId], references: [id])
 
@@ -423,6 +427,50 @@ model AttendanceClaim {
   @@index([memberId])
   @@index([captainName])
   @@index([ctaEventId])
+  @@index([groupId])
+}
+
+// 组队出勤（球 / 风）：一个人发起（类型、数量、时间、球 / 风的位置截图），队友自己加入填位置（截图看设置要不要），
+// 发起人传队伍截图后「提交审批」或过了申请时限就锁表；管理员整组批准时给每人写一条已批准的 AttendanceClaim（groupId）
+model AttendanceGroup {
+  id               String                 @id @default(cuid())
+  code             String                 @unique // 链接里的短码（8 位 base62）
+  kind             String // 出勤类型名（只能是可填数量的类型）
+  count            Int                    @default(1)
+  eventTime        DateTime // 截图右下角的时间（UTC，精确到分钟）
+  captainName      String // 队长（游戏角色名）
+  evidencePath     String // 发起时传的球 / 风截图（右下角时间 + 小地图里的位置，必传）
+  teamEvidencePath String? // 队伍截图：队长在提交审批前必须传（自动锁表的可能没有）
+  note             String?
+  creatorId        String
+  status           String                 @default("open") // open 收人中 | pending 待审批 | approved | rejected
+  submittedAt      DateTime? // 锁表时间（发起人提交 / 过了申请时限自动锁）
+  reviewedBy       String?
+  reviewedAt       DateTime?
+  rejectReason     String?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  creator          Member                 @relation(fields: [creatorId], references: [id])
+  entries          AttendanceGroupEntry[]
+
+  @@index([status, eventTime])
+  @@index([creatorId])
+}
+
+model AttendanceGroupEntry {
+  id            String          @id @default(cuid())
+  groupId       String
+  memberId      String
+  characterId   String
+  characterName String
+  role          String
+  evidencePath  String? // 成员自己的截图（设置里可以要求必传）
+  createdAt     DateTime        @default(now())
+  group         AttendanceGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, memberId])
+  @@unique([groupId, characterId])
+  @@index([characterId])
 }
 
 // 公会成员名单快照（成员统计 / 当前成员与历史成员）
@@ -767,34 +815,34 @@ model CtaTemplate {
 
 // 一场 Mass / CTA
 model CtaEvent {
-  id           String      @id @default(cuid())
-  code         String      @unique // 分享链接里的短码（8 位 base62）；重新生成后旧链接失效
-  title        String
-  startTime    DateTime // 开打时间
-  closeAt      DateTime? // 报名截止，到点自动锁定；空 = 手动锁
-  status       String      @default("draft") // draft | open | locked | ended | cancelled
-  teamsJson    String      @default("[]") // 自定义队名 string[]；空字符串 / 缺 = 按语言显示「一队 / Party 1」
-  note         String? // 全员说明
-  version      Int         @default(0) // 每次报名 / 调整 +1：前端判断要不要重拉
-  templateId   String?
-  createdBy    String
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
-  lockedAt     DateTime?
-  endedAt      DateTime?
-  caller       String? // 表头信息：指挥
-  massLocation String? // 表头信息：集合点 / Mass
-  sets         String? // 表头信息：套数（自由文本，如 1+3）
-  awardedAt    DateTime? // 一键发出勤分的时间（一场只发一次，撤销后清空）
-  awardedBy    String?
-  awardJson    String? // 发了哪些类型、谁到谁没到 { types: [{ name, count }], present, absent }
-  selfFill     Boolean     @default(false) // 成员自填：没有阵容，成员自己选队（pt1 ~ pt7）、职责和武器加位置
-  countsForRate Boolean    @default(false) // 计入出勤率：只有勾了的已结束场次进出勤率（分母和分子）；和出勤分数无关
-  slots        CtaSlot[]
-  signups      CtaSignup[]
-  posts        CtaPost[]
-  bsLinks      CtaBsLink[]
-  battles      CtaEventBattle[]
+  id            String           @id @default(cuid())
+  code          String           @unique // 分享链接里的短码（8 位 base62）；重新生成后旧链接失效
+  title         String
+  startTime     DateTime // 开打时间
+  closeAt       DateTime? // 报名截止，到点自动锁定；空 = 手动锁
+  status        String           @default("draft") // draft | open | locked | ended | cancelled
+  teamsJson     String           @default("[]") // 自定义队名 string[]；空字符串 / 缺 = 按语言显示「一队 / Party 1」
+  note          String? // 全员说明
+  version       Int              @default(0) // 每次报名 / 调整 +1：前端判断要不要重拉
+  templateId    String?
+  createdBy     String
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  lockedAt      DateTime?
+  endedAt       DateTime?
+  caller        String? // 表头信息：指挥
+  massLocation  String? // 表头信息：集合点 / Mass
+  sets          String? // 表头信息：套数（自由文本，如 1+3）
+  awardedAt     DateTime? // 一键发出勤分的时间（一场只发一次，撤销后清空）
+  awardedBy     String?
+  awardJson     String? // 发了哪些类型、谁到谁没到 { types: [{ name, count }], present, absent }
+  selfFill      Boolean          @default(false) // 成员自填：没有阵容，成员自己选队（pt1 ~ pt7）、职责和武器加位置
+  countsForRate Boolean          @default(false) // 计入出勤率：只有勾了的已结束场次进出勤率（分母和分子）；和出勤分数无关
+  slots         CtaSlot[]
+  signups       CtaSignup[]
+  posts         CtaPost[]
+  bsLinks       CtaBsLink[]
+  battles       CtaEventBattle[]
 
   @@index([status, startTime])
 }

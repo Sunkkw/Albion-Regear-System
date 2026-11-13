@@ -2,7 +2,7 @@
 
 import { tr } from '@/lib/i18n';
 import clsx from 'clsx';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { post } from '@/lib/api';
 import { silver, SLOT_LABELS } from '@/lib/format';
@@ -74,6 +74,8 @@ export interface MealTicket {
   assignActive: boolean;
   deliveredAt: string | null;
   deliveredBy: string | null;
+  /** 现场兑换（管理员当面选东西直接扣款） */
+  onSite?: boolean;
   createdAt: string;
   /** 管理端列表才有：申请人当前余额 */
   balance?: number;
@@ -90,6 +92,11 @@ export const MEAL_STATUS: Record<string, { label: string; cls: string }> = {
   rejected: { label: tr('已驳回'), cls: 'bg-rose-500/15 text-rose-300' },
   withdrawn: { label: tr('已撤回'), cls: 'bg-white/[0.08] text-slate-400' },
 };
+
+/** 现场兑换的小标签 */
+export function OnSiteChip({ ticket }: { ticket: { onSite?: boolean } }) {
+  return ticket.onSite ? <span className="chip bg-violet-500/15 text-violet-300">{tr('现场兑换')}</span> : null;
+}
 
 /** 饭票里的物品清单（紧凑行） */
 export function MealItemList({
@@ -148,6 +155,7 @@ export function MealItemList({
 /** 已发放的饭票在哪拿：成员自己的箱子 */
 export function MealLockerInfo({ ticket: t, lockerLabel }: { ticket: MealTicket; lockerLabel: string | null }) {
   if (t.status !== 'delivered') return null;
+  if (t.onSite) return <div className="rounded-lg bg-emerald-500/10 px-2 py-1 text-xs text-emerald-200">{tr('现场兑换，已当面交付（{0}）', t.deliveredBy ?? '')}</div>;
   return <div className="rounded-lg bg-emerald-500/10 px-2 py-1 text-xs text-emerald-200">{tr('放在你的箱子：{0}', lockerLabel ?? tr('还没分配箱子，请联系管理'))}</div>;
 }
 
@@ -308,5 +316,64 @@ export function MealSummaryPanel({
         </div>
       )}
     </section>
+  );
+}
+
+export interface MealMenuItem {
+  id: string;
+  itemId: string;
+  group: string;
+  /** 还剩几个能申请；null = 没上限 */
+  stock: number | null;
+  /** 自定义物品图片版本 */
+  image: string | null;
+  name: string;
+  slot: string | null;
+}
+
+/** 饭票菜单（管理员在「饭票菜单」里配的）：按分组显示，点一下加一件 */
+export function MenuPicker({ items, onPick }: { items: MealMenuItem[]; onPick: (item: MealMenuItem) => void }) {
+  const [q, setQ] = useState('');
+  const text = q.trim().toLowerCase();
+  const shown = text ? items.filter(i => i.name.toLowerCase().includes(text) || i.itemId.toLowerCase().includes(text) || i.group.toLowerCase().includes(text)) : items;
+  const groups = [...new Set(shown.map(i => i.group))];
+  return (
+    <div className="space-y-2">
+      {items.length > 12 && (
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-slate-500" />
+          <input className="input pl-8" placeholder={tr('在菜单里找…')} value={q} onChange={e => setQ(e.target.value)} />
+        </div>
+      )}
+      <div className="max-h-80 space-y-2 overflow-y-auto rounded-lg border border-white/[0.08] bg-ink-950/40 p-2">
+        {groups.map(group => (
+          <div key={group || '-'}>
+            {groups.length > 1 && <div className="mb-1 px-1 text-[11px] font-semibold text-slate-400">{group || tr('其他')}</div>}
+            <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+              {shown
+                .filter(i => i.group === group)
+                .map(item => (
+                  <button
+                    key={item.id}
+                    className="flex items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+                    disabled={item.stock === 0}
+                    onClick={() => onPick(item)}
+                    title={item.itemId.startsWith('CUSTOM_') ? item.name : item.itemId}
+                  >
+                    <ItemIcon itemId={item.itemId} version={item.image} size={32} title={item.name} />
+                    <span className="min-w-0 flex-1 truncate text-sm text-slate-100">{item.name}</span>
+                    {item.stock !== null && (
+                      <span className={clsx('shrink-0 text-[11px]', item.stock === 0 ? 'text-rose-300' : 'text-slate-400')}>
+                        {item.stock === 0 ? tr('已申请完') : tr('剩 {0}', item.stock)}
+                      </span>
+                    )}
+                  </button>
+                ))}
+            </div>
+          </div>
+        ))}
+        {shown.length === 0 && <div className="p-3 text-center text-xs text-slate-500">{tr('菜单里没有找到')}</div>}
+      </div>
+    </div>
   );
 }

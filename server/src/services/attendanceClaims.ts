@@ -16,7 +16,7 @@ import { attendanceGuildIds, getSettings, ourGuilds, typeCountable, typeCtaHold,
  */
 
 /** 同一角色、同一类型，前后这么多分钟内只能有一条（没被驳回的） */
-const DUPLICATE_WINDOW_MS = 10 * 60_000;
+export const DUPLICATE_WINDOW_MS = 10 * 60_000;
 
 const evidenceUrl = (rel: string) => `/api/uploads/${rel}`;
 
@@ -25,7 +25,7 @@ const evidenceUrl = (rel: string) => `/api/uploads/${rel}`;
  * 只跑一个进程（SQLite 单实例），进程内的锁就够了。
  */
 const characterLocks = new Map<string, Promise<unknown>>();
-function withCharacterLock<T>(characterId: string, task: () => Promise<T>): Promise<T> {
+export function withCharacterLock<T>(characterId: string, task: () => Promise<T>): Promise<T> {
   const next = (characterLocks.get(characterId) ?? Promise.resolve()).then(task);
   const tail = next.catch(() => undefined); // 前一个失败（比如查到重复）不影响后面排队的
   characterLocks.set(characterId, tail);
@@ -35,7 +35,7 @@ function withCharacterLock<T>(characterId: string, task: () => Promise<T>): Prom
   return next;
 }
 
-function floorMinute(date: Date) {
+export function floorMinute(date: Date) {
   return new Date(Math.floor(date.getTime() / 60_000) * 60_000);
 }
 
@@ -54,14 +54,14 @@ export async function attendanceCharacterIds(memberId: string): Promise<string[]
   return characters.filter(c => allowed.has(guildOf.get(c.id) ?? mainId)).map(c => c.id);
 }
 
-async function typeScore(kind: unknown) {
+export async function typeScore(kind: unknown) {
   const settings = await getSettings();
   const type = settings.attendanceTypes.find(t => t.name === kind);
   if (!type) throw badRequest('请选择出勤类型');
   return type;
 }
 
-async function roleMultiplier(role: unknown) {
+export async function roleMultiplier(role: unknown) {
   const settings = await getSettings();
   const name = String(role ?? '');
   if (!settings.roles.includes(name)) throw badRequest('请选择位置');
@@ -77,7 +77,7 @@ export function multiplierFor(type: AttendanceType | undefined, role: string | n
 export const ATTENDANCE_COUNT_MAX = 50;
 
 /** 数量：不能填数量的类型一律 1 */
-function claimCount(type: AttendanceType, raw: unknown) {
+export function claimCount(type: AttendanceType, raw: unknown) {
   if (!typeCountable(type)) return 1;
   if (raw === undefined || raw === null || raw === '') return 1;
   const count = Number(raw);
@@ -96,7 +96,7 @@ export function claimScore(typeScore: number, multiplier: number, count = 1) {
 }
 
 /** 队长 = Albion 角色名（字母数字 2-16 位） */
-function captainName(value: unknown) {
+export function captainName(value: unknown) {
   const name = String(value ?? '').trim();
   if (!/^[A-Za-z0-9]{2,16}$/.test(name)) throw badRequest('请填写队长的游戏 ID（2-16 位字母或数字）');
   return name;
@@ -215,6 +215,7 @@ export async function createAttendanceClaims(member: Member, characterId: unknow
           },
         });
         if (duplicate) throw badRequest(`「${character.name}」在这个时间附近已经申请过 ${row.type.name}`);
+        if (await groupEntryNear(character.id, row.type.name, row.eventTime)) throw badRequest(`「${character.name}」已经在这个时间附近的 ${row.type.name} 组队里了`);
       });
     }
 
@@ -256,6 +257,23 @@ export async function withdrawAttendanceClaim(member: Member, id: string) {
   if (!count) throw badRequest('只能撤回待批准的申请');
   if (claim.evidencePath) await fs.promises.unlink(path.join(config.uploadsDir, claim.evidencePath)).catch(() => undefined);
   await audit({ id: member.id, name: member.displayName }, 'attendanceClaim.withdraw', id);
+}
+
+/** 这个角色在 time 前后 10 分钟内有没有加入同类型、没被驳回的组队出勤（excludeGroupId = 不算这一组） */
+export async function groupEntryNear(characterId: string, kind: string, time: Date, excludeGroupId?: string) {
+  const entry = await prisma.attendanceGroupEntry.findFirst({
+    where: {
+      characterId,
+      group: {
+        kind,
+        status: { not: 'rejected' },
+        ...(excludeGroupId ? { id: { not: excludeGroupId } } : {}),
+        eventTime: { gte: new Date(time.getTime() - DUPLICATE_WINDOW_MS), lte: new Date(time.getTime() + DUPLICATE_WINDOW_MS) },
+      },
+    },
+    select: { id: true },
+  });
+  return Boolean(entry);
 }
 
 function serialize(claim: AttendanceClaim & { member?: Member | null }) {

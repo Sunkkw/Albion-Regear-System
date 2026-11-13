@@ -18,6 +18,7 @@ import { memberDashboard } from '../services/dashboard';
 import { chartUnit, memberCharts } from '../services/dashboardCharts';
 import { attendanceCharacterIds, ATTENDANCE_ROWS_MAX, createAttendanceClaim, createAttendanceClaims, myAttendanceClaims, playerScoreBreakdown, withdrawAttendanceClaim } from '../services/attendanceClaims';
 import { battleReport } from '../services/battleReport';
+import { cancelAttendanceGroup, createAttendanceGroup, joinAttendanceGroup, leaveAttendanceGroup, memberGroup, memberGroups, setTeamEvidence, submitAttendanceGroup } from '../services/attendanceGroups';
 import { ocbUpload, saveUpload, upload, uploadMany } from '../lib/uploads';
 import { OCB_VIDEO_MAX_BYTES, OCB_VIDEO_MAX_SECONDS } from '../lib/ocbClaim';
 import { transcodeClip } from '../lib/videoTranscode';
@@ -381,6 +382,71 @@ router.post(
 );
 
 router.delete('/attendance-claims/:id', route(async req => (await withdrawAttendanceClaim(req.member!, req.params.id), { ok: true })));
+
+/* ------------------------------ 组队出勤（球 / 风） ------------------------------ */
+
+router.get('/attendance-groups', route(req => memberGroups(req.member!)));
+router.get('/attendance-groups/:code', route(req => memberGroup(req.member!, req.params.code)));
+
+// 发起：球 / 风截图必传
+router.post(
+  '/attendance-groups',
+  upload.single('evidence'),
+  route(async req => {
+    const saved = req.file ? await saveUpload(req.file, 'attendance') : null;
+    try {
+      const group = await createAttendanceGroup(req.member!, {
+        characterId: req.body?.characterId,
+        role: req.body?.role,
+        kind: req.body?.kind,
+        count: req.body?.count,
+        captain: req.body?.captain,
+        time: req.body?.time,
+        note: req.body?.note,
+        evidencePath: saved?.name ?? null,
+      });
+      return { code: group.code };
+    } catch (error) {
+      if (saved) await fs.promises.unlink(saved.abs).catch(() => undefined);
+      throw error;
+    }
+  })
+);
+
+// 加入 / 修改自己的位置（截图看设置）
+router.put(
+  '/attendance-groups/:code/entry',
+  upload.single('evidence'),
+  route(async req => {
+    const saved = req.file ? await saveUpload(req.file, 'attendance') : null;
+    try {
+      await joinAttendanceGroup(req.member!, req.params.code, { characterId: req.body?.characterId, role: req.body?.role, evidencePath: saved?.name ?? null });
+      return { ok: true };
+    } catch (error) {
+      if (saved) await fs.promises.unlink(saved.abs).catch(() => undefined);
+      throw error;
+    }
+  })
+);
+// 退出；发起人带 entryId = 把这个人移出去
+router.delete('/attendance-groups/:code/entry', route(async req => (await leaveAttendanceGroup(req.member!, req.params.code, typeof req.query.entryId === 'string' ? req.query.entryId : undefined), { ok: true })));
+// 发起人传 / 换队伍截图（提交审批前必传）
+router.put(
+  '/attendance-groups/:code/team-evidence',
+  upload.single('evidence'),
+  route(async req => {
+    const saved = req.file ? await saveUpload(req.file, 'attendance') : null;
+    try {
+      await setTeamEvidence(req.member!, req.params.code, saved?.name ?? null);
+      return { ok: true };
+    } catch (error) {
+      if (saved) await fs.promises.unlink(saved.abs).catch(() => undefined);
+      throw error;
+    }
+  })
+);
+router.post('/attendance-groups/:code/submit', route(async req => (await submitAttendanceGroup(req.member!, req.params.code), { ok: true })));
+router.delete('/attendance-groups/:code', route(async req => (await cancelAttendanceGroup(req.member!, req.params.code), { ok: true })));
 
 /* ------------------------------ 饭票申请 ------------------------------ */
 

@@ -108,6 +108,12 @@ test('饭票：指定给某个管理 → 1 小时内只有他能看到 / 处理 
   const A = { id: boss.id, name: boss.displayName };
   const B = { id: other.id, name: other.displayName };
 
+  // 管理默认不能被指定，自己打开开关才出现在下拉里
+  assert.deepEqual((await meal.mealAssignees()).admins, []);
+  await assert.rejects(meal.createMealTicket(m, { items: [], request: '一匹马', evidencePath: null, assigneeId: boss.id }), /没有开放被指定/);
+  await meal.setMealAssignable(A, true);
+  await meal.setMealAssignable(B, true);
+  assert.equal((await meal.mealAssignableOf(A.id)).assignable, true);
   assert.deepEqual((await meal.mealAssignees()).admins.map(a => a.name), ['BossA', 'BossB']);
   // 只能指定给能审批饭票的管理
   await assert.rejects(meal.createMealTicket(m, { items: [], request: '一匹马', evidencePath: null, assigneeId: small.id }), /能审批饭票的管理/);
@@ -125,6 +131,13 @@ test('饭票：指定给某个管理 → 1 小时内只有他能看到 / 处理 
   assert.deepEqual(mineA.tickets.map(x => x.id), [t.id]);
   assert.equal(mineA.counts.pendingMine, 1);
   assert.equal(mineA.tickets[0].assignActive, true);
+
+  // A 关掉开关：指定给他的马上回到大家的待审批里；再打开、成员重新指定
+  const off = await meal.setMealAssignable(A, false);
+  assert.equal(off.released, 1);
+  assert.ok((await meal.listMealTickets({ status: 'pending' }, 1, 50, B.id)).tickets.some(x => x.id === t.id));
+  await meal.setMealAssignable(A, true);
+  await meal.assignMealTicket(m, t.id, boss.id);
 
   // 成员改指定给 B：重新计时，A 就看不到了
   await meal.assignMealTicket(m, t.id, other.id);

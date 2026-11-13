@@ -167,6 +167,30 @@ export async function noticeMealDelivered(
   });
 }
 
+/** 饭票现场兑换：当面给了东西、扣了多少 */
+export async function noticeMealOnSite(memberId: string, info: { amount: number; items: Array<{ itemId: string; count: number }>; note: string | null; by: string }) {
+  const coins = info.amount.toLocaleString('en-US');
+  const ids = info.items.map(i => i.itemId);
+  const names = Object.fromEntries(await Promise.all(LANGS.map(async lang => [lang, ids.length ? await withLang(lang, () => mealItemLabels(ids)) : {}] as const))) as Record<Lang, Record<string, string>>;
+  const lines = (lang: Lang) => info.items.map(i => `· ${names[lang][i.itemId] ?? i.itemId} ×${i.count}`).join('\n');
+  const note = (prefix: string) => (info.note ? `\n${prefix}${info.note}` : '');
+  return notifyMember(memberId, {
+    zh: `🍱 饭票现场兑换（${info.by}）\n${lines('zh')}\n扣 ${coins} BA币${note('备注：')}`,
+    en: `🍱 Meal ticket exchanged in person (${info.by})\n${lines('en')}\n${coins} BA coins deducted${note('Note: ')}`,
+    ko: `🍱 식권 현장 교환 (${info.by})\n${lines('ko')}\n${coins} BA 코인 차감${note('메모: ')}`,
+  });
+}
+
+/** 现场兑换被撤销：退回了多少 */
+export function noticeMealOnSiteVoided(memberId: string, amount: number) {
+  const coins = amount.toLocaleString('en-US');
+  return notifyMember(memberId, {
+    zh: `↩️ 一笔饭票现场兑换已撤销，退回 ${coins} BA币`,
+    en: `↩️ An in-person meal ticket exchange was undone; ${coins} BA coins refunded`,
+    ko: `↩️ 식권 현장 교환 1건이 취소되어 ${coins} BA 코인이 환불되었습니다`,
+  });
+}
+
 /* ------------------------------ 驳回 ------------------------------ */
 
 const groupBy = <T extends { memberId: string }>(rows: T[]) => {
@@ -233,4 +257,16 @@ export function noticeMealRejected(ticket: { memberId: string; request: string }
     en: `❌ Meal ticket rejected${request ? `: ${request}` : ''}\nReason: ${reason}`,
     ko: `❌ 식권 반려됨${request ? `: ${request}` : ''}\n사유: ${reason}`,
   });
+}
+
+/** 组队出勤（球 / 风）整组被驳回：私信组里每个人 */
+export async function noticeAttendanceGroupRejected(group: { kind: string; count: number; eventTime: Date; captainName: string }, memberIds: string[], reason: string) {
+  const head = `${group.kind}${group.count > 1 ? ` ×${group.count}` : ''} ${utc(group.eventTime)}`;
+  for (const memberId of new Set(memberIds)) {
+    await notifyMember(memberId, {
+      zh: `❌ 组队出勤被驳回：${head}（队长 ${group.captainName}）\n原因：${reason}`,
+      en: `❌ Group attendance rejected: ${head} (captain ${group.captainName})\nReason: ${reason}`,
+      ko: `❌ 그룹 출석 반려됨: ${head} (파티장 ${group.captainName})\n사유: ${reason}`,
+    });
+  }
 }

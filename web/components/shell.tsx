@@ -9,6 +9,8 @@ import {
   Boxes,
   CalendarCheck,
   CalendarPlus,
+  HandCoins,
+  UsersRound,
   ClipboardCheck,
   ClipboardList,
   Coins,
@@ -62,7 +64,7 @@ interface AdminCounts {
   regear: { pending: number; readyToCut: number } | null;
   meal: { pending: number; mine: number } | null;
   mealDeliver: { members: number } | null;
-  attendance: { pending: number } | null;
+  attendance: { pending: number; groups?: number } | null;
   feedback: number | null;
 }
 
@@ -70,8 +72,8 @@ type NavItem = { href: string; label: string; icon: React.ComponentType<{ classN
 type Permission = 'admin' | 'regear' | 'attendance' | 'mealDispatch' | 'mealPack';
 
 /** 管理页需要哪种权限（和后端 permissionForAdminPath 一致） */
-const REGEAR_PAGES = ['/admin/meal-tickets', '/admin/review', '/admin/cutoffs', '/admin/points', '/admin/members', '/admin/death-points', '/admin/lockers'];
-const ATTENDANCE_PAGES = ['/admin/attendance-claims', '/admin/attendance', '/admin/scores', '/admin/stats', '/admin/cta'];
+const REGEAR_PAGES = ['/admin/meal-onsite', '/admin/meal-tickets', '/admin/review', '/admin/cutoffs', '/admin/points', '/admin/members', '/admin/death-points', '/admin/lockers'];
+const ATTENDANCE_PAGES = ['/admin/attendance-groups', '/admin/attendance-claims', '/admin/attendance', '/admin/scores', '/admin/stats', '/admin/cta'];
 /** 有其中任意一种权限就能进 */
 const SHARED_PAGES: Record<string, Permission[]> = { '/admin/meal-deliver': ['regear', 'mealDispatch', 'mealPack'] };
 export function permissionsForPage(pathname: string): Permission[] {
@@ -101,10 +103,11 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
   const pathname = usePathname();
   const { data: me, error } = useApi<MeResponse>('/me');
   const [open, setOpen] = useState(false);
-  const [counts, setCounts] = useState<{ pending: number; ready: number; attendance: number; meal: number; mealDeliver: number; feedback: number }>({
+  const [counts, setCounts] = useState<{ pending: number; ready: number; attendance: number; attendanceGroups: number; meal: number; mealDeliver: number; feedback: number }>({
     pending: 0,
     ready: 0,
     attendance: 0,
+    attendanceGroups: 0,
     meal: 0,
     mealDeliver: 0,
     feedback: 0,
@@ -155,6 +158,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
             pending: d.regear?.pending ?? 0,
             ready: d.regear?.readyToCut ?? 0,
             attendance: d.attendance?.pending ?? 0,
+            attendanceGroups: d.attendance?.groups ?? 0,
             // 饭票审批只有大管理（指定给别的管理、1 小时内的不算）
             meal: d.meal?.pending ?? 0,
             // 待发放：几个人有批了还没发的饭票
@@ -215,6 +219,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
     ...(me.attendanceCharacterIds.length
       ? [
           { href: '/attendance-apply', label: tr('出勤申请'), icon: CalendarPlus },
+          { href: '/attendance-groups', label: tr('球风组队'), icon: UsersRound },
           { href: '/attendance-scores', label: tr('出勤分数'), icon: Trophy },
         ]
       : []),
@@ -248,6 +253,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
       items: [
         { href: '/admin/meal-tickets', label: tr('饭票审批'), icon: Utensils, badge: counts.meal, permissions: ['regear'] },
         { href: '/admin/meal-deliver', label: tr('饭票发放'), icon: Package, badge: counts.mealDeliver, permissions: ['regear', 'mealDispatch', 'mealPack'] },
+        { href: '/admin/meal-onsite', label: tr('现场兑换'), icon: HandCoins, permissions: ['regear'] },
         { href: '/admin/meal-menu', label: tr('饭票菜单'), icon: ListChecks, permissions: ['admin'] },
         { href: '/admin/meal-spend', label: tr('饭票支出'), icon: BarChart3, permissions: ['admin'] },
       ],
@@ -257,6 +263,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
       permission: 'attendance',
       items: [
         { href: '/admin/attendance-claims', label: tr('出勤批准'), icon: ClipboardList, badge: counts.attendance },
+        { href: '/admin/attendance-groups', label: tr('组队审批'), icon: UsersRound, badge: counts.attendanceGroups },
         { href: '/admin/attendance', label: tr('出勤'), icon: CalendarCheck },
         { href: '/admin/scores', label: tr('出勤分数'), icon: Trophy },
         { href: '/admin/stats', label: tr('成员统计'), icon: BarChart3 },

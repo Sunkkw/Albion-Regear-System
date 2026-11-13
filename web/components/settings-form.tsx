@@ -120,6 +120,7 @@ interface Settings {
   bsGroups?: BsGroup[];
   itemsModeEnabled?: boolean;
   mealTicketsEnabled?: boolean;
+  groupEntryEvidenceRequired?: boolean;
   auctionsEnabled?: boolean;
   regearRate: number;
   pointsRate: number;
@@ -563,6 +564,14 @@ export function SettingsForm({ part }: { part: 'servers' | 'general' }) {
             <button className="btn-ghost btn-sm" onClick={() => setS({ ...s, attendanceTypes: [...s.attendanceTypes, { name: '', score: 1, countable: false }] })}>
               <Plus className="h-3.5 w-3.5" />{' '}{tr('加一个类型')}</button>
           </div>
+        </Section>
+
+        <Section title={tr('球风组队')}>
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-200">
+            <input type="checkbox" className="accent-boar-500" checked={s.groupEntryEvidenceRequired === true} onChange={e => setS({ ...s, groupEntryEvidenceRequired: e.target.checked })} />
+            {tr('加入的队友也必须传截图')}
+            <span className="text-xs text-slate-500">{tr('不勾 = 只有发起人必须传队伍截图，队友选填')}</span>
+          </label>
         </Section>
 
         <Section title={tr('出勤门槛与公会')} desc={tr('只显示「自家公会人数 > A」且「整场人数 > B」的战斗。自家公会人数 = 所有自家公会合计。')}>

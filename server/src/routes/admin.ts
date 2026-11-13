@@ -29,6 +29,12 @@ import {
   setMealItemGiven,
   skipMealRecipient,
   undeliverMeal,
+  createOnSiteExchange,
+  mealAssignableOf,
+  setMealAssignable,
+  onSiteMemberSearch,
+  recentOnSiteExchanges,
+  voidOnSiteExchange,
 } from '../services/mealTickets';
 import { addCustomMealItem, addMealMenuItems, getMealMenu, MEAL_MENU_UPLOAD_DIR, removeMealMenuItems, reorderMealMenu, setCustomMealItemImage, setMealMenuOnly, updateMealMenuItem } from '../services/mealMenu';
 import {
@@ -42,6 +48,7 @@ import {
 } from '../services/feedback';
 import { adjustPoints, balances, batchAdjustPoints, deathPointsDaily, guildMemberFilter, ledger, ledgerWhere, memberLedger, reverseEntry, type LedgerFilters } from '../services/points';
 import { attendanceMatrix } from '../services/attendance';
+import { adminGroups, approveAttendanceGroup, rejectAttendanceGroup, reopenAttendanceGroup, updateGroupCount } from '../services/attendanceGroups';
 import {
   approveAttendanceClaims,
   approvedByKind,
@@ -495,6 +502,24 @@ router.get(
     return listAttendanceClaims(attendanceClaimFilters(req.query as Record<string, unknown>), page, pageSize);
   })
 );
+/* ---------- 组队出勤（球 / 风）审批 ---------- */
+router.get(
+  '/attendance-groups',
+  route(req => {
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const pageSize = Math.min(Math.max(Number(req.query.pageSize) || 20, 1), 100);
+    const status = ['open', 'pending', 'approved', 'rejected', 'all'].includes(String(req.query.status)) ? String(req.query.status) : 'pending';
+    return adminGroups(status, page, pageSize);
+  })
+);
+router.patch('/attendance-groups/:id', route(async req => (await updateGroupCount(actorOf(req), req.params.id, req.body?.count), { ok: true })));
+router.post(
+  '/attendance-groups/:id/approve',
+  route(async req => approveAttendanceGroup(actorOf(req), req.params.id, req.body?.excludeEntryIds ? strArray(req.body.excludeEntryIds, 'excludeEntryIds', 200) : []))
+);
+router.post('/attendance-groups/:id/reject', route(async req => (await rejectAttendanceGroup(actorOf(req), req.params.id, str(req.body?.reason, '驳回原因', { max: 300 })), { ok: true })));
+router.post('/attendance-groups/:id/reopen', route(async req => (await reopenAttendanceGroup(actorOf(req), req.params.id), { ok: true })));
+
 router.post('/attendance-claims/approve', route(async req => approveAttendanceClaims(actorOf(req), strArray(req.body?.ids, 'ids', 500), q(req.body?.kind))));
 router.post(
   '/attendance-claims/reject',
@@ -527,6 +552,9 @@ router.get(
     )
   )
 );
+// 「允许成员把饭票指定给我」：只有大管理（能审批饭票的）才有这个开关
+router.get('/meal-tickets/assignable', route(async req => (requireAdmin(req.member), mealAssignableOf(req.member!.id))));
+router.put('/meal-tickets/assignable', route(async req => (requireAdmin(req.member), setMealAssignable(actorOf(req), req.body?.on === true))));
 // 批准 / 驳回 / 改数量：只有大管理；发放：Regear / 饭票打包权限（meal-deliver）
 router.post(
   '/meal-tickets/:id/approve',
@@ -585,6 +613,12 @@ router.post(
 );
 
 // 待发放：Regear officer、饭票打包、饭票分发、管理员都能进（路径权限见 auth/session.ts）
+/* ---------- 饭票现场兑换（Regear / 管理员） ---------- */
+router.get('/meal-onsite', route(() => recentOnSiteExchanges()));
+router.get('/meal-onsite/members', route(req => onSiteMemberSearch(q(req.query.q) ?? '')));
+router.post('/meal-onsite', route(req => createOnSiteExchange(actorOf(req), { memberId: req.body?.memberId, items: req.body?.items, amount: req.body?.amount, note: req.body?.note })));
+router.post('/meal-onsite/:id/void', route(async req => (await voidOnSiteExchange(actorOf(req), req.params.id), { ok: true })));
+
 router.get('/meal-deliver', route(() => mealDeliverBoard()));
 router.get('/meal-deliver/summary', route(() => mealSummary('approved')));
 router.get('/meal-deliver/recent', route(() => mealRecentDeliveries()));

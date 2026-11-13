@@ -8,7 +8,7 @@ import { assertNotSelfCredit, audit, type Actor } from './audit';
 import { itemJsonPatterns, slotOfItem } from './catalog';
 import { getRegearPriceIndex } from './prices';
 import { assignMissingLockers, getLockerLayout, lockerSortKey } from './lockers';
-import { inBackground, noticeMealAssigned, noticeMealDelivered, noticeMealRejected } from './notify';
+import { inBackground, noticeMealAssigned, noticeMealDelivered, noticeMealOnSite, noticeMealOnSiteVoided, noticeMealRejected } from './notify';
 import { getSettings, ourGuilds } from './settings';
 import { gameName, MEMBER_WITH_CHARACTERS } from './members';
 import { guildIdsByMember } from './points';
@@ -159,6 +159,7 @@ function serialize(ticket: TicketRow) {
     assignActive: assignActive(ticket),
     deliveredAt: ticket.deliveredAt,
     deliveredBy: ticket.deliveredBy,
+    onSite: ticket.onSite,
     createdAt: ticket.createdAt,
   };
 }
@@ -198,17 +199,18 @@ async function validateItems(raw: unknown) {
   return out;
 }
 
-/** 成员能指定的管理：能批准饭票的（管理员） */
+/** 成员能指定的管理：能批准饭票的（管理员），并且自己打开了「允许被指定」 */
 export async function mealAssignees() {
-  const admins = await prisma.member.findMany({ where: { isAdmin: true, isMember: true }, select: { id: true, displayName: true }, orderBy: { displayName: 'asc' } });
+  const admins = await prisma.member.findMany({ where: { isAdmin: true, isMember: true, mealAssignable: true }, select: { id: true, displayName: true }, orderBy: { displayName: 'asc' } });
   return { admins: admins.map(a => ({ id: a.id, name: a.displayName })), hours: MEAL_ASSIGN_HOURS };
 }
 
 async function resolveAssignee(raw: unknown, self: Member) {
   const id = String(raw ?? '').trim();
   if (!id) return null;
-  const admin = await prisma.member.findUnique({ where: { id }, select: { id: true, displayName: true, isAdmin: true, isMember: true } });
+  const admin = await prisma.member.findUnique({ where: { id }, select: { id: true, displayName: true, isAdmin: true, isMember: true, mealAssignable: true } });
   if (!admin?.isAdmin || !admin.isMember) throw badRequest('只能指定给能审批饭票的管理');
+  if (!admin.mealAssignable) throw badRequest(`${admin.displayName} 没有开放被指定，请选别的管理或不指定`);
   if (admin.id === self.id) throw badRequest('不能指定给自己');
   return { id: admin.id, name: admin.displayName };
 }
@@ -282,6 +284,22 @@ export async function withdrawMealTicket(member: Member, id: string) {
 }
 
 /* ------------------------------ 审批（大管理） ------------------------------ */
+
+/** 管理自己的「允许成员指定给我」开关；关掉时，正指定给他的待审批饭票马上回到大家的待审批里 */
+export async function mealAssignableOf(memberId: string) {
+  const me = await prisma.member.findUnique({ where: { id: memberId }, select: { mealAssignable: true } });
+  return { assignable: Boolean(me?.mealAssignable) };
+}
+
+export async function setMealAssignable(actor: Actor, on: boolean) {
+  await prisma.member.update({ where: { id: actor.id }, data: { mealAssignable: on } });
+  let released = 0;
+  if (!on) {
+    released = (await prisma.mealTicket.updateMany({ where: { status: 'pending', assigneeId: actor.id }, data: { assigneeId: null, assigneeName: null, assignedAt: null } })).count;
+  }
+  await audit(actor, 'meal.assignable', actor.id, { on, released });
+  return { assignable: on, released };
+}
 
 export function requireAdmin(member: Pick<Member, 'isAdmin'> | undefined) {
   if (!member?.isAdmin) throw forbidden('需要管理员权限');
@@ -662,6 +680,8 @@ export async function deliverMeal(actor: Actor, memberId: string, rawTicketIds: 
 export async function undeliverMeal(actor: Actor, ticketId: string) {
   const first = await prisma.mealTicket.findUnique({ where: { id: ticketId } });
   if (!first || first.status !== 'delivered' || !first.deliveredAt) throw badRequest('这张饭票还没发放');
+  // 现场兑换没有「待发放」这一步：撤销 = 整单作废
+  if (first.onSite) return voidOnSiteExchange(actor, ticketId);
   assertNotSelfCredit(actor, first.memberId); // 撤销发放 = 退钱
   const memberId = first.memberId;
   const ids = await walletSerial(() => prisma.$transaction(async tx => {
@@ -778,4 +798,126 @@ export async function mealSpend(range: { from: Date | null; to: Date | null }) {
     slots: Object.fromEntries([...new Set(rows.flatMap(r => r.items.map(i => i.itemId)))].map(id => [id, mealSlot(id)])),
     labels: await labelsFor(tickets),
   };
+}
+
+/* ------------------------------ 现场兑换（Regear / 管理员） ------------------------------ */
+
+/**
+ * 面对面兑换：管理员替成员选东西 + 填金额，一步写成「已发放」的饭票并扣 BA币（进饭票记录 / 饭票支出）。
+ * 物品按「只能选菜单」设置校验，扣菜单库存；不管「每次最多几个」；饭票申请关闭时也能用。
+ * 不能给自己兑换（自己定价、自己扣自己）。
+ */
+export async function createOnSiteExchange(actor: Actor, input: { memberId: unknown; items: unknown; amount: unknown; note: unknown }) {
+  const memberId = String(input.memberId ?? '');
+  const member = await prisma.member.findUnique({ where: { id: memberId }, ...MEMBER_WITH_CHARACTERS });
+  if (!member) throw badRequest('请选择要兑换的成员');
+  if (member.id === actor.id) throw forbidden('不能给自己现场兑换，请找其他管理');
+  const note = String(input.note ?? '').trim().slice(0, NOTE_MAX);
+  const picked = await validateItems(input.items);
+  if (picked.length === 0) throw badRequest('请选择要兑换的东西');
+  const amount = Number(input.amount);
+  if (!Number.isInteger(amount) || amount < 0 || amount > 2_000_000_000) throw badRequest('价格必须是 0 或正整数');
+  const items = await priceItems(picked);
+  const now = new Date();
+
+  const ticket = await walletSerial(() =>
+    prisma.$transaction(async tx => {
+      const balance = await balanceOf(member.id, tx);
+      if (balance < amount) throw badRequest(`余额不够（当前 ${balance}），不能兑换`);
+      await takeMealStock(tx, items);
+      const ticket = await tx.mealTicket.create({
+        data: {
+          memberId: member.id,
+          request: note,
+          itemsJson: JSON.stringify(items),
+          estValue: mealValue(items),
+          status: 'delivered',
+          onSite: true,
+          amount,
+          adminNote: note || null,
+          reviewedBy: actor.name,
+          reviewedAt: now,
+          deliveredAt: now,
+          deliveredBy: actor.name,
+        },
+      });
+      if (amount) {
+        const entry = await tx.pointsLedger.create({
+          data: { memberId: member.id, delta: -amount, kind: 'redeem', mealTicketId: ticket.id, note: '饭票（现场兑换）', createdBy: actor.id },
+        });
+        return tx.mealTicket.update({ where: { id: ticket.id }, data: { ledgerId: entry.id } });
+      }
+      return ticket;
+    })
+  );
+  await audit(actor, 'meal.onsite', ticket.id, { memberId: member.id, member: gameName(member), amount, items: items.map(i => ({ itemId: i.itemId, count: i.count })) });
+  inBackground(() => noticeMealOnSite(member.id, { amount, items, note: note || null, by: actor.name }));
+  return { id: ticket.id, amount };
+}
+
+/** 撤销现场兑换：退钱（冲正流水）、退库存，饭票改成「已驳回」留痕 */
+export async function voidOnSiteExchange(actor: Actor, ticketId: string) {
+  const ticket = await prisma.mealTicket.findUnique({ where: { id: ticketId } });
+  if (!ticket || !ticket.onSite) throw notFound('没有这条现场兑换');
+  if (ticket.status !== 'delivered') throw badRequest('这条现场兑换已经撤销了');
+  assertNotSelfCredit(actor, ticket.memberId); // 撤销 = 退钱
+  const refunded = await walletSerial(() =>
+    prisma.$transaction(async tx => {
+      const { count } = await tx.mealTicket.updateMany({
+        where: { id: ticketId, status: 'delivered' },
+        data: { status: 'rejected', rejectReason: '现场兑换已撤销', reviewedBy: actor.name, reviewedAt: new Date() },
+      });
+      if (!count) throw badRequest('这条现场兑换已经撤销了');
+      let refunded = 0;
+      if (ticket.ledgerId) {
+        const entry = await tx.pointsLedger.findUnique({ where: { id: ticket.ledgerId } });
+        if (entry && !(await tx.pointsLedger.findFirst({ where: { reversalOf: entry.id } }))) {
+          await tx.pointsLedger.create({
+            data: { memberId: ticket.memberId, delta: -entry.delta, kind: 'reversal', reversalOf: entry.id, mealTicketId: ticket.id, note: '撤销饭票现场兑换', createdBy: actor.id },
+          });
+          refunded = -entry.delta;
+        }
+      }
+      await returnMealStock(tx, parseMealItems(ticket.itemsJson));
+      return refunded;
+    })
+  );
+  await audit(actor, 'meal.onsite_void', ticketId, { memberId: ticket.memberId, refunded });
+  inBackground(() => noticeMealOnSiteVoided(ticket.memberId, refunded));
+}
+
+/** 现场兑换页：搜成员（名字 / 角色名 / Discord / KOOK），带余额和箱子号 */
+export async function onSiteMemberSearch(raw: string) {
+  const text = raw.trim();
+  if (!text) return { members: [] };
+  const members = await prisma.member.findMany({
+    where: {
+      isMember: true,
+      OR: [{ displayName: { contains: text } }, { discordName: { contains: text } }, { kookName: { contains: text } }, { characters: { some: { name: { contains: text } } } }],
+    },
+    ...MEMBER_WITH_CHARACTERS,
+    take: 20,
+  });
+  const balances = await balancesOf(members.map(m => m.id));
+  return {
+    members: members.map(m => ({
+      id: m.id,
+      name: gameName(m),
+      displayName: m.displayName,
+      characters: m.characters.map(c => c.name),
+      lockerLabel: m.lockerLabel,
+      balance: balances.get(m.id) ?? 0,
+    })),
+  };
+}
+
+/** 最近 7 天的现场兑换（新的在前，含已撤销的） */
+export async function recentOnSiteExchanges() {
+  const tickets = await prisma.mealTicket.findMany({
+    where: { onSite: true, createdAt: { gte: new Date(Date.now() - 7 * 86400_000) } },
+    include: { member: MEMBER_WITH_CHARACTERS },
+    orderBy: { createdAt: 'desc' },
+    take: 200,
+  });
+  return { tickets: tickets.map(serialize), labels: await labelsFor(tickets) };
 }

@@ -5,10 +5,11 @@ import clsx from 'clsx';
 import { Check, Inbox, Pencil, Search, Send, Utensils, X } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { post, qs, useApi } from '@/lib/api';
+import { post, put, qs, useApi } from '@/lib/api';
 import { silver, utc } from '@/lib/format';
 import { Lightbox } from '@/components/attendance';
 import { MEAL_STATUS, MealItemList, MealRejectModal as RejectModal, MealSummaryPanel, type MealSummary, type MealTicket } from '@/components/meal';
+import { OnSiteChip } from '@/components/meal';
 import { useMe } from '@/components/shell';
 import { LockerAssign } from '@/components/locker';
 import { Select } from '@/components/select';
@@ -68,6 +69,7 @@ export default function MealTicketsAdminPage() {
       <PageHeader
         title={tr('饭票审批')}
         subtitle={tr('成员用 BA币 换东西的申请。大管理核对后批准（可以改数量、删行），批准的饭票直接进「饭票发放」，发放时按实际价格扣 BA币。成员指定给某个管理的申请 1 小时内只有他能看到，没处理会回到大家的待审批里。')}
+        actions={<AssignableToggle />}
       />
       {pending.data && (tab === 'pending' || tab === 'mine') && (
         <MealSummaryPanel
@@ -215,7 +217,7 @@ function TicketCard({
           <span key={id} className="chip whitespace-nowrap bg-sky-500/10 text-sky-300">{guildName(id)}</span>
         ))}
         <LockerAssign memberId={t.memberId} memberName={t.memberName} label={t.lockerLabel} onSaved={onDone} />
-        <span className={clsx('chip', MEAL_STATUS[t.status]?.cls)}>{MEAL_STATUS[t.status]?.label ?? t.status}</span>
+        <span className={clsx('chip', MEAL_STATUS[t.status]?.cls)}>{MEAL_STATUS[t.status]?.label ?? t.status}</span> <OnSiteChip ticket={t} />
         {t.status === 'pending' && t.assigneeName && (
           <span
             className={clsx('chip whitespace-nowrap', mineToHandle && t.assignActive ? 'bg-boar-500/25 text-boar-100' : 'bg-white/[0.08] text-slate-400')}
@@ -345,5 +347,41 @@ function TicketCard({
         </div>
       )}
     </div>
+  );
+}
+
+/** 「允许成员指定给我」开关（每个管理自己的，默认关）；关掉时正指定给自己的申请回到大家的待审批里 */
+function AssignableToggle() {
+  const toast = useToast();
+  // 只有大管理能审批饭票，也只有他们有这个开关
+  const isAdmin = useMe().member.isAdmin;
+  const { data, reload } = useApi<{ assignable: boolean }>(isAdmin ? '/admin/meal-tickets/assignable' : null);
+  const [busy, setBusy] = useState(false);
+  if (!data) return null;
+  const on = data.assignable;
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      const r = await put<{ assignable: boolean; released: number }>('/admin/meal-tickets/assignable', { on: !on });
+      toast.ok(r.assignable ? tr('已开放：成员现在可以把饭票指定给你') : r.released ? tr('已关闭，{0} 张指定给你的申请回到了大家的待审批里', r.released) : tr('已关闭：成员不能再指定给你'));
+      void reload();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button
+      className={clsx('flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition-colors', on ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' : 'border-white/[0.12] text-slate-400 hover:text-slate-200')}
+      disabled={busy}
+      onClick={toggle}
+      title={tr('打开后，成员提交饭票时可以选择发给你（1 小时内只有你能处理）')}
+    >
+      <span className={clsx('relative h-4 w-7 rounded-full transition-colors', on ? 'bg-emerald-500' : 'bg-white/20')}>
+        <span className={clsx('absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all', on ? 'left-3.5' : 'left-0.5')} />
+      </span>
+      {tr('允许成员指定给我')}
+    </button>
   );
 }
