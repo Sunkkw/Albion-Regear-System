@@ -7,8 +7,8 @@ import { resolveUnitPrice } from '../lib/regearPricing';
 import { assertNotSelfCredit, audit, type Actor } from './audit';
 import { itemJsonPatterns, slotOfItem } from './catalog';
 import { getRegearPriceIndex } from './prices';
-import { assignMissingLockers, getLockerLayout, lockerSortKey, parseLocker } from './lockers';
-import { inBackground, noticeMealDelivered, noticeMealRejected } from './notify';
+import { assignMissingLockers, getLockerLayout, lockerSortKey } from './lockers';
+import { inBackground, noticeMealAssigned, noticeMealDelivered, noticeMealRejected } from './notify';
 import { getSettings, ourGuilds } from './settings';
 import { gameName, MEMBER_WITH_CHARACTERS } from './members';
 import { guildIdsByMember } from './points';
@@ -18,18 +18,22 @@ import { checkMealPerRequest, isCustomItem, isCustomOnMenu, mealItemLabels, meal
 /**
  * 饭票：成员用 BA币 换东西。
  *   成员：在物品目录里选东西（物品 + 品质 + 数量），找不到的写备注 / 附截图 → 待审批（可以撤回）
- *   大管理：批准（可以删行、改数量）或驳回 → 手动「截止」成一个批次 → 看总量备货，缺货的驳回 → 标记「已入箱」
- *   中间管理（饭票分发权限）：把已入箱的批次自动分包（按箱子所在的区分，每包最多 28 人；没箱子的人自动分下一个空箱子）→ 指派给 Regear officer
- *   Regear officer（小管理）：把东西放进成员自己的箱子 → 逐人发放，填这个人的总价 → 从 BA币 钱包扣（余额不够不让发）→ Bot 私信成员去拿
+ *         可以指定给某个管理：1 小时内只有他能看到（私信通知他），过了 1 小时回到所有管理的待审批里
+ *   大管理：批准（可以删行、改数量；也可以批准的同时直接发放）或驳回 → 进「待发放」
+ *   发放（Regear officer / 饭票打包 / 管理员）：「待发放」按公会看要发的东西总量 → 放进成员自己的箱子
+ *         → 逐人发放，填这个人的总价 → 从 BA币 钱包扣（余额不够不让发）→ Bot 私信成员去拿
  * 撤回 / 驳回只改状态，记录两边都留着。
  */
 
-export const MEAL_TICKET_STATUSES = ['pending', 'approved', 'packed', 'delivered', 'rejected', 'withdrawn'] as const;
+export const MEAL_TICKET_STATUSES = ['pending', 'approved', 'delivered', 'rejected', 'withdrawn'] as const;
 export const MEAL_ITEMS_MAX = 50;
 const MEAL_COUNT_MAX = 9999;
 const NOTE_MAX = 500;
-/** 每个打包单最多几个人 */
-export const MEAL_PACK_MEMBERS = 28;
+/** 指定给某个管理的饭票：多久没处理回到所有管理的待审批里 */
+export const MEAL_ASSIGN_HOURS = 1;
+const assignExpiry = () => new Date(Date.now() - MEAL_ASSIGN_HOURS * 3600_000);
+/** 指定还在有效期内（只有被指定的管理能看到 / 处理） */
+const assignActive = (ticket: { assigneeId: string | null; assignedAt: Date | null }) => Boolean(ticket.assigneeId && ticket.assignedAt && ticket.assignedAt > assignExpiry());
 
 export interface MealItem {
   itemId: string;
@@ -127,8 +131,6 @@ export async function estimateMealPrices(itemIds: string[]) {
 
 type TicketRow = Prisma.MealTicketGetPayload<object> & {
   member?: (Member & { characters?: { name: string; inGuild: boolean }[] }) | null;
-  pack?: { name: string; assigneeName: string | null } | null;
-  batch?: { name: string } | null;
 };
 
 function serialize(ticket: TicketRow) {
@@ -150,9 +152,11 @@ function serialize(ticket: TicketRow) {
     rejectReason: ticket.rejectReason,
     reviewedBy: ticket.reviewedBy,
     reviewedAt: ticket.reviewedAt,
-    packId: ticket.packId,
-    batchName: ticket.batch?.name ?? null,
-    officerName: ticket.pack?.assigneeName ?? null,
+    assigneeId: ticket.assigneeId,
+    assigneeName: ticket.assigneeName,
+    assignedAt: ticket.assignedAt,
+    /** 指定的管理还在 1 小时内（过了就回到所有管理的池子） */
+    assignActive: assignActive(ticket),
     deliveredAt: ticket.deliveredAt,
     deliveredBy: ticket.deliveredBy,
     createdAt: ticket.createdAt,
@@ -194,30 +198,68 @@ async function validateItems(raw: unknown) {
   return out;
 }
 
-export async function createMealTicket(member: Member, input: { items: unknown; request: unknown; evidencePath: string | null }) {
+/** 成员能指定的管理：能批准饭票的（管理员） */
+export async function mealAssignees() {
+  const admins = await prisma.member.findMany({ where: { isAdmin: true, isMember: true }, select: { id: true, displayName: true }, orderBy: { displayName: 'asc' } });
+  return { admins: admins.map(a => ({ id: a.id, name: a.displayName })), hours: MEAL_ASSIGN_HOURS };
+}
+
+async function resolveAssignee(raw: unknown, self: Member) {
+  const id = String(raw ?? '').trim();
+  if (!id) return null;
+  const admin = await prisma.member.findUnique({ where: { id }, select: { id: true, displayName: true, isAdmin: true, isMember: true } });
+  if (!admin?.isAdmin || !admin.isMember) throw badRequest('只能指定给能审批饭票的管理');
+  if (admin.id === self.id) throw badRequest('不能指定给自己');
+  return { id: admin.id, name: admin.displayName };
+}
+
+export async function createMealTicket(member: Member, input: { items: unknown; request: unknown; evidencePath: string | null; assigneeId?: unknown }) {
   if (!(await getSettings()).mealTicketsEnabled) throw badRequest('饭票申请暂时关闭');
   const request = String(input.request ?? '').trim();
   if (request.length > NOTE_MAX) throw badRequest(`备注最多 ${NOTE_MAX} 字`);
   const picked = await validateItems(input.items);
   if (picked.length === 0 && !request) throw badRequest('请选择要的东西（找不到的写在备注里）');
   await checkMealPerRequest(picked);
+  const assignee = await resolveAssignee(input.assigneeId, member);
   const items = await priceItems(picked);
   const estValue = mealValue(items);
   const ticket = await prisma.$transaction(async tx => {
     await takeMealStock(tx, items);
     return tx.mealTicket.create({
-      data: { memberId: member.id, request, itemsJson: JSON.stringify(items), estValue, evidencePath: input.evidencePath },
+      data: {
+        memberId: member.id,
+        request,
+        itemsJson: JSON.stringify(items),
+        estValue,
+        evidencePath: input.evidencePath,
+        ...(assignee ? { assigneeId: assignee.id, assigneeName: assignee.name, assignedAt: new Date() } : {}),
+      },
     });
   });
-  await audit({ id: member.id, name: member.displayName }, 'meal.create', ticket.id, { items: items.length, estValue, request: request || undefined });
+  await audit({ id: member.id, name: member.displayName }, 'meal.create', ticket.id, { items: items.length, estValue, request: request || undefined, assignee: assignee?.name });
+  if (assignee) inBackground(() => noticeMealAssigned(assignee.id, gameName(member), MEAL_ASSIGN_HOURS));
   return ticket;
+}
+
+/** 成员改指定的管理（只能改待审批的）：换人 = 重新计时 1 小时；空 = 不指定 */
+export async function assignMealTicket(member: Member, id: string, rawAssignee: unknown) {
+  const ticket = await prisma.mealTicket.findUnique({ where: { id } });
+  if (!ticket || ticket.memberId !== member.id) throw notFound('没有这条申请');
+  if (ticket.status !== 'pending') throw badRequest('只能指定待审批的申请');
+  const assignee = await resolveAssignee(rawAssignee, member);
+  const { count } = await prisma.mealTicket.updateMany({
+    where: { id, status: 'pending' },
+    data: assignee ? { assigneeId: assignee.id, assigneeName: assignee.name, assignedAt: new Date() } : { assigneeId: null, assigneeName: null, assignedAt: null },
+  });
+  if (!count) throw badRequest('这张饭票刚被处理了，请刷新');
+  await audit({ id: member.id, name: member.displayName }, 'meal.assign', id, { assignee: assignee?.name ?? null });
+  if (assignee) inBackground(() => noticeMealAssigned(assignee.id, gameName(member), MEAL_ASSIGN_HOURS));
 }
 
 export async function myMealTickets(memberId: string) {
   const [tickets, balance, member] = await Promise.all([
     prisma.mealTicket.findMany({
       where: { memberId },
-      include: { pack: { select: { name: true, assigneeName: true } }, batch: { select: { name: true } } },
       orderBy: { createdAt: 'desc' },
       take: 200,
     }),
@@ -245,19 +287,39 @@ export function requireAdmin(member: Pick<Member, 'isAdmin'> | undefined) {
   if (!member?.isAdmin) throw forbidden('需要管理员权限');
 }
 
-export function canDispatch(member: Pick<Member, 'isAdmin' | 'canMealDispatch'> | undefined): boolean {
-  return Boolean(member?.isAdmin || member?.canMealDispatch);
+/** 指定给别的管理、还在 1 小时内：其他管理不能处理 */
+function assertNotHeld(actor: Actor, ticket: { assigneeId: string | null; assigneeName: string | null; assignedAt: Date | null }) {
+  if (assignActive(ticket) && ticket.assigneeId !== actor.id) throw badRequest(`成员指定了 ${ticket.assigneeName} 处理，${MEAL_ASSIGN_HOURS} 小时内没处理才会回到大家的待审批里`);
 }
 
-export function requireDispatch(member: Pick<Member, 'isAdmin' | 'canMealDispatch'> | undefined) {
-  if (!canDispatch(member)) throw forbidden('需要饭票分发权限');
+/** 待审批里这个管理能看到的：没指定的、指定给自己的、指定超过 1 小时的 */
+function poolWhere(viewerId: string): Prisma.MealTicketWhereInput {
+  return { OR: [{ assigneeId: null }, { assigneeId: viewerId }, { assignedAt: { lt: assignExpiry() } }] };
 }
 
-/** guild：按自家公会筛（guildId，'-' = 不在任何自家公会） */
-export async function listMealTickets(filters: { status?: string; q?: string; guild?: string }, page: number, pageSize: number) {
+/** 待审批数量（侧边栏角标）：这个管理能看到的 / 指定给他的 */
+export async function mealPendingCounts(viewerId: string) {
+  const [pool, mine] = await Promise.all([
+    prisma.mealTicket.count({ where: { status: 'pending', ...poolWhere(viewerId) } }),
+    prisma.mealTicket.count({ where: { status: 'pending', assigneeId: viewerId } }),
+  ]);
+  return { pool, mine };
+}
+
+export function requireDeliver(member: Pick<Member, 'isAdmin' | 'canRegear' | 'canMealPack' | 'canMealDispatch'> | undefined) {
+  if (!canDeliver(member)) throw forbidden('需要 Regear 或饭票打包权限');
+}
+
+/**
+ * guild：按自家公会筛（guildId，'-' = 不在任何自家公会）
+ * 只看待审批时：指定给别的管理、还在 1 小时内的不显示（mine = 只看指定给我的）
+ */
+export async function listMealTickets(filters: { status?: string; q?: string; guild?: string; mine?: boolean }, page: number, pageSize: number, viewerId: string) {
   const statuses = (filters.status ?? 'pending').split(',').filter(s => (MEAL_TICKET_STATUSES as readonly string[]).includes(s));
   const byGuild = filters.guild ? await guildIdsByMember() : null;
+  const pendingOnly = statuses.length === 1 && statuses[0] === 'pending';
   const where: Prisma.MealTicketWhereInput = {
+    ...(pendingOnly ? (filters.mine ? { assigneeId: viewerId } : poolWhere(viewerId)) : {}),
     ...(byGuild
       ? filters.guild === '-'
         ? { memberId: { notIn: [...byGuild.keys()] } }
@@ -276,16 +338,17 @@ export async function listMealTickets(filters: { status?: string; q?: string; gu
         }
       : {}),
   };
-  const [total, rows, counts] = await Promise.all([
+  const [total, rows, counts, pending] = await Promise.all([
     prisma.mealTicket.count({ where }),
     prisma.mealTicket.findMany({
       where,
-      include: { member: MEMBER_WITH_CHARACTERS, batch: { select: { name: true } } },
+      include: { member: MEMBER_WITH_CHARACTERS },
       orderBy: { createdAt: statuses.length === 1 && statuses[0] === 'pending' ? 'asc' : 'desc' },
       skip: (page - 1) * pageSize,
       take: pageSize,
     }),
     prisma.mealTicket.groupBy({ by: ['status'], _count: true }),
+    mealPendingCounts(viewerId),
   ]);
   const memberIds = [...new Set(rows.map(r => r.memberId))];
   const [balanceBy, guildsBy] = await Promise.all([balancesOf(memberIds), guildIdsByMember(memberIds)]);
@@ -293,31 +356,11 @@ export async function listMealTickets(filters: { status?: string; q?: string; gu
     total,
     page,
     pageSize,
-    counts: Object.fromEntries(counts.map(c => [c.status, c._count])),
+    // pending = 我能看到的待审批；pendingMine = 指定给我的；pendingHeld = 指定给别的管理、还在 1 小时内的
+    counts: { ...Object.fromEntries(counts.map(c => [c.status, c._count])), pending: pending.pool, pendingMine: pending.mine, pendingHeld: (counts.find(c => c.status === 'pending')?._count ?? 0) - pending.pool },
     tickets: rows.map(r => ({ ...serialize(r), balance: balanceBy.get(r.memberId) ?? 0, guildIds: [...(guildsBy.get(r.memberId) ?? [])] })),
     labels: await labelsFor(rows),
     guilds: ourGuilds(await getSettings()),
-  };
-}
-
-/** 待审批的汇总：所有待审批饭票要的东西（前端按公会算总量）；guildIds 同 listMealTickets */
-export async function pendingMealSummary() {
-  const tickets = await prisma.mealTicket.findMany({ where: { status: 'pending' }, select: { id: true, memberId: true, itemsJson: true, request: true, estValue: true } });
-  const guildsBy = await guildIdsByMember([...new Set(tickets.map(t => t.memberId))]);
-  const rows = tickets.map(t => ({
-    id: t.id,
-    memberId: t.memberId,
-    status: 'pending',
-    estValue: t.estValue,
-    hasNote: Boolean(t.request),
-    items: parseMealItems(t.itemsJson).map(i => ({ itemId: i.itemId, quality: i.quality, count: i.count })),
-    guildIds: [...(guildsBy.get(t.memberId) ?? [])],
-  }));
-  return {
-    tickets: rows,
-    guilds: ourGuilds(await getSettings()),
-    slots: Object.fromEntries([...new Set(rows.flatMap(r => r.items.map(i => i.itemId)))].map(id => [id, mealSlot(id)])),
-    labels: await labelsFor(tickets),
   };
 }
 
@@ -345,12 +388,24 @@ function applyMealCounts(items: MealItem[], raw: unknown[], previous: MealChange
   };
 }
 
-/** 批准：counts 按行给新数量（0 = 删掉这行），不扣钱、不通知成员；扣钱和通知都在发放时 */
-export async function approveMealTicket(actor: Actor, id: string, input: { counts?: unknown; note: unknown }) {
+/**
+ * 批准：counts 按行给新数量（0 = 删掉这行），进「待发放」，不扣钱、不通知成员；扣钱和通知都在发放时。
+ * deliverAmount：批准的同时直接发放这一张（填总价扣 BA币），比如成员指定给自己、手上就有货。
+ */
+export async function approveMealTicket(actor: Actor, id: string, input: { counts?: unknown; note: unknown; deliverAmount?: unknown }) {
   const note = String(input.note ?? '').trim().slice(0, 200) || null;
   const ticket = await prisma.mealTicket.findUnique({ where: { id } });
   if (!ticket) throw notFound('没有这条申请');
   if (ticket.status !== 'pending') throw badRequest('不是待审批状态');
+  assertNotHeld(actor, ticket);
+  const deliverNow = input.deliverAmount !== undefined && input.deliverAmount !== null && input.deliverAmount !== '';
+  if (deliverNow) {
+    const amount = Number(input.deliverAmount);
+    if (!Number.isInteger(amount) || amount < 0 || amount > 2_000_000_000) throw badRequest('价格必须是 0 或正整数');
+    // 先查余额：不够就连批准也不做，免得批了发不出去
+    const balance = await balanceOf(ticket.memberId);
+    if (balance < amount) throw badRequest(`余额不够（当前 ${balance}），不能发放`);
+  }
 
   let items = parseMealItems(ticket.itemsJson);
   let returned: Array<{ itemId: string; count: number }> = [];
@@ -370,23 +425,26 @@ export async function approveMealTicket(actor: Actor, id: string, input: { count
     return updated;
   });
   await audit(actor, 'meal.approve', id, { items: items.length, note });
+  // 东西放成员自己的箱子：还没箱子的自动分下一个空箱子（以前在分包时分）
+  await assignMissingLockers(actor, [ticket.memberId]);
+  if (deliverNow) await deliverMeal(actor, ticket.memberId, [id], input.deliverAmount);
   return result;
 }
 
-/** 批准后（还没进打包单）改数量：只能改少，少的部分退回上限 */
+/** 批准后（还没发放）改数量：只能改少，少的部分退回上限 */
 export async function editMealTicketCounts(actor: Actor, id: string, rawCounts: unknown) {
   if (!Array.isArray(rawCounts)) throw badRequest('数量格式不对');
   const ticket = await prisma.mealTicket.findUnique({ where: { id } });
   if (!ticket) throw notFound('没有这条申请');
-  if (ticket.status !== 'approved' || ticket.packId) throw badRequest('只能改待打包的饭票');
+  if (ticket.status !== 'approved') throw badRequest('只能改待发放的饭票');
   const before = parseMealItems(ticket.itemsJson);
   const { items, returned, changes } = applyMealCounts(before, rawCounts, parseMealChanges(ticket.changesJson), true);
   if (returned.length === 0) return ticket;
   if (items.length === 0 && !ticket.request) throw badRequest('全部删掉了，请直接驳回');
   const result = await prisma.$transaction(async tx => {
-    // 带条件：同时有人打包 / 改过就不改
+    // 带条件：同时有人发放 / 改过就不改
     const { count } = await tx.mealTicket.updateMany({
-      where: { id, status: 'approved', packId: null, itemsJson: ticket.itemsJson },
+      where: { id, status: 'approved', itemsJson: ticket.itemsJson },
       data: { itemsJson: JSON.stringify(items), changesJson: JSON.stringify(changes), estValue: mealValue(items) },
     });
     if (!count) throw badRequest('这张饭票刚被改过，请刷新');
@@ -401,455 +459,115 @@ export async function rejectMealTicket(actor: Actor, id: string, reason: string)
   if (!reason.trim()) throw badRequest('请填写驳回原因');
   const ticket = await prisma.mealTicket.findUnique({ where: { id } });
   if (!ticket) throw notFound('没有这条申请');
-  if (ticket.status !== 'pending' && ticket.status !== 'approved') throw badRequest('只能驳回待审批或待打包的申请');
-  // 带状态条件：同时被打包 / 发放了就不能再驳回（不然已扣款的饭票会变成「已驳回」）
+  if (ticket.status !== 'pending' && ticket.status !== 'approved') throw badRequest('只能驳回待审批或待发放的申请');
+  if (ticket.status === 'pending') assertNotHeld(actor, ticket);
+  // 带状态条件：同时被发放了就不能再驳回（不然已扣款的饭票会变成「已驳回」）
   const { count } = await prisma.mealTicket.updateMany({
-    where: { id, status: ticket.status, packId: null },
+    where: { id, status: ticket.status },
     data: { status: 'rejected', rejectReason: reason.trim().slice(0, 300), reviewedBy: actor.name, reviewedAt: new Date() },
   });
-  if (!count) throw badRequest('这张饭票刚被打包或改过，请刷新');
+  if (!count) throw badRequest('这张饭票刚被发放或改过，请刷新');
   await audit(actor, 'meal.reject', id, { reason });
   inBackground(() => noticeMealRejected(ticket, reason.trim().slice(0, 300)));
 }
 
-/* ------------------------------ 批次（大管理） ------------------------------ */
+/* ------------------------------ 发放（Regear officer / 饭票打包 / 管理员） ------------------------------ */
 
-/** 还没截止进批次的：已批准的 / 待审批的数量 */
-async function unbatchedCounts() {
-  const [approved, approvedMembers, pending] = await Promise.all([
-    prisma.mealTicket.count({ where: { status: 'approved', batchId: null, packId: null } }),
-    prisma.mealTicket.groupBy({ by: ['memberId'], where: { status: 'approved', batchId: null, packId: null } }),
-    prisma.mealTicket.count({ where: { status: 'pending' } }),
-  ]);
-  return { approved, approvedMembers: approvedMembers.length, pending };
+/** 能发放饭票：管理员、Regear、饭票打包、饭票分发 */
+export function canDeliver(member: Pick<Member, 'isAdmin' | 'canRegear' | 'canMealPack' | 'canMealDispatch'> | undefined): boolean {
+  return Boolean(member?.isAdmin || member?.canRegear || member?.canMealPack || member?.canMealDispatch);
 }
 
-export async function listMealBatches() {
-  const [batches, unbatched] = await Promise.all([
-    prisma.mealBatch.findMany({
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-      include: { tickets: { select: { memberId: true, status: true, estValue: true } }, packs: { select: { status: true } } },
-    }),
-    unbatchedCounts(),
-  ]);
-  return {
-    unbatched,
-    batches: batches.map(b => {
-      const live = b.tickets.filter(t => t.status !== 'rejected' && t.status !== 'withdrawn');
-      return {
-        id: b.id,
-        name: b.name,
-        status: b.status,
-        createdBy: b.createdBy,
-        createdAt: b.createdAt,
-        readyAt: b.readyAt,
-        readyBy: b.readyBy,
-        tickets: live.length,
-        members: new Set(live.map(t => t.memberId)).size,
-        rejected: b.tickets.filter(t => t.status === 'rejected').length,
-        estValue: live.reduce((sum, t) => sum + t.estValue, 0),
-        packs: b.packs.filter(p => p.status !== 'cancelled').length,
-        delivered: live.filter(t => t.status === 'delivered').length,
-      };
-    }),
-  };
-}
+type DeliverRow = Prisma.MealTicketGetPayload<{ include: { member: typeof MEMBER_WITH_CHARACTERS } }>;
 
-/** 每种东西（物品 + 品质）一共要多少、哪些饭票要的 */
-function mealTotals(tickets: Array<{ id: string; itemsJson: string }>) {
-  const totals = new Map<string, { itemId: string; quality: number; slot: string | null; count: number; ticketIds: string[] }>();
+/** 发放名单：待发放按人合并；已发放按「人 + 同一次发放」合并 */
+async function recipientsOf(tickets: DeliverRow[]) {
+  const byKey = new Map<string, DeliverRow[]>();
   for (const ticket of tickets) {
-    for (const item of parseMealItems(ticket.itemsJson)) {
-      const key = `${item.itemId}|${item.quality}`;
-      const row = totals.get(key) ?? { itemId: item.itemId, quality: item.quality, slot: mealSlot(item.itemId), count: 0, ticketIds: [] };
-      row.count += item.count;
-      row.ticketIds.push(ticket.id);
-      totals.set(key, row);
-    }
+    const key = ticket.status === 'delivered' ? `${ticket.memberId}|${ticket.deliveredAt?.toISOString() ?? ''}` : ticket.memberId;
+    byKey.set(key, [...(byKey.get(key) ?? []), ticket]);
   }
-  return [...totals.values()].sort((a, b) => (a.slot ?? '~').localeCompare(b.slot ?? '~') || a.itemId.localeCompare(b.itemId) || a.quality - b.quality);
-}
-
-/** 截止前预览：现在截止会进批次的饭票和总量（确定时只截止这些 ticketIds） */
-export async function previewMealBatch() {
-  const tickets = await prisma.mealTicket.findMany({
-    where: { status: 'approved', batchId: null, packId: null },
-    include: { member: MEMBER_WITH_CHARACTERS },
-    orderBy: { createdAt: 'asc' },
-  });
-  const items = mealTotals(tickets);
-  const guildsBy = await guildIdsByMember([...new Set(tickets.map(t => t.memberId))]);
-  return {
-    ticketIds: tickets.map(t => t.id),
-    // 按公会看各自要什么（前端按公会重新算总量）
-    tickets: tickets.map(t => ({
-      id: t.id,
-      memberId: t.memberId,
-      memberName: t.member ? gameName(t.member) : null,
-      request: t.request,
-      status: t.status,
-      estValue: t.estValue,
-      items: parseMealItems(t.itemsJson),
-      guildIds: [...(guildsBy.get(t.memberId) ?? [])],
-    })),
-    guilds: ourGuilds(await getSettings()),
-    members: new Set(tickets.map(t => t.memberId)).size,
-    items,
-    totalItems: items.reduce((sum, row) => sum + row.count, 0),
-    estValue: tickets.reduce((sum, t) => sum + t.estValue, 0),
-    notes: tickets.filter(t => t.request).map(t => ({ id: t.id, memberName: t.member ? gameName(t.member) : null, request: t.request })),
-    labels: await labelsFor(tickets),
-  };
-}
-
-/**
- * 截止：现在所有「已批准、还没进批次」的饭票进一个新批次（之后批准的进下一批）；给了 ticketIds 就只截止预览里的那些。
- * 分公会打包：前端按公会分别传各自的 ticketIds，suffix = 公会名（拼在默认批次名后面）。
- */
-export async function closeMealBatch(actor: Actor, rawName?: string, ticketIds?: string[], suffix?: string) {
-  const tickets = await prisma.mealTicket.findMany({
-    where: { status: 'approved', batchId: null, packId: null, ...(ticketIds ? { id: { in: ticketIds } } : {}) },
-    select: { id: true },
-  });
-  if (tickets.length === 0) throw badRequest('没有已批准、还没截止的饭票');
-  const date = new Date();
-  const seq = (await prisma.mealBatch.count()) + 1;
-  const name = rawName?.trim() || `第 ${seq} 批 · ${date.getUTCDate()} ${date.toLocaleString('en', { month: 'short', timeZone: 'UTC' })}${suffix?.trim() ? ` · ${suffix.trim()}` : ''}`;
-  const batch = await prisma.$transaction(async tx => {
-    const created = await tx.mealBatch.create({ data: { name: name.slice(0, 60), createdBy: actor.name } });
-    await tx.mealTicket.updateMany({ where: { id: { in: tickets.map(t => t.id) }, status: 'approved', batchId: null }, data: { batchId: created.id } });
-    return created;
-  });
-  await audit(actor, 'mealbatch.close', batch.id, { tickets: tickets.length, ...(suffix ? { guild: suffix } : {}) });
-  return batch;
-}
-
-/** 批次详情：总量（每种东西要多少、哪些饭票要）+ 每个人的饭票 */
-export async function getMealBatch(id: string) {
-  const batch = await prisma.mealBatch.findUnique({
-    where: { id },
-    include: { tickets: { where: { status: { notIn: ['withdrawn'] } }, include: { member: MEMBER_WITH_CHARACTERS }, orderBy: { createdAt: 'asc' } } },
-  });
-  if (!batch) throw notFound('没有这个批次');
-  const live = batch.tickets.filter(t => t.status !== 'rejected');
-  const items = mealTotals(live);
-  const memberIds = [...new Set(batch.tickets.map(t => t.memberId))];
-  const [balanceBy, guildsBy] = await Promise.all([balancesOf(memberIds), guildIdsByMember(memberIds)]);
-  const owed = new Map<string, number>();
-  for (const t of live) if (t.status !== 'delivered') owed.set(t.memberId, (owed.get(t.memberId) ?? 0) + t.estValue);
-  return {
-    id: batch.id,
-    name: batch.name,
-    status: batch.status,
-    createdBy: batch.createdBy,
-    createdAt: batch.createdAt,
-    readyAt: batch.readyAt,
-    readyBy: batch.readyBy,
-    items,
-    totalItems: items.reduce((sum, row) => sum + row.count, 0),
-    members: new Set(live.map(t => t.memberId)).size,
-    tickets: batch.tickets.map(t => ({
-      ...serialize(t),
-      balance: balanceBy.get(t.memberId) ?? 0,
-      // 这个人在本批次里还没发的估价合计 > 余额：发放时会扣不了
-      shortBalance: (owed.get(t.memberId) ?? 0) > (balanceBy.get(t.memberId) ?? 0),
-      guildIds: [...(guildsBy.get(t.memberId) ?? [])],
-    })),
-    labels: await labelsFor(batch.tickets),
-    guilds: ourGuilds(await getSettings()),
-  };
-}
-
-/** 已入箱（交给中间管理分包）/ 退回备货 */
-export async function setMealBatchReady(actor: Actor, id: string, ready: boolean) {
-  const batch = await prisma.mealBatch.findUnique({ where: { id }, include: { packs: { where: { status: { not: 'cancelled' } }, select: { id: true } } } });
-  if (!batch) throw notFound('没有这个批次');
-  if (ready) {
-    if (batch.status !== 'stocking') throw badRequest('这个批次已经入箱了');
-    const left = await prisma.mealTicket.count({ where: { batchId: id, status: 'approved' } });
-    if (left === 0) throw badRequest('这个批次没有要发的饭票了');
-    await prisma.mealBatch.update({ where: { id }, data: { status: 'ready', readyAt: new Date(), readyBy: actor.name } });
-  } else {
-    if (batch.status === 'stocking') return;
-    if (batch.packs.length) throw badRequest('已经分包了，要先取消打包单才能退回备货');
-    await prisma.mealBatch.update({ where: { id }, data: { status: 'stocking', readyAt: null, readyBy: null } });
-  }
-  await audit(actor, ready ? 'mealbatch.ready' : 'mealbatch.unready', id);
-}
-
-/* ------------------------------ 分包 / 指派（中间管理） ------------------------------ */
-
-/** 能被指派打包单的人：有 Regear / 饭票打包权限（或管理员）、还是成员 */
-async function mealOfficers() {
-  const officers = await prisma.member.findMany({
-    where: { isMember: true, OR: [{ canRegear: true }, { canMealPack: true }, { isAdmin: true }] },
-    select: { id: true, displayName: true },
-    orderBy: { displayName: 'asc' },
-  });
-  const openPacks = await prisma.mealPack.groupBy({ by: ['assigneeId'], where: { status: 'open', assigneeId: { in: officers.map(o => o.id) } }, _count: true });
-  const packsBy = new Map(openPacks.map(p => [p.assigneeId, p._count]));
-  return officers.map(o => ({ id: o.id, name: o.displayName, openPacks: packsBy.get(o.id) ?? 0 }));
-}
-
-export async function mealDispatchOverview() {
-  const [batches, packs, officers] = await Promise.all([
-    prisma.mealBatch.findMany({
-      where: { status: { in: ['ready', 'done'] } },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
-      include: { tickets: { where: { status: { in: ['approved', 'packed', 'delivered'] } }, select: { memberId: true, status: true } } },
-    }),
-    prisma.mealPack.findMany({
-      where: { batchId: { not: null }, status: 'open' },
-      orderBy: { createdAt: 'asc' },
-      include: { tickets: { select: { memberId: true, status: true } } },
-    }),
-    mealOfficers(),
-  ]);
-  return {
-    packMembers: MEAL_PACK_MEMBERS,
-    batches: batches
-      .map(b => ({
-        id: b.id,
-        name: b.name,
-        status: b.status,
-        readyAt: b.readyAt,
-        readyBy: b.readyBy,
-        toPackMembers: new Set(b.tickets.filter(t => t.status === 'approved').map(t => t.memberId)).size,
-        toPackTickets: b.tickets.filter(t => t.status === 'approved').length,
-        members: new Set(b.tickets.map(t => t.memberId)).size,
-      }))
-      .filter(b => b.status === 'ready' || b.toPackTickets > 0 || packs.some(p => p.batchId === b.id)),
-    packs: packs.map(p => ({
-      id: p.id,
-      name: p.name,
-      batchId: p.batchId,
-      assigneeId: p.assigneeId,
-      assigneeName: p.assigneeName,
-      recipients: new Set(p.tickets.map(t => t.memberId)).size,
-      remaining: new Set(p.tickets.filter(t => t.status === 'packed').map(t => t.memberId)).size,
-    })),
-    officers,
-  };
-}
-
-/**
- * 自动分包：本批次已入箱、还没分包的饭票按人分组。
- * 没有箱子的人先自动分下一个空箱子（按他的公会选套）；再按箱子排序，同一个区（如 Boar Army C）的人进同一个包，
- * 一个区超过 28 人就拆成几包。箱子满了没分到的人单独一包。
- */
-export async function splitMealBatch(actor: Actor, batchId: string) {
-  const batch = await prisma.mealBatch.findUnique({ where: { id: batchId } });
-  if (!batch) throw notFound('没有这个批次');
-  if (batch.status !== 'ready') throw badRequest(batch.status === 'stocking' ? '大管理还没把这个批次标记「已入箱」' : '这个批次已经全部分包了');
-  const pending = await prisma.mealTicket.findMany({ where: { batchId, status: 'approved', packId: null }, select: { memberId: true } });
-  if (pending.length === 0) throw badRequest('没有要分包的饭票');
-
-  const autoLockers = await assignMissingLockers(actor, [...new Set(pending.map(t => t.memberId))]);
-  const tickets = await prisma.mealTicket.findMany({ where: { batchId, status: 'approved', packId: null }, include: { member: MEMBER_WITH_CHARACTERS }, orderBy: { createdAt: 'asc' } });
-  const layout = await getLockerLayout();
-
-  const byMember = new Map<string, typeof tickets>();
-  for (const t of tickets) byMember.set(t.memberId, [...(byMember.get(t.memberId) ?? []), t]);
-  const areaOf = (label: string | null) => {
-    const parsed = parseLocker(label, layout);
-    return parsed ? `${parsed.set.name} ${parsed.area.letter}` : null;
-  };
-  const members = [...byMember.values()].sort(
-    (a, b) => lockerSortKey(a[0].member.lockerLabel, layout).localeCompare(lockerSortKey(b[0].member.lockerLabel, layout)) || gameName(a[0].member).localeCompare(gameName(b[0].member))
-  );
-  const areas = new Map<string, typeof members>();
-  for (const list of members) {
-    const key = areaOf(list[0].member.lockerLabel) ?? '';
-    areas.set(key, [...(areas.get(key) ?? []), list]);
-  }
-  const groups: Array<{ area: string; members: typeof members }> = [];
-  for (const [area, list] of areas) {
-    for (let i = 0; i < list.length; i += MEAL_PACK_MEMBERS) groups.push({ area, members: list.slice(i, i + MEAL_PACK_MEMBERS) });
-  }
-  const existing = await prisma.mealPack.count({ where: { batchId } });
-
-  const packs = await prisma.$transaction(async tx => {
-    const created = [];
-    for (const [g, group] of groups.entries()) {
-      const part = groups.filter(x => x.area === group.area).length > 1 ? ` (${groups.filter(x => x.area === group.area).indexOf(group) + 1})` : '';
-      const label = group.area ? `${group.area}${part}` : `其他${part}`;
-      const pack = await tx.mealPack.create({ data: { name: `${batch.name} · ${existing + g + 1} 号包 · ${label}`.slice(0, 60), createdBy: actor.name, batchId } });
-      for (const list of group.members) {
-        const { count } = await tx.mealTicket.updateMany({
-          where: { id: { in: list.map(t => t.id) }, status: 'approved', packId: null },
-          data: { status: 'packed', packId: pack.id },
-        });
-        if (count !== list.length) throw badRequest('饭票状态变了，请刷新后重试');
-      }
-      created.push(pack);
-    }
-    await tx.mealBatch.update({ where: { id: batchId }, data: { status: 'done' } });
-    return created;
-  });
-  const noLocker = members.filter(list => !list[0].member.lockerLabel).length;
-  await audit(actor, 'mealbatch.split', batchId, { packs: packs.length, members: members.length, autoLockers: autoLockers.size, noLocker });
-  return { packs: packs.map(p => ({ id: p.id, name: p.name })), autoLockers: autoLockers.size, noLocker };
-}
-
-/** 指派给 officer（null = 取消指派） */
-export async function assignMealPack(actor: Actor, packId: string, memberId: string | null) {
-  await loadOpenPack(packId);
-  if (!memberId) {
-    await prisma.mealPack.update({ where: { id: packId }, data: { assigneeId: null, assigneeName: null, takenAt: null } });
-    await audit(actor, 'mealpack.unassign', packId);
-    return;
-  }
-  const officer = await prisma.member.findUnique({ where: { id: memberId } });
-  if (!officer || !(officer.isAdmin || officer.canRegear || officer.canMealPack)) throw badRequest('只能指派给有 Regear 或饭票打包权限的人');
-  await prisma.mealPack.update({ where: { id: packId }, data: { assigneeId: officer.id, assigneeName: officer.displayName, takenAt: new Date() } });
-  await audit(actor, 'mealpack.assign', packId, { to: officer.displayName });
-}
-
-/* ------------------------------ 打包单（Regear officer） ------------------------------ */
-
-export async function listMealPacks(status?: string, assigneeId?: string) {
-  const packs = await prisma.mealPack.findMany({
-    where: { ...(status ? { status } : {}), ...(assigneeId ? { assigneeId } : {}) },
-    orderBy: { createdAt: 'desc' },
-    include: { tickets: { select: { memberId: true, status: true, amount: true } } },
-    take: 100,
-  });
-  return {
-    packs: packs.map(p => ({
-      id: p.id,
-      name: p.name,
-      status: p.status,
-      createdBy: p.createdBy,
-      createdAt: p.createdAt,
-      completedAt: p.completedAt,
-      assigneeId: p.assigneeId,
-      assigneeName: p.assigneeName,
-      batchId: p.batchId,
-      ticketCount: p.tickets.length,
-      recipients: new Set(p.tickets.map(t => t.memberId)).size,
-      remaining: new Set(p.tickets.filter(t => t.status === 'packed').map(t => t.memberId)).size,
-      charged: p.tickets.reduce((sum, t) => sum + (t.status === 'delivered' ? (t.amount ?? 0) : 0), 0),
-    })),
-  };
-}
-
-export async function getMealPack(id: string) {
-  const pack = await prisma.mealPack.findUnique({
-    where: { id },
-    include: { tickets: { where: { status: { in: ['packed', 'delivered', 'rejected'] } }, include: { member: MEMBER_WITH_CHARACTERS }, orderBy: { createdAt: 'asc' } } },
-  });
-  if (!pack) throw notFound('没有这个打包单');
-
-  const pick = new Map<string, { itemId: string; quality: number; slot: string | null; count: number; requestCount: number }>();
-  for (const ticket of pack.tickets) {
-    if (ticket.status === 'rejected') continue;
-    for (const item of parseMealItems(ticket.itemsJson)) {
-      if (!givenCount(item)) continue;
-      const key = `${item.itemId}|${item.quality}`;
-      const row = pick.get(key) ?? { itemId: item.itemId, quality: item.quality, slot: mealSlot(item.itemId), count: 0, requestCount: 0 };
-      row.count += givenCount(item);
-      row.requestCount += 1;
-      pick.set(key, row);
-    }
-  }
-  const pickList = [...pick.values()].sort((a, b) => (a.slot ?? '~').localeCompare(b.slot ?? '~') || a.itemId.localeCompare(b.itemId) || a.quality - b.quality);
-
-  const byMember = new Map<string, typeof pack.tickets>();
-  for (const ticket of pack.tickets) byMember.set(ticket.memberId, [...(byMember.get(ticket.memberId) ?? []), ticket]);
-  const balanceBy = await balancesOf([...byMember.keys()]);
-  const recipients = [...byMember.values()].map(tickets => {
-    const member = tickets[0].member;
-    const delivered = tickets.every(t => t.status === 'delivered');
-    // 在这个打包单里「不发了」（没货 / 余额不够）：饭票被驳回
-    const skipped = tickets.every(t => t.status === 'rejected') ? (tickets[0].rejectReason ?? '') : null;
+  const memberIds = [...new Set(tickets.map(t => t.memberId))];
+  const [balanceBy, guildsBy, layout] = await Promise.all([balancesOf(memberIds), guildIdsByMember(memberIds), getLockerLayout()]);
+  const recipients = [...byKey.entries()].map(([key, list]) => {
+    const member = list[0].member;
+    const delivered = list[0].status === 'delivered';
     return {
+      key,
       memberId: member.id,
       memberName: gameName(member),
       discordName: member.discordName,
       kookName: member.kookName,
       lockerLabel: member.lockerLabel,
       balance: balanceBy.get(member.id) ?? 0,
-      estValue: tickets.reduce((sum, t) => sum + mealValue(parseMealItems(t.itemsJson)), 0),
+      guildIds: [...(guildsBy.get(member.id) ?? [])],
+      estValue: list.reduce((sum, t) => sum + mealValue(parseMealItems(t.itemsJson)), 0),
       delivered,
-      skipped,
-      skippedBy: skipped !== null ? tickets[0].reviewedBy : null,
-      amount: delivered ? tickets.reduce((sum, t) => sum + (t.amount ?? 0), 0) : null,
-      deliveredAt: tickets.find(t => t.deliveredAt)?.deliveredAt ?? null,
-      deliveredBy: tickets.find(t => t.deliveredBy)?.deliveredBy ?? null,
-      tickets: tickets.map(t => ({
+      amount: delivered ? list.reduce((sum, t) => sum + (t.amount ?? 0), 0) : null,
+      deliveredAt: list[0].deliveredAt,
+      deliveredBy: list[0].deliveredBy,
+      approvedAt: list.reduce<Date | null>((max, t) => (t.reviewedAt && (!max || t.reviewedAt > max) ? t.reviewedAt : max), null),
+      tickets: list.map(t => ({
         id: t.id,
         request: t.request,
         adminNote: t.adminNote,
+        reviewedBy: t.reviewedBy,
         evidenceUrl: uploadUrl(t.evidencePath),
         items: parseMealItems(t.itemsJson).map(item => ({ ...item, slot: mealSlot(item.itemId) })),
       })),
     };
   });
-  const layout = await getLockerLayout();
-  recipients.sort((a, b) => lockerSortKey(a.lockerLabel, layout).localeCompare(lockerSortKey(b.lockerLabel, layout)) || a.memberName.localeCompare(b.memberName));
+  return { recipients, layout };
+}
 
+/** 待发放：所有已批准、还没发的饭票，按人合并，按箱子排序（前端按公会 / 名字 / 物品筛） */
+export async function mealDeliverBoard() {
+  const tickets = await prisma.mealTicket.findMany({ where: { status: 'approved' }, include: { member: MEMBER_WITH_CHARACTERS }, orderBy: { createdAt: 'asc' } });
+  const { recipients, layout } = await recipientsOf(tickets);
+  recipients.sort((a, b) => lockerSortKey(a.lockerLabel, layout).localeCompare(lockerSortKey(b.lockerLabel, layout)) || a.memberName.localeCompare(b.memberName));
+  return { recipients, labels: await labelsFor(tickets), guilds: ourGuilds(await getSettings()) };
+}
+
+/** 最近发放的（可以撤销）：最近 7 天，最新的在前 */
+export async function mealRecentDeliveries() {
+  const tickets = await prisma.mealTicket.findMany({
+    where: { status: 'delivered', deliveredAt: { gte: new Date(Date.now() - 7 * 86400_000) } },
+    include: { member: MEMBER_WITH_CHARACTERS },
+    orderBy: { deliveredAt: 'desc' },
+    take: 500,
+  });
+  const { recipients } = await recipientsOf(tickets);
+  return { recipients, labels: await labelsFor(tickets), guilds: ourGuilds(await getSettings()) };
+}
+
+/** 汇总（和待审批一样）：status = pending 待审批要的东西 / approved 待发放的东西（缺货的不算） */
+export async function mealSummary(status: 'pending' | 'approved') {
+  const tickets = await prisma.mealTicket.findMany({ where: { status }, select: { id: true, memberId: true, itemsJson: true, request: true, estValue: true } });
+  const guildsBy = await guildIdsByMember([...new Set(tickets.map(t => t.memberId))]);
+  const rows = tickets.map(t => {
+    const items = parseMealItems(t.itemsJson);
+    return {
+      id: t.id,
+      memberId: t.memberId,
+      status,
+      estValue: status === 'approved' ? mealValue(items) : t.estValue,
+      hasNote: Boolean(t.request),
+      items: items.map(i => ({ itemId: i.itemId, quality: i.quality, count: status === 'approved' ? givenCount(i) : i.count })).filter(i => i.count > 0),
+      guildIds: [...(guildsBy.get(t.memberId) ?? [])],
+    };
+  });
   return {
-    id: pack.id,
-    name: pack.name,
-    status: pack.status,
-    createdBy: pack.createdBy,
-    createdAt: pack.createdAt,
-    completedAt: pack.completedAt,
-    assigneeId: pack.assigneeId,
-    assigneeName: pack.assigneeName,
-    batchId: pack.batchId,
-    pickList,
-    totalItems: pickList.reduce((sum, row) => sum + row.count, 0),
-    recipients,
-    remaining: recipients.filter(r => !r.delivered && r.skipped === null).length,
-    charged: recipients.reduce((sum, r) => sum + (r.amount ?? 0), 0),
-    labels: await labelsFor(pack.tickets),
+    tickets: rows,
+    guilds: ourGuilds(await getSettings()),
+    slots: Object.fromEntries([...new Set(rows.flatMap(r => r.items.map(i => i.itemId)))].map(id => [id, mealSlot(id)])),
+    labels: await labelsFor(tickets),
   };
 }
 
-async function loadOpenPack(id: string) {
-  const pack = await prisma.mealPack.findUnique({ where: { id } });
-  if (!pack) throw notFound('没有这个打包单');
-  if (pack.status !== 'open') throw badRequest('这个打包单已经结束了');
-  return pack;
-}
-
-/** 负责人才能操作；大管理（管理员 / 饭票分发权限）不用领取也能改价、发放、撤销、标缺货 */
-async function loadMyPack(actor: Actor, id: string, manager = false) {
-  const pack = await loadOpenPack(id);
-  if (manager) return pack;
-  if (!pack.assigneeId) throw badRequest('请先领取任务');
-  if (pack.assigneeId !== actor.id) throw badRequest(`这个打包单由 ${pack.assigneeName} 负责`);
-  return pack;
-}
-
-export async function takeMealPack(actor: Actor, id: string) {
-  const pack = await loadOpenPack(id);
-  if (pack.assigneeId && pack.assigneeId !== actor.id) throw badRequest(`已经被 ${pack.assigneeName} 领取了`);
-  // 带条件：两个人同时点领取，只有一个能拿到
-  const { count } = await prisma.mealPack.updateMany({
-    where: { id, status: 'open', OR: [{ assigneeId: null }, { assigneeId: actor.id }] },
-    data: { assigneeId: actor.id, assigneeName: actor.name, takenAt: new Date() },
-  });
-  if (!count) throw badRequest('这个打包单刚被别人领取了，请刷新');
-  await audit(actor, 'mealpack.take', id);
-}
-
-/** 放弃领取：只能放自己领的；大管理（饭票分发权限）可以放任何人的（改派走「指派」） */
-export async function untakeMealPack(actor: Actor, id: string, manager = false) {
-  const pack = await loadOpenPack(id);
-  if (!manager && pack.assigneeId && pack.assigneeId !== actor.id) throw badRequest(`这个打包单由 ${pack.assigneeName} 负责`);
-  await prisma.mealPack.updateMany({ where: { id, ...(manager ? {} : { assigneeId: actor.id }) }, data: { assigneeId: null, assigneeName: null, takenAt: null } });
-  await audit(actor, 'mealpack.untake', id);
-}
-
-/** 某一行实发多少：0 = 缺货（不发、不算进拣货单），等于申请数量 = 全发，中间 = 只有一部分货 */
-export async function setMealItemGiven(actor: Actor, packId: string, ticketId: string, index: number, rawGiven: number, manager = false) {
-  await loadMyPack(actor, packId, manager);
+/** 某一行实发多少：0 = 缺货（不发、不算进汇总），等于申请数量 = 全发，中间 = 只有一部分货 */
+export async function setMealItemGiven(actor: Actor, ticketId: string, index: number, rawGiven: number) {
   const ticket = await prisma.mealTicket.findUnique({ where: { id: ticketId } });
-  if (!ticket || ticket.packId !== packId || ticket.status !== 'packed') throw badRequest('这张饭票不能改了');
+  if (!ticket || ticket.status !== 'approved') throw badRequest('这张饭票不能改了，请刷新');
   const items = parseMealItems(ticket.itemsJson);
   const item = items[index];
   if (!item) throw badRequest('没有这一行');
@@ -859,8 +577,9 @@ export async function setMealItemGiven(actor: Actor, packId: string, ticketId: s
   delete item.given;
   if (given === 0) item.missing = true;
   else if (given < item.count) item.given = given;
-  await prisma.mealTicket.update({ where: { id: ticketId }, data: { itemsJson: JSON.stringify(items) } });
-  await audit(actor, given === 0 ? 'mealpack.missing' : given < item.count ? 'mealpack.short' : 'mealpack.unmissing', packId, { ticketId, itemId: item.itemId, given, count: item.count });
+  const { count } = await prisma.mealTicket.updateMany({ where: { id: ticketId, status: 'approved', itemsJson: ticket.itemsJson }, data: { itemsJson: JSON.stringify(items) } });
+  if (!count) throw badRequest('这张饭票刚被改过，请刷新');
+  await audit(actor, given === 0 ? 'meal.missing' : given < item.count ? 'meal.short' : 'meal.unmissing', ticketId, { itemId: item.itemId, given, count: item.count });
 }
 
 /**
@@ -881,20 +600,27 @@ export function splitAmount(amount: number, weights: number[]): number[] {
   return shares;
 }
 
+/** 前端传来的饭票 ID 列表 */
+function ticketIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 200 || raw.some(id => typeof id !== 'string')) throw badRequest('饭票列表不对，请刷新');
+  return [...new Set(raw as string[])];
+}
+
 /**
- * 发放：officer 填这个人的总价 → 一条扣款流水（余额不够不让发）。
- * 一个人在单子里有好几张饭票时，金额按估价比例分到每张上（统计用），流水只有一条。
+ * 发放：填这个人的总价 → 一条扣款流水（余额不够不让发）。
+ * ticketIds = 页面上看到的那几张（发放时又有新批准的不会被顺带发掉）；有一张已经不是待发放就整个不发，让人刷新。
+ * 一个人好几张饭票时，金额按估价比例分到每张上（统计用），流水只有一条。
  */
-export async function deliverMeal(actor: Actor, packId: string, memberId: string, rawAmount: unknown, manager = false) {
+export async function deliverMeal(actor: Actor, memberId: string, rawTicketIds: unknown, rawAmount: unknown) {
   const amount = Number(rawAmount);
   if (!Number.isInteger(amount) || amount < 0 || amount > 2_000_000_000) throw badRequest('价格必须是 0 或正整数');
-  const pack = await loadMyPack(actor, packId, manager);
+  const ticketIds = ticketIdList(rawTicketIds);
   const now = new Date();
 
   // 在钱包队列里查余额 + 扣款：和兑现 / 手动扣同时发生也不会透支
-  const { tickets, remaining } = await walletSerial(() => prisma.$transaction(async tx => {
-    const tickets = await tx.mealTicket.findMany({ where: { packId, memberId, status: 'packed' }, orderBy: { createdAt: 'asc' } });
-    if (tickets.length === 0) throw badRequest('这个人在本打包单里没有待发的饭票');
+  const tickets = await walletSerial(() => prisma.$transaction(async tx => {
+    const tickets = await tx.mealTicket.findMany({ where: { id: { in: ticketIds }, memberId, status: 'approved' }, orderBy: { createdAt: 'asc' } });
+    if (tickets.length !== ticketIds.length) throw badRequest('有饭票刚被别人发放或改过，请刷新');
     const balance = await balanceOf(memberId, tx);
     if (balance < amount) throw badRequest(`余额不够（当前 ${balance}），不能发放`);
 
@@ -905,7 +631,7 @@ export async function deliverMeal(actor: Actor, packId: string, memberId: string
             delta: -amount,
             kind: 'redeem',
             mealTicketId: tickets[0].id,
-            note: `饭票：${pack.name}（${tickets.length} 张）`,
+            note: `饭票（${tickets.length} 张）`,
             evidencePath: tickets.find(t => t.evidencePath)?.evidencePath ?? null,
             createdBy: actor.id,
           },
@@ -914,32 +640,33 @@ export async function deliverMeal(actor: Actor, packId: string, memberId: string
 
     const shares = splitAmount(amount, tickets.map(t => Math.max(mealValue(parseMealItems(t.itemsJson)), 0)));
     for (const [i, ticket] of tickets.entries()) {
-      await tx.mealTicket.update({
-        where: { id: ticket.id },
+      const { count } = await tx.mealTicket.updateMany({
+        where: { id: ticket.id, status: 'approved' },
         data: { status: 'delivered', amount: shares[i], ledgerId: entry?.id ?? null, deliveredAt: now, deliveredBy: actor.name },
       });
+      if (!count) throw badRequest('有饭票刚被别人发放，请刷新');
     }
-    const remaining = await tx.mealTicket.count({ where: { packId, status: 'packed' } });
-    if (remaining === 0) await tx.mealPack.update({ where: { id: packId }, data: { status: 'done', completedAt: now } });
-    return { tickets, remaining };
+    return tickets;
   }));
 
-  await audit(actor, 'mealpack.deliver', packId, { memberId, amount, tickets: tickets.length });
+  await audit(actor, 'meal.deliver', tickets[0].id, { memberId, amount, tickets: tickets.map(t => t.id) });
   // 私信里告诉成员：审批时改了什么、发放时哪些缺货没发、管理员备注
   const changes = tickets.flatMap(t => parseMealChanges(t.changesJson));
   const missing = tickets.flatMap(t => parseMealItems(t.itemsJson).filter(i => givenCount(i) < i.count).map(i => ({ itemId: i.itemId, count: i.count - givenCount(i) })));
   const notes = [...new Set(tickets.map(t => t.adminNote).filter((n): n is string => Boolean(n)))];
-  inBackground(() => noticeMealDelivered(memberId, { packName: pack.name, amount, changes, missing, notes }));
-  return { remaining, done: remaining === 0 };
+  inBackground(() => noticeMealDelivered(memberId, { amount, changes, missing, notes }));
+  return { delivered: tickets.length };
 }
 
-/** 撤销发放：冲正扣款，饭票回到「已打包」 */
-export async function undeliverMeal(actor: Actor, packId: string, memberId: string, manager = false) {
-  assertNotSelfCredit(actor, memberId); // 撤销发放 = 退钱
-  await loadMyPack(actor, packId, manager);
-  await walletSerial(() => prisma.$transaction(async tx => {
-    const tickets = await tx.mealTicket.findMany({ where: { packId, memberId, status: 'delivered' } });
-    if (tickets.length === 0) throw badRequest('这个人还没发放');
+/** 撤销发放：同一次发放的饭票一起冲正扣款，回到「待发放」 */
+export async function undeliverMeal(actor: Actor, ticketId: string) {
+  const first = await prisma.mealTicket.findUnique({ where: { id: ticketId } });
+  if (!first || first.status !== 'delivered' || !first.deliveredAt) throw badRequest('这张饭票还没发放');
+  assertNotSelfCredit(actor, first.memberId); // 撤销发放 = 退钱
+  const memberId = first.memberId;
+  const ids = await walletSerial(() => prisma.$transaction(async tx => {
+    const tickets = await tx.mealTicket.findMany({ where: { memberId, status: 'delivered', deliveredAt: first.deliveredAt } });
+    if (tickets.length === 0) throw badRequest('这张饭票还没发放');
     for (const ledgerId of new Set(tickets.map(t => t.ledgerId).filter((v): v is string => Boolean(v)))) {
       const entry = await tx.pointsLedger.findUnique({ where: { id: ledgerId } });
       if (!entry || (await tx.pointsLedger.findFirst({ where: { reversalOf: ledgerId } }))) continue;
@@ -948,67 +675,45 @@ export async function undeliverMeal(actor: Actor, packId: string, memberId: stri
       });
     }
     await tx.mealTicket.updateMany({
-      where: { id: { in: tickets.map(t => t.id) } },
-      data: { status: 'packed', amount: null, ledgerId: null, deliveredAt: null, deliveredBy: null },
+      where: { id: { in: tickets.map(t => t.id) }, status: 'delivered' },
+      data: { status: 'approved', packId: null, amount: null, ledgerId: null, deliveredAt: null, deliveredBy: null },
     });
+    return tickets.map(t => t.id);
   }));
-  await audit(actor, 'mealpack.undeliver', packId, { memberId });
+  await audit(actor, 'meal.undeliver', ticketId, { memberId, tickets: ids });
+}
+
+/** 不发了：这个人没货 / 余额不够等原因发不了 → 这几张饭票驳回（不扣钱，私信告诉他原因） */
+export async function skipMealRecipient(actor: Actor, memberId: string, rawTicketIds: unknown, rawReason: string) {
+  const reason = rawReason.trim().slice(0, 300);
+  if (!reason) throw badRequest('请填写原因');
+  const ticketIds = ticketIdList(rawTicketIds);
+  const now = new Date();
+  const tickets = await prisma.$transaction(async tx => {
+    const tickets = await tx.mealTicket.findMany({ where: { id: { in: ticketIds }, memberId, status: 'approved' } });
+    if (tickets.length !== ticketIds.length) throw badRequest('有饭票刚被别人发放或改过，请刷新');
+    await tx.mealTicket.updateMany({
+      where: { id: { in: ticketIds }, status: 'approved' },
+      data: { status: 'rejected', rejectReason: reason, reviewedBy: actor.name, reviewedAt: now },
+    });
+    return tickets;
+  });
+  await audit(actor, 'meal.skip', tickets[0].id, { memberId, reason, tickets: ticketIds });
+  for (const ticket of tickets) inBackground(() => noticeMealRejected(ticket, reason));
 }
 
 /**
- * 不发了：这个人没货 / 余额不够等原因发不了 → 他在本打包单里待发的饭票驳回（不扣钱，私信告诉他原因）。
- * 剩下的人都发完了打包单就结束，不会一直挂着。
+ * 去掉批次 / 打包单以后（2026-11）：每次启动把旧流程里还没发的饭票收回「待发放」，没结束的打包单 / 批次结掉。
+ * 已经发放的记录不动。没有旧数据时什么都不做。
  */
-export async function skipMealRecipient(actor: Actor, packId: string, memberId: string, rawReason: string, manager = false) {
-  const reason = rawReason.trim().slice(0, 300);
-  if (!reason) throw badRequest('请填写原因');
-  await loadMyPack(actor, packId, manager);
+export async function retireMealPacks() {
   const now = new Date();
-  const { tickets, remaining } = await prisma.$transaction(async tx => {
-    const tickets = await tx.mealTicket.findMany({ where: { packId, memberId, status: 'packed' } });
-    if (tickets.length === 0) throw badRequest('这个人在本打包单里没有待发的饭票');
-    await tx.mealTicket.updateMany({
-      where: { id: { in: tickets.map(t => t.id) }, status: 'packed' },
-      data: { status: 'rejected', rejectReason: reason, reviewedBy: actor.name, reviewedAt: now },
-    });
-    const remaining = await tx.mealTicket.count({ where: { packId, status: 'packed' } });
-    if (remaining === 0) await tx.mealPack.update({ where: { id: packId }, data: { status: 'done', completedAt: now } });
-    return { tickets, remaining };
-  });
-  await audit(actor, 'mealpack.skip', packId, { memberId, reason, tickets: tickets.length });
-  for (const ticket of tickets) inBackground(() => noticeMealRejected(ticket, reason));
-  return { remaining, done: remaining === 0 };
-}
-
-/** 撤销「不发了」：驳回的饭票回到「待发放」（打包单还没结束时） */
-export async function unskipMealRecipient(actor: Actor, packId: string, memberId: string, manager = false) {
-  await loadMyPack(actor, packId, manager);
-  const { count } = await prisma.mealTicket.updateMany({
-    where: { packId, memberId, status: 'rejected' },
-    data: { status: 'packed', rejectReason: null },
-  });
-  if (!count) throw badRequest('这个人没有被标记不发');
-  await audit(actor, 'mealpack.unskip', packId, { memberId });
-}
-
-/** 取消打包单：没发的退回「已批准」，批次回到「已入箱」可以重新分包 */
-export async function cancelMealPack(actor: Actor, id: string) {
-  const pack = await loadOpenPack(id);
-  const delivered = await prisma.mealTicket.count({ where: { packId: id, status: 'delivered' } });
-  await prisma.$transaction([
-    prisma.mealTicket.updateMany({ where: { packId: id, status: 'packed' }, data: { status: 'approved', packId: null, chestNo: null } }),
-    prisma.mealPack.update({ where: { id }, data: { status: delivered > 0 ? 'done' : 'cancelled', completedAt: new Date() } }),
-    ...(pack.batchId ? [prisma.mealBatch.update({ where: { id: pack.batchId }, data: { status: 'ready' } })] : []),
+  const [tickets] = await prisma.$transaction([
+    prisma.mealTicket.updateMany({ where: { status: 'packed' }, data: { status: 'approved', packId: null } }),
+    prisma.mealPack.updateMany({ where: { status: 'open' }, data: { status: 'done', completedAt: now } }),
+    prisma.mealBatch.updateMany({ where: { status: { not: 'done' } }, data: { status: 'done' } }),
   ]);
-  await audit(actor, 'mealpack.cancel', id, { delivered });
-}
-
-export async function renameMealPack(actor: Actor, id: string, name: string) {
-  if (!name.trim()) throw badRequest('名字不能为空');
-  await prisma.mealPack.update({ where: { id }, data: { name: name.trim().slice(0, 60) } }).catch(() => {
-    throw notFound('没有这个打包单');
-  });
-  await audit(actor, 'mealpack.rename', id, { name });
+  if (tickets.count) console.log(`[meal] 旧打包单里 ${tickets.count} 张没发的饭票已退回「待发放」`);
 }
 
 /* ------------------------------ 统计 ------------------------------ */

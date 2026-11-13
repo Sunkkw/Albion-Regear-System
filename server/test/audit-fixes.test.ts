@@ -176,7 +176,7 @@ test('CTA：过了截止时间不能报名；锁定后不能报名；取消后�
   await assert.rejects(cta.awardAttendance(admin, ev.id, { types: [{ name: 'ZVZ', count: 1 }], people: [{ memberId: m.id }] }), /锁定或结束后/);
 });
 
-test('饭票：分摊每张 ≥ 0 且合计不变；别人领的包不能放；批准改多要扣上限', async () => {
+test('饭票：分摊每张 ≥ 0 且合计不变；批准改多要扣上限', async () => {
   const { default: prisma } = await import('../src/db');
   const meal = await import('../src/services/mealTickets');
   const menu = await import('../src/services/mealMenu');
@@ -189,12 +189,6 @@ test('饭票：分摊每张 ≥ 0 且合计不变；别人领的包不能放；�
     assert.equal(shares.reduce((a, b) => a + b, 0), amount);
     assert.ok(shares.every(s => s >= 0));
   }
-
-  const pack = await prisma.mealPack.create({ data: { name: 'p', createdBy: admin.id, assigneeId: 'officer-A', assigneeName: 'Officer A' } });
-  await assert.rejects(meal.untakeMealPack({ id: 'officer-B', name: 'Officer B' }, pack.id), /Officer A 负责/);
-  await assert.rejects(meal.takeMealPack({ id: 'officer-B', name: 'Officer B' }, pack.id), /已经被 Officer A 领取了/);
-  await meal.untakeMealPack({ id: 'dispatcher', name: 'Dispatcher' }, pack.id, true);
-  assert.equal((await prisma.mealPack.findUniqueOrThrow({ where: { id: pack.id } })).assigneeId, null);
 
   const person = await prisma.member.create({ data: { displayName: 'Hungry' } });
   const item = await menu.addCustomMealItem(admin, { name: 'Limited', group: 'Test', price: 1, stock: 5, imagePath: null });

@@ -106,9 +106,9 @@ test('饭票发放：带箱子编号和扣款；出勤批准：同一个人合�
   sent.length = 0;
 
   const m = await prisma.member.create({ data: { displayName: 'D', kookId: '1004', lockerLabel: 'Boar Army A-07' } });
-  await noticeMealDelivered(m.id, { packName: '饭票 20 Oct 2026', amount: 120000 });
+  await noticeMealDelivered(m.id, { amount: 120000 });
   assert.equal(sent.length, 1);
-  assert.match(sent[0].content, /饭票 20 Oct 2026/);
+  assert.match(sent[0].content, /饭票已发放/);
   assert.match(sent[0].content, /你的箱子：Boar Army A-07/);
   assert.match(sent[0].content, /120,000/);
   assert.doesNotMatch(sent[0].content, /回收/);
@@ -117,7 +117,6 @@ test('饭票发放：带箱子编号和扣款；出勤批准：同一个人合�
   // 带改动、缺货、备注
   const custom = await prisma.mealMenuItem.create({ data: { itemId: 'CUSTOM_horse', name: '坐骑' } });
   await noticeMealDelivered(m.id, {
-    packName: 'P2',
     amount: 1,
     changes: [{ itemId: 'CUSTOM_horse', from: 3, to: 2 }, { itemId: 'CUSTOM_horse', from: 1, to: 0 }],
     missing: [{ itemId: 'CUSTOM_horse', count: 4 }],

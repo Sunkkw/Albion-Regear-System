@@ -117,11 +117,19 @@ export async function noticeAttendanceApproved(ids: string[]) {
   }
 }
 
+/** 成员把饭票申请指定给某个管理：私信那个管理 */
+export function noticeMealAssigned(adminId: string, memberName: string, hours: number) {
+  return notifyMember(adminId, {
+    zh: `🍱 ${memberName} 把饭票申请指定给了你\n${hours} 小时内只有你能看到，没处理会回到大家的待审批里（饭票审批 →「指定给我」）`,
+    en: `🍱 ${memberName} sent you a meal ticket request\nOnly you can see it for ${hours} hour${hours > 1 ? 's' : ''}; after that it goes back to the shared queue (Meal tickets → "Sent to me")`,
+    ko: `🍱 ${memberName} 님이 식권 신청을 당신에게 보냈습니다\n${hours}시간 동안 당신만 볼 수 있고, 처리하지 않으면 공용 대기열로 돌아갑니다 (식권 심사 → "나에게 지정")`,
+  });
+}
+
 /** 饭票发放：告诉他东西放在他自己的箱子、扣了多少 */
 export async function noticeMealDelivered(
   memberId: string,
   info: {
-    packName: string;
     amount: number;
     changes?: Array<{ itemId: string; from: number; to: number }>;
     missing?: Array<{ itemId: string; count: number }>;
@@ -153,9 +161,9 @@ export async function noticeMealDelivered(
     return lines.length ? `\n${lines.join('\n')}` : '';
   };
   return notifyMember(memberId, {
-    zh: `🍱 饭票已发放（${info.packName}）\n东西放在你的箱子：${locker(label, 'zh')}\n扣 ${coins} BA币${extra('zh')}`,
-    en: `🍱 Meal ticket delivered (${info.packName})\nYour items are in locker: ${locker(label, 'en')}\n${coins} BA coins deducted${extra('en')}`,
-    ko: `🍱 식권 지급 완료 (${info.packName})\n물품은 내 상자에 있습니다: ${locker(label, 'ko')}\n${coins} BA 코인 차감${extra('ko')}`,
+    zh: `🍱 饭票已发放\n东西放在你的箱子：${locker(label, 'zh')}\n扣 ${coins} BA币${extra('zh')}`,
+    en: `🍱 Meal ticket delivered\nYour items are in locker: ${locker(label, 'en')}\n${coins} BA coins deducted${extra('en')}`,
+    ko: `🍱 식권 지급 완료\n물품은 내 상자에 있습니다: ${locker(label, 'ko')}\n${coins} BA 코인 차감${extra('ko')}`,
   });
 }
 

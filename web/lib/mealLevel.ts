@@ -14,7 +14,7 @@ export function levelIconId(itemId: string, level: number): string {
 }
 
 /** 去掉标签前面的阶级：「6.3 刺客兜帽」→「刺客兜帽」 */
-const stripTier = (label: string) => label.replace(/^\d+(?:\.\d+)?\s+/, '');
+export const stripTier = (label: string) => label.replace(/^\d+(?:\.\d+)?\s+/, '');
 
 interface Row {
   itemId: string;

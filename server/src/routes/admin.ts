@@ -16,33 +16,19 @@ import { cancelCutoff, createCutoff, getCutoff, listCutoffs, markDelivered, rena
 import {
   approveMealTicket,
   editMealTicketCounts,
-  cancelMealPack,
-  assignMealPack,
-  closeMealBatch,
-  previewMealBatch,
-  getMealBatch,
-  listMealBatches,
-  mealDispatchOverview,
-  setMealBatchReady,
-  splitMealBatch,
   deliverMeal,
-  getMealPack,
-  listMealPacks,
   listMealTickets,
+  mealDeliverBoard,
+  mealRecentDeliveries,
   mealSpend,
-  skipMealRecipient,
-  unskipMealRecipient,
-  pendingMealSummary,
+  mealSummary,
   mealStats,
   rejectMealTicket,
-  renameMealPack,
   requireAdmin,
-  requireDispatch,
-  canDispatch,
+  requireDeliver,
   setMealItemGiven,
-  takeMealPack,
+  skipMealRecipient,
   undeliverMeal,
-  untakeMealPack,
 } from '../services/mealTickets';
 import { addCustomMealItem, addMealMenuItems, getMealMenu, MEAL_MENU_UPLOAD_DIR, removeMealMenuItems, reorderMealMenu, setCustomMealItemImage, setMealMenuOnly, updateMealMenuItem } from '../services/mealMenu';
 import {
@@ -534,16 +520,17 @@ router.get(
   '/meal-tickets',
   route(req =>
     listMealTickets(
-      { status: q(req.query.status), q: q(req.query.q), guild: q(req.query.guild) },
+      { status: q(req.query.status), q: q(req.query.q), guild: q(req.query.guild), mine: req.query.mine === '1' },
       Math.max(Number(req.query.page) || 1, 1),
-      Math.min(Math.max(Number(req.query.pageSize) || 24, 1), 200)
+      Math.min(Math.max(Number(req.query.pageSize) || 24, 1), 200),
+      req.member!.id
     )
   )
 );
-// 批准 / 驳回 / 建打包单 / 取消打包单：只有大管理；领取、发放：Regear 权限
+// 批准 / 驳回 / 改数量：只有大管理；发放：Regear / 饭票打包权限（meal-deliver）
 router.post(
   '/meal-tickets/:id/approve',
-  route(async req => (requireAdmin(req.member), { ticket: await approveMealTicket(actorOf(req), req.params.id, { counts: req.body?.counts, note: req.body?.note }) }))
+  route(async req => (requireAdmin(req.member), { ticket: await approveMealTicket(actorOf(req), req.params.id, { counts: req.body?.counts, note: req.body?.note, deliverAmount: req.body?.deliverAmount }) }))
 );
 router.post(
   '/meal-tickets/:id/counts',
@@ -553,7 +540,7 @@ router.post(
   '/meal-tickets/:id/reject',
   route(async req => (requireAdmin(req.member), await rejectMealTicket(actorOf(req), req.params.id, str(req.body?.reason, '驳回原因', { max: 300 })), { ok: true }))
 );
-router.get('/meal-tickets-pending', route(() => pendingMealSummary()));
+router.get('/meal-tickets-pending', route(() => mealSummary('pending')));
 router.get('/meal-stats', route(req => mealStats(parseRange(req.query as Record<string, unknown>))));
 // 饭票支出（按天 / 按公会）：只有管理员
 router.get('/meal-spend', route(req => mealSpend(parseRange(req.query as Record<string, unknown>))));
@@ -597,53 +584,26 @@ router.post(
   })
 );
 
-// 批次：只有管理员（大管理）
-router.get('/meal-batches', route(() => listMealBatches()));
-router.get('/meal-batches/preview', route(() => previewMealBatch()));
+// 待发放：Regear officer、饭票打包、饭票分发、管理员都能进（路径权限见 auth/session.ts）
+router.get('/meal-deliver', route(() => mealDeliverBoard()));
+router.get('/meal-deliver/summary', route(() => mealSummary('approved')));
+router.get('/meal-deliver/recent', route(() => mealRecentDeliveries()));
 router.post(
-  '/meal-batches',
-  route(async req => ({ id: (await closeMealBatch(actorOf(req), q(req.body?.name), req.body?.ticketIds === undefined ? undefined : strArray(req.body.ticketIds, 'ticketIds', 5000), q(req.body?.suffix))).id }))
-);
-router.get('/meal-batches/:id', route(req => getMealBatch(req.params.id)));
-router.post('/meal-batches/:id/ready', route(async req => (await setMealBatchReady(actorOf(req), req.params.id, req.body?.ready !== false), { ok: true })));
-
-// 分包 / 指派：饭票分发权限
-router.get('/meal-dispatch', route(() => mealDispatchOverview()));
-router.post('/meal-dispatch/batches/:id/split', route(req => splitMealBatch(actorOf(req), req.params.id)));
-router.post('/meal-dispatch/packs/:id/assign', route(async req => (await assignMealPack(actorOf(req), req.params.id, q(req.body?.memberId) || null), { ok: true })));
-
-// 打包单：Regear officer（小管理）、饭票分发、饭票打包都能进
-router.get('/meal-packs', route(req => listMealPacks(q(req.query.status), req.query.mine === '1' ? req.member!.id : undefined)));
-router.get('/meal-packs/:id', route(req => getMealPack(req.params.id)));
-router.patch('/meal-packs/:id', route(async req => (await renameMealPack(actorOf(req), req.params.id, str(req.body?.name, '名字', { max: 60 })), { ok: true })));
-router.post('/meal-packs/:id/take', route(async req => (await takeMealPack(actorOf(req), req.params.id), { ok: true })));
-router.post('/meal-packs/:id/untake', route(async req => (await untakeMealPack(actorOf(req), req.params.id, canDispatch(req.member)), { ok: true })));
-router.post('/meal-packs/:id/cancel', route(async req => (requireDispatch(req.member), await cancelMealPack(actorOf(req), req.params.id), { ok: true })));
-router.post(
-  '/meal-packs/:id/missing',
+  '/meal-deliver/given',
   route(async req => {
+    requireDeliver(req.member);
     // given = 实发数量（必填：int() 把空当 0，不能让漏传变成「一件没发」）
     if (req.body?.given === undefined || req.body.given === '') throw badRequest('请填写实发数量');
     const given = int(req.body.given, '数量', { min: 0, max: 9999 });
-    await setMealItemGiven(actorOf(req), req.params.id, str(req.body?.ticketId, 'ticketId'), int(req.body?.index, 'index', { min: 0, max: 100 }), given, canDispatch(req.member));
+    await setMealItemGiven(actorOf(req), str(req.body?.ticketId, 'ticketId'), int(req.body?.index, 'index', { min: 0, max: 100 }), given);
     return { ok: true };
   })
 );
+router.post('/meal-deliver/deliver', route(async req => (requireDeliver(req.member), deliverMeal(actorOf(req), str(req.body?.memberId, 'memberId'), req.body?.ticketIds, req.body?.amount))));
+router.post('/meal-deliver/undeliver', route(async req => (requireDeliver(req.member), await undeliverMeal(actorOf(req), str(req.body?.ticketId, 'ticketId')), { ok: true })));
 router.post(
-  '/meal-packs/:id/skip',
-  route(async req => {
-    const memberId = str(req.body?.memberId, 'memberId');
-    if (req.body?.skipped === false) return (await unskipMealRecipient(actorOf(req), req.params.id, memberId, canDispatch(req.member)), { ok: true });
-    return skipMealRecipient(actorOf(req), req.params.id, memberId, str(req.body?.reason, '原因', { max: 300 }), canDispatch(req.member));
-  })
-);
-router.post(
-  '/meal-packs/:id/deliver',
-  route(async req => {
-    const memberId = str(req.body?.memberId, 'memberId');
-    if (req.body?.delivered === false) return (await undeliverMeal(actorOf(req), req.params.id, memberId, canDispatch(req.member)), { ok: true });
-    return deliverMeal(actorOf(req), req.params.id, memberId, req.body?.amount, canDispatch(req.member));
-  })
+  '/meal-deliver/skip',
+  route(async req => (requireDeliver(req.member), await skipMealRecipient(actorOf(req), str(req.body?.memberId, 'memberId'), req.body?.ticketIds, str(req.body?.reason, '原因', { max: 300 })), { ok: true }))
 );
 
 /* ============================== 需求反馈 ============================== */

@@ -4,7 +4,6 @@ import clsx from 'clsx';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  Archive,
   ArrowLeftRight,
   BarChart3,
   Boxes,
@@ -30,7 +29,6 @@ import {
   Scale,
   Tags,
   Skull,
-  Split,
   Swords,
   Ticket as TicketIcon,
   Trophy,
@@ -62,9 +60,8 @@ export const useOpenMenu = () => useContext(MenuContext);
 /** /admin/dashboard?counts=1 里角标用到的部分 */
 interface AdminCounts {
   regear: { pending: number; readyToCut: number } | null;
-  meal: { pending: number; unbatched: number } | null;
-  dispatch: { readyBatches: number; unassignedPacks: number } | null;
-  myPacks: { packs: number } | null;
+  meal: { pending: number; mine: number } | null;
+  mealDeliver: { members: number } | null;
   attendance: { pending: number } | null;
   feedback: number | null;
 }
@@ -75,9 +72,8 @@ type Permission = 'admin' | 'regear' | 'attendance' | 'mealDispatch' | 'mealPack
 /** 管理页需要哪种权限（和后端 permissionForAdminPath 一致） */
 const REGEAR_PAGES = ['/admin/meal-tickets', '/admin/review', '/admin/cutoffs', '/admin/points', '/admin/members', '/admin/death-points', '/admin/lockers'];
 const ATTENDANCE_PAGES = ['/admin/attendance-claims', '/admin/attendance', '/admin/scores', '/admin/stats', '/admin/cta'];
-const MEAL_DISPATCH_PAGES = ['/admin/meal-dispatch'];
 /** 有其中任意一种权限就能进 */
-const SHARED_PAGES: Record<string, Permission[]> = { '/admin/meal-packs': ['regear', 'mealDispatch', 'mealPack'] };
+const SHARED_PAGES: Record<string, Permission[]> = { '/admin/meal-deliver': ['regear', 'mealDispatch', 'mealPack'] };
 export function permissionsForPage(pathname: string): Permission[] {
   // 管理看板：任意一种管理权限都能进（只精确匹配 /admin，别的管理页照常分权限）
   if (pathname === '/admin' || pathname === '/admin/') return ['admin', 'regear', 'attendance', 'mealDispatch', 'mealPack'];
@@ -86,7 +82,6 @@ export function permissionsForPage(pathname: string): Permission[] {
   if (shared) return shared[1];
   if (hit(REGEAR_PAGES)) return ['regear'];
   if (hit(ATTENDANCE_PAGES)) return ['attendance'];
-  if (hit(MEAL_DISPATCH_PAGES)) return ['mealDispatch'];
   return ['admin'];
 }
 export function can(member: MeResponse['member'], permission: Permission): boolean {
@@ -106,14 +101,12 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
   const pathname = usePathname();
   const { data: me, error } = useApi<MeResponse>('/me');
   const [open, setOpen] = useState(false);
-  const [counts, setCounts] = useState<{ pending: number; ready: number; attendance: number; meal: number; mealPacks: number; mealBatches: number; mealDispatch: number; feedback: number }>({
+  const [counts, setCounts] = useState<{ pending: number; ready: number; attendance: number; meal: number; mealDeliver: number; feedback: number }>({
     pending: 0,
     ready: 0,
     attendance: 0,
     meal: 0,
-    mealPacks: 0,
-    mealBatches: 0,
-    mealDispatch: 0,
+    mealDeliver: 0,
     feedback: 0,
   });
 
@@ -162,13 +155,10 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
             pending: d.regear?.pending ?? 0,
             ready: d.regear?.readyToCut ?? 0,
             attendance: d.attendance?.pending ?? 0,
-            // 饭票审批、批次只有大管理
+            // 饭票审批只有大管理（指定给别的管理、1 小时内的不算）
             meal: d.meal?.pending ?? 0,
-            mealBatches: d.meal?.unbatched ?? 0,
-            // officer：指派给自己、还没发完的打包单
-            mealPacks: regear || packer ? d.myPacks?.packs ?? 0 : 0,
-            // 等分包的批次 + 还没指派的打包单
-            mealDispatch: (d.dispatch?.readyBatches ?? 0) + (d.dispatch?.unassignedPacks ?? 0),
+            // 待发放：几个人有批了还没发的饭票
+            mealDeliver: d.mealDeliver?.members ?? 0,
             feedback: d.feedback ?? 0,
           })
         )
@@ -257,9 +247,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
       permission: 'regear',
       items: [
         { href: '/admin/meal-tickets', label: tr('饭票审批'), icon: Utensils, badge: counts.meal, permissions: ['regear'] },
-        { href: '/admin/meal-batches', label: tr('饭票批次'), icon: Archive, badge: counts.mealBatches, permissions: ['admin'] },
-        { href: '/admin/meal-dispatch', label: tr('饭票分发'), icon: Split, badge: counts.mealDispatch, permissions: ['mealDispatch'] },
-        { href: '/admin/meal-packs', label: tr('饭票打包单'), icon: Package, badge: counts.mealPacks, permissions: ['regear', 'mealDispatch', 'mealPack'] },
+        { href: '/admin/meal-deliver', label: tr('饭票发放'), icon: Package, badge: counts.mealDeliver, permissions: ['regear', 'mealDispatch', 'mealPack'] },
         { href: '/admin/meal-menu', label: tr('饭票菜单'), icon: ListChecks, permissions: ['admin'] },
         { href: '/admin/meal-spend', label: tr('饭票支出'), icon: BarChart3, permissions: ['admin'] },
       ],

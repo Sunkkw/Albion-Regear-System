@@ -9,6 +9,7 @@ import { myScoreRank } from './attendance';
 import { claimDeadline, resubmitDeadline } from './claims';
 import { memberEvents } from './cta';
 import { getSettings } from './settings';
+import { mealPendingCounts } from './mealTickets';
 
 type Range = { from: Date | null; to: Date | null };
 
@@ -123,7 +124,7 @@ export async function adminDashboard(member: Member, options: { countsOnly?: boo
   const packer = regear || dispatch || can('mealPack');
   const stale = new Date(Date.now() - STALE_CLAIM_HOURS * 3600_000);
 
-  const [regearTodo, mealTodo, dispatchTodo, myPacks, attendanceTodo, feedback, system] = await Promise.all([
+  const [regearTodo, mealTodo, mealDeliver, attendanceTodo, feedback, system] = await Promise.all([
     regear
       ? Promise.all([
           prisma.claim.count({ where: { status: 'pending' } }),
@@ -132,17 +133,13 @@ export async function adminDashboard(member: Member, options: { countsOnly?: boo
           prisma.cutoff.count({ where: { status: 'open', assigneeId: null } }),
         ]).then(([pending, stalePending, readyToCut, untakenCutoffs]) => ({ pending, stale: stalePending, readyToCut, untakenCutoffs }))
       : null,
-    // 饭票审批、批次只有大管理
+    // 饭票审批只有大管理：待审批 = 他能看到的（指定给别的管理、1 小时内的不算）
     admin
-      ? Promise.all([prisma.mealTicket.count({ where: { status: 'pending' } }), prisma.mealTicket.count({ where: { status: 'approved', batchId: null, packId: null } })]).then(([pending, unbatched]) => ({ pending, unbatched }))
+      ? mealPendingCounts(member.id).then(counts => ({ pending: counts.pool, mine: counts.mine }))
       : null,
-    dispatch
-      ? Promise.all([prisma.mealBatch.count({ where: { status: 'ready' } }), prisma.mealPack.count({ where: { status: 'open', batchId: { not: null }, assigneeId: null } })]).then(([readyBatches, unassignedPacks]) => ({ readyBatches, unassignedPacks }))
-      : null,
+    // 待发放：几个人有已批准、还没发的饭票
     packer
-      ? prisma.mealPack
-          .findMany({ where: { status: 'open', assigneeId: member.id }, select: { _count: { select: { tickets: { where: { status: 'packed' } } } } } })
-          .then(packs => ({ packs: packs.filter(p => p._count.tickets > 0).length, recipients: packs.reduce((sum, p) => sum + p._count.tickets, 0) }))
+      ? prisma.mealTicket.groupBy({ by: ['memberId'], where: { status: 'approved' } }).then(rows => ({ members: rows.length }))
       : null,
     attendance
       ? Promise.all([
@@ -167,7 +164,7 @@ export async function adminDashboard(member: Member, options: { countsOnly?: boo
     admin && !options.countsOnly ? systemStatus() : null,
   ]);
 
-  return { regear: regearTodo, meal: mealTodo, dispatch: dispatchTodo, myPacks, attendance: attendanceTodo, feedback, system };
+  return { regear: regearTodo, meal: mealTodo, mealDeliver, attendance: attendanceTodo, feedback, system };
 }
 
 /** 后台任务：报错的 / 超过 3 个周期没成功的；Bot：开了但没连上的 */

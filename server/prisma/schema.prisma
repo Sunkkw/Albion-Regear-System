@@ -251,16 +251,21 @@ model MealTicket {
   changesJson     String     @default("[]")
   estValue        Int        @default(0) // 系统估价（按价格库，仅供参考）
   evidencePath    String? // 截图（相对 uploads 目录，可以不传）
-  // pending → approved（大管理批准）→ packed（进打包单）→ delivered（已发放并扣款）| rejected | withdrawn
+  // pending → approved（大管理批准 = 待发放）→ delivered（已发放并扣款）| rejected | withdrawn
+  // packed 是以前打包单流程的状态，已停用（启动时收回 approved）
   status          String     @default("pending")
+  // 成员把待审批的饭票指定给某个管理：1 小时内只有他能看到、批准；过了 1 小时回到所有管理的待审批里
+  assigneeId      String?
+  assigneeName    String?
+  assignedAt      DateTime?
   amount          Int? // 发放时扣的 BA币
   ledgerId        String? // 扣款流水
   adminNote       String? // 管理员的备注（成员能看到）
   rejectReason    String?
   reviewedBy      String?
   reviewedAt      DateTime?
-  packId          String?
-  batchId         String? // 截止时进了哪个批次
+  packId          String? // 已停用（以前的打包单）；保留旧数据
+  batchId         String? // 已停用（以前的批次）；保留旧数据
   // 下面三个已停用（以前 officer 房子的箱子号 / 24 小时回收）；保留旧数据
   chestNo         Int?
   chestExpiresAt  DateTime?
@@ -292,7 +297,7 @@ model MealBatch {
   packs     MealPack[]
 }
 
-// 饭票打包单：大管理把已批准的饭票打成一张单，Regear officer 领取后逐人发放、填价格扣 BA币
+// 饭票打包单 / 批次：已停用（现在批准后直接进「待发放」）；保留旧数据
 model MealPack {
   id           String       @id @default(cuid())
   name         String

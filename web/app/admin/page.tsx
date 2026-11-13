@@ -2,7 +2,7 @@
 
 import clsx from 'clsx';
 import Link from 'next/link';
-import { Archive, CalendarRange, ClipboardCheck, ClipboardList, MessageSquareText, Package, PackageCheck, Split, Utensils } from 'lucide-react';
+import { CalendarRange, ClipboardCheck, ClipboardList, MessageSquareText, Package, PackageCheck, Utensils } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useApi } from '@/lib/api';
 import { getLang, tr, trText } from '@/lib/i18n';
@@ -14,9 +14,8 @@ import { TodoCard, TodoRow } from '@/components/dashboard';
 
 interface AdminDashboard {
   regear: { pending: number; stale: number; readyToCut: number; untakenCutoffs: number } | null;
-  meal: { pending: number; unbatched: number } | null;
-  dispatch: { readyBatches: number; unassignedPacks: number } | null;
-  myPacks: { packs: number; recipients: number } | null;
+  meal: { pending: number; mine: number } | null;
+  mealDeliver: { members: number } | null;
   attendance: {
     pending: number;
     ctaConflict: number;
@@ -38,7 +37,7 @@ export default function AdminDashboardPage() {
 
   const todos: ReactNode[] = [];
   if (data) {
-    const { regear, meal, dispatch, myPacks, attendance } = data;
+    const { regear, meal, mealDeliver, attendance } = data;
     if (regear?.pending)
       todos.push(
         <TodoRow key="claims" href="/admin/review" icon={ClipboardCheck} tone={regear.stale ? 'bad' : 'warn'}>
@@ -64,22 +63,16 @@ export default function AdminDashboardPage() {
           {tr('{0} 个饭票申请待审批', meal.pending)}
         </TodoRow>
       );
-    if (meal?.unbatched)
+    if (meal?.mine)
       todos.push(
-        <TodoRow key="batch" href="/admin/meal-batches" icon={Archive}>
-          {tr('{0} 个饭票已批准，还没进批次', meal.unbatched)}
+        <TodoRow key="meal-mine" href="/admin/meal-tickets" icon={Utensils} tone="bad">
+          {tr('{0} 个饭票申请指定给了你', meal.mine)}
         </TodoRow>
       );
-    if (dispatch && (dispatch.readyBatches || dispatch.unassignedPacks))
+    if (mealDeliver?.members)
       todos.push(
-        <TodoRow key="dispatch" href="/admin/meal-dispatch" icon={Split} tone="warn">
-          {[dispatch.readyBatches ? tr('{0} 个批次等分包', dispatch.readyBatches) : '', dispatch.unassignedPacks ? tr('{0} 个打包单没指派', dispatch.unassignedPacks) : ''].filter(Boolean).join(' · ')}
-        </TodoRow>
-      );
-    if (myPacks?.packs)
-      todos.push(
-        <TodoRow key="packs" href="/admin/meal-packs" icon={Package} tone="warn">
-          {tr('指派给你的 {0} 个打包单还有 {1} 人没发', myPacks.packs, myPacks.recipients)}
+        <TodoRow key="meal-deliver" href="/admin/meal-deliver" icon={Package} tone="warn">
+          {tr('{0} 人的饭票批了还没发', mealDeliver.members)}
         </TodoRow>
       );
     if (attendance && (attendance.pending || attendance.ctaConflict))

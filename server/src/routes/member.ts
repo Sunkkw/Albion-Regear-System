@@ -24,7 +24,7 @@ import { transcodeClip } from '../lib/videoTranscode';
 import { platformConfigured } from '../auth/platforms';
 import { finishLinkKook, setPassword, startLinkKook } from '../services/accounts';
 import { LANGS } from '../lib/lang';
-import { createMealTicket, estimateMealPrices, myMealTickets, withdrawMealTicket } from '../services/mealTickets';
+import { assignMealTicket, createMealTicket, estimateMealPrices, mealAssignees, myMealTickets, withdrawMealTicket } from '../services/mealTickets';
 import { getMealMenu } from '../services/mealMenu';
 import { AUCTION_IMAGES_MAX, cancelAuction, confirmDelivered, confirmSilver, createAuction, getAuction, listAuctions, placeBid, voidSale, withdrawBid } from '../services/auctions';
 import { createFeedback, FEEDBACK_IMAGES_MAX, feedbackCategories, myFeedback } from '../services/feedback';
@@ -385,6 +385,8 @@ router.delete('/attendance-claims/:id', route(async req => (await withdrawAttend
 /* ------------------------------ 饭票申请 ------------------------------ */
 
 router.get('/meal-tickets', route(req => myMealTickets(req.member!.id)));
+// 可以指定的管理（能审批饭票的）
+router.get('/meal-assignees', route(() => mealAssignees()));
 
 router.get(
   '/meal-tickets/estimate',
@@ -404,7 +406,7 @@ router.post(
       } catch {
         throw badRequest('物品格式不对');
       }
-      const ticket = await createMealTicket(req.member!, { items, request: req.body?.request, evidencePath: saved?.name ?? null });
+      const ticket = await createMealTicket(req.member!, { items, request: req.body?.request, evidencePath: saved?.name ?? null, assigneeId: req.body?.assigneeId });
       return { ticket: { id: ticket.id, status: ticket.status } };
     } catch (error) {
       if (saved) await fs.promises.unlink(saved.abs).catch(() => undefined);
@@ -473,6 +475,7 @@ router.post(
   })
 );
 
+router.post('/meal-tickets/:id/assign', route(async req => (await assignMealTicket(req.member!, req.params.id, req.body?.assigneeId), { ok: true })));
 router.post('/meal-tickets/:id/withdraw', route(async req => (await withdrawMealTicket(req.member!, req.params.id), { ok: true })));
 
 router.get(

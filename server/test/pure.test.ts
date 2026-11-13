@@ -140,7 +140,7 @@ test('战报：每周开始时间（按设置的星期 + UTC 小时）', async (
 });
 
 test('权限：管理后台路径 → 需要的权限；管理员全部可以', async () => {
-  const { permissionForAdminPath, hasPermission } = await import('../src/auth/session');
+  const { permissionForAdminPath, permissionsForAdminPath, hasPermission } = await import('../src/auth/session');
   assert.equal(permissionForAdminPath('/claims'), 'regear');
   assert.equal(permissionForAdminPath('/cutoffs/abc/take'), 'regear');
   assert.equal(permissionForAdminPath('/points-ledger-export'), 'regear');
@@ -152,7 +152,8 @@ test('权限：管理后台路径 → 需要的权限；管理员全部可以', 
   assert.equal(permissionForAdminPath('/audit'), 'admin');
   assert.equal(permissionForAdminPath('/attendancefoo'), 'admin'); // 只按整段匹配
   assert.equal(permissionForAdminPath('/meal-batches'), 'admin');
-  assert.equal(permissionForAdminPath('/meal-dispatch/batches/x/split'), 'mealDispatch');
+  // 饭票发放：Regear / 饭票分发 / 饭票打包都能进
+  assert.deepEqual(permissionsForAdminPath('/meal-deliver/deliver'), ['regear', 'mealDispatch', 'mealPack']);
   const regear = { isAdmin: false, canRegear: true, canAttendance: false, canMealDispatch: false };
   assert.equal(hasPermission(regear, 'regear'), true);
   assert.equal(hasPermission(regear, 'attendance'), false);

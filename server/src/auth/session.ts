@@ -198,15 +198,14 @@ export function hasPermission(member: Pick<Member, 'isAdmin' | 'canRegear' | 'ca
  * 管理后台接口按路径第一段分权限（和前端菜单分组一致）：
  *   Regear：审核、Cut-off、饭票、积分钱包、成员 · 箱子 · 标签
  *   出勤统计：出勤批准、出勤、出勤分数、成员统计（含战斗）、CTA 报名
- *   饭票分发：饭票分发（分包、指派）；饭票打包单 Regear、饭票分发、饭票打包都能进（饭票打包只能进这一页和管理看板）
+ *   饭票发放（待发放）：Regear、饭票分发、饭票打包都能进（饭票打包只能进这一页和管理看板）
  *   管理看板：任意一种管理权限都能进（接口按权限只给能看的项）
- *   其余（饭票批次、价格库、系统设置、后台任务、配装模板、虹吸、抽奖、Ticket、消息互通、审计）只有管理员
+ *   其余（价格库、系统设置、后台任务、配装模板、虹吸、抽奖、Ticket、消息互通、审计）只有管理员
  */
 const REGEAR_SEGMENTS = new Set(['meal-tickets', 'meal-tickets-pending', 'meal-stats', 'claims', 'cutoffs', 'cutoff-ready', 'points', 'death-points', 'points-ledger', 'points-export', 'points-ledger-export', 'members', 'lockers', 'characters']);
 const ATTENDANCE_SEGMENTS = new Set(['attendance', 'attendance-claims', 'attendance-claims-by-kind', 'attendance-claims-export', 'battles', 'stats', 'cta']);
-const MEAL_DISPATCH_SEGMENTS = new Set(['meal-dispatch']);
 /** 有其中任意一种权限就能进 */
-const SHARED_SEGMENTS: Record<string, Permission[]> = { 'meal-packs': ['regear', 'mealDispatch', 'mealPack'], dashboard: ['admin', 'regear', 'attendance', 'mealDispatch', 'mealPack'] };
+const SHARED_SEGMENTS: Record<string, Permission[]> = { 'meal-deliver': ['regear', 'mealDispatch', 'mealPack'], dashboard: ['admin', 'regear', 'attendance', 'mealDispatch', 'mealPack'] };
 
 export function permissionForAdminPath(path: string): Permission {
   return permissionsForAdminPath(path)[0];
@@ -217,7 +216,6 @@ export function permissionsForAdminPath(path: string): Permission[] {
   if (SHARED_SEGMENTS[segment]) return SHARED_SEGMENTS[segment];
   if (REGEAR_SEGMENTS.has(segment)) return ['regear'];
   if (ATTENDANCE_SEGMENTS.has(segment)) return ['attendance'];
-  if (MEAL_DISPATCH_SEGMENTS.has(segment)) return ['mealDispatch'];
   return ['admin'];
 }
 

@@ -2,20 +2,19 @@
 
 import { tr } from '@/lib/i18n';
 import clsx from 'clsx';
-import { Check, ChevronDown, ChevronRight, Pencil, Search, Utensils, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Check, Inbox, Pencil, Search, Send, Utensils, X } from 'lucide-react';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
 import { post, qs, useApi } from '@/lib/api';
-import { silver, SLOT_LABELS, utc } from '@/lib/format';
-import { ItemLine } from '@/components/items';
-import { groupByLevel, levelParts } from '@/lib/mealLevel';
+import { silver, utc } from '@/lib/format';
 import { Lightbox } from '@/components/attendance';
-import { MEAL_STATUS, MealItemList, MealRejectModal as RejectModal, type MealTicket } from '@/components/meal';
+import { MEAL_STATUS, MealItemList, MealRejectModal as RejectModal, MealSummaryPanel, type MealSummary, type MealTicket } from '@/components/meal';
 import { useMe } from '@/components/shell';
 import { LockerAssign } from '@/components/locker';
 import { Select } from '@/components/select';
 import { Empty, ErrorBox, Loading, PageHeader, Pager, Spinner, Tabs, useToast } from '@/components/ui';
 
-type Tab = 'pending' | 'approved' | 'packed' | 'delivered' | 'rejected' | 'withdrawn';
+type Tab = 'pending' | 'mine' | 'approved' | 'delivered' | 'rejected' | 'withdrawn';
 
 interface ListResponse {
   tickets: MealTicket[];
@@ -27,100 +26,10 @@ interface ListResponse {
   guilds: Array<{ id: string; name: string }>;
 }
 
-interface PendingSummary {
-  tickets: Array<{ id: string; memberId: string; estValue: number; hasNote: boolean; items: Array<{ itemId: string; quality: number; count: number }>; guildIds: string[] }>;
-  guilds: Array<{ id: string; name: string }>;
-  slots: Record<string, string | null>;
-  labels: Record<string, string>;
-}
-
-/** g：公会 ID；'' = 全部，'-' = 不在任何自家公会 */
-const inGuild = (t: { guildIds: string[] }, g: string) => !g || (g === '-' ? t.guildIds.length === 0 : t.guildIds.includes(g));
-
-/** 页面最上面：所有待审批的饭票一共要什么，可以按公会看（和下面列表共用一个公会筛选） */
-function PendingPanel({ data, guild, onGuild, picked, onPick }: { data: PendingSummary; guild: string; onGuild: (guild: string) => void; picked: string; onPick: (label: string) => void }) {
-  const [open, setOpen] = useState(true);
-  const [all, setAll] = useState(false);
-  const shown = useMemo(() => data.tickets.filter(t => inGuild(t, guild)), [data, guild]);
-  const items = useMemo(() => {
-    const rows = shown.flatMap(t => t.items.map(i => ({ ...i, ticketIds: [t.id] })));
-    // 同一件物品、同一平级（6.3 / 7.2 / 8.1 = 平 9）合并一行，同一种物品排在一起
-    return groupByLevel(rows, data.labels, id => data.slots[id]);
-  }, [shown, data.slots, data.labels]);
-  if (data.tickets.length === 0) return null;
-
-  const members = (list: PendingSummary['tickets']) => new Set(list.map(t => t.memberId)).size;
-  const options = [{ id: '', name: tr('全部公会') }, ...data.guilds, { id: '-', name: tr('不在公会') }]
-    .map(g => ({ ...g, members: members(data.tickets.filter(t => inGuild(t, g.id))) }))
-    .filter(g => g.id === '' || g.members > 0 || g.id === guild);
-  const total = items.reduce((sum, i) => sum + i.count, 0);
-  const notes = shown.filter(t => t.hasNote).length;
-  const LIMIT = 12;
-
-  return (
-    <section className="card mb-4 p-4">
-      <button type="button" className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-left" onClick={() => setOpen(!open)}>
-        {open ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
-        <span className="font-semibold text-slate-100">{tr('待审批的东西汇总')}</span>
-        <span className="text-sm text-slate-300">{tr('{0} 张饭票 · {1} 人 · {2} 件', shown.length, members(shown), total)}</span>
-        <span className="text-sm text-slate-400">
-          {tr('估价')} <span className="font-mono text-boar-400">{silver(shown.reduce((sum, t) => sum + t.estValue, 0))}</span>
-        </span>
-        {notes > 0 && <span className="text-xs text-amber-300">{tr('{0} 张有备注', notes)}</span>}
-      </button>
-      {open && (
-        <div className="mt-3">
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <span className="text-xs text-slate-400">{tr('按公会')}</span>
-            {options.map(g => (
-              <button
-                key={g.id}
-                type="button"
-                className={clsx('chip', guild === g.id ? 'bg-boar-500/25 text-boar-100' : 'border border-white/10 text-slate-400 hover:text-slate-200')}
-                onClick={() => onGuild(g.id)}
-              >
-                {g.name} · {tr('{0} 人', g.members)}
-              </button>
-            ))}
-          </div>
-          {items.length === 0 ? (
-            <div className="text-sm text-slate-500">{tr('只有备注，没有从物品目录选的东西')}</div>
-          ) : (
-            <>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                {(all ? items : items.slice(0, LIMIT)).map(i => {
-                  const slot = data.slots[i.parts[0].itemId];
-                  const label = i.name;
-                  const parts = levelParts(i);
-                  // 点一下 = 下面只看申请了这件东西的饭票（按物品名，不分阶）；再点取消
-                  return (
-                    <button
-                      key={i.key}
-                      type="button"
-                      title={tr('看谁申请了这个')}
-                      className={clsx('rounded-xl text-left transition-shadow', picked === label ? 'ring-2 ring-boar-400' : 'hover:ring-1 hover:ring-white/20')}
-                      onClick={() => onPick(picked === label ? '' : label)}
-                    >
-                      <ItemLine itemId={i.itemId} quality={i.quality} count={i.count} label={i.label} sub={`${tr('{0} · {1} 张饭票', slot ? SLOT_LABELS[slot] ?? slot : '—', i.ticketIds.length)}${parts ? ` · ${parts}` : ''}`} />
-                    </button>
-                  );
-                })}
-              </div>
-              {items.length > LIMIT && (
-                <button className="btn-ghost btn-sm mt-2" onClick={() => setAll(!all)}>
-                  {all ? tr('收起') : tr('展开全部 {0} 种', items.length)}
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
-
 export default function MealTicketsAdminPage() {
   const [tab, setTab] = useState<Tab>('pending');
+  // 有成员指定给我的：第一次打开先看「指定给我」
+  const [autoMine, setAutoMine] = useState(true);
   const [qInput, setQInput] = useState('');
   const [q, setQ] = useState('');
   const [guild, setGuild] = useState('');
@@ -134,8 +43,15 @@ export default function MealTicketsAdminPage() {
   }, [qInput]);
   useEffect(() => setPage(1), [tab, q, guild]);
 
-  const { data, error, loading, reload: reloadList } = useApi<ListResponse>(`/admin/meal-tickets${qs({ status: tab, q, guild, page, pageSize: 24 })}`);
-  const pending = useApi<PendingSummary>('/admin/meal-tickets-pending');
+  const { data, error, loading, reload: reloadList } = useApi<ListResponse>(
+    `/admin/meal-tickets${qs({ status: tab === 'mine' ? 'pending' : tab, mine: tab === 'mine' ? 1 : undefined, q, guild, page, pageSize: 24 })}`
+  );
+  const pending = useApi<MealSummary>('/admin/meal-tickets-pending');
+  useEffect(() => {
+    if (!autoMine || !data) return;
+    setAutoMine(false);
+    if (tab === 'pending' && data.counts.pendingMine) setTab('mine');
+  }, [autoMine, data, tab]);
   const reload = () => {
     void reloadList();
     void pending.reload();
@@ -151,10 +67,11 @@ export default function MealTicketsAdminPage() {
     <>
       <PageHeader
         title={tr('饭票审批')}
-        subtitle={tr('成员用 BA币 换东西的申请。大管理核对后批准（可以改数量、删行），批准的饭票在「饭票批次」里截止、备货，再由饭票分发分包给 Regear officer，发放时按实际价格扣 BA币。')}
+        subtitle={tr('成员用 BA币 换东西的申请。大管理核对后批准（可以改数量、删行），批准的饭票直接进「饭票发放」，发放时按实际价格扣 BA币。成员指定给某个管理的申请 1 小时内只有他能看到，没处理会回到大家的待审批里。')}
       />
-      {pending.data && (
-        <PendingPanel
+      {pending.data && (tab === 'pending' || tab === 'mine') && (
+        <MealSummaryPanel
+          title={tr('待审批的东西汇总')}
           data={pending.data}
           guild={guild}
           onGuild={setGuild}
@@ -162,7 +79,7 @@ export default function MealTicketsAdminPage() {
           onPick={label => {
             setQInput(label);
             setQ(label);
-            setTab('pending');
+            if (tab !== 'mine') setTab('pending');
           }}
         />
       )}
@@ -171,14 +88,22 @@ export default function MealTicketsAdminPage() {
         onChange={setTab}
         tabs={[
           { value: 'pending', label: tr('待审批'), count: counts.pending },
-          { value: 'approved', label: tr('待打包'), count: counts.approved },
-          { value: 'packed', label: tr('待发放'), count: counts.packed },
+          { value: 'mine', label: tr('指定给我'), count: counts.pendingMine },
+          { value: 'approved', label: tr('待发放'), count: counts.approved },
           { value: 'delivered', label: tr('已发放') },
           { value: 'rejected', label: tr('已驳回') },
           { value: 'withdrawn', label: tr('已撤回') },
         ]}
       />
-      <div className="mb-4 flex flex-wrap justify-end gap-2">
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+        {tab === 'pending' && counts.pendingHeld > 0 && (
+          <span className="mr-auto text-xs text-slate-400">{tr('另有 {0} 张成员指定给了其他管理，1 小时内没处理会出现在这里', counts.pendingHeld)}</span>
+        )}
+        {tab === 'approved' && (
+          <Link href="/admin/meal-deliver" className="btn-primary btn-sm mr-auto">
+            <Send className="h-3.5 w-3.5" /> {tr('去饭票发放')}
+          </Link>
+        )}
         {guilds.length > 0 && (
           <Select className="input w-auto" value={guild} onChange={e => setGuild(e.target.value)}>
             <option value="">{tr('全部公会')}</option>
@@ -196,7 +121,12 @@ export default function MealTicketsAdminPage() {
 
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}
-      {data && data.tickets.length === 0 && <Empty icon={<Utensils className="h-10 w-10" />} title={tab === 'pending' ? tr('没有待审批的饭票申请') : tr('没有记录')} />}
+      {data && data.tickets.length === 0 && (
+        <Empty
+          icon={tab === 'mine' ? <Inbox className="h-10 w-10" /> : <Utensils className="h-10 w-10" />}
+          title={tab === 'pending' ? tr('没有待审批的饭票申请') : tab === 'mine' ? tr('没有成员指定给你的饭票') : tr('没有记录')}
+        />
+      )}
       <div className={clsx('grid gap-4 xl:grid-cols-2', loading && 'opacity-60')}>
         {data?.tickets.map(t => (
           <TicketCard key={t.id} ticket={t} labels={data.labels} guildName={guildName} onView={setViewing} onReject={() => setRejecting(t)} onDone={reload} />
@@ -238,11 +168,18 @@ function TicketCard({
   const est = t.items.reduce((sum, item, i) => sum + item.unitPrice * (editable ? counts[i] ?? 0 : item.count), 0);
   const allRemoved = t.items.length > 0 && counts.every(c => !c) && !t.request;
 
-  const approve = async () => {
+  // 批准的同时直接发放：填总价（默认估价）
+  const [price, setPrice] = useState<string | null>(null);
+  const priceText = price ?? String(est || '');
+  const deliverAmount = priceText === '' ? null : Number(priceText);
+  const tooMuch = deliverAmount !== null && deliverAmount > balance;
+  const mineToHandle = t.assigneeId === me.member.id;
+
+  const approve = async (deliver = false) => {
     setBusy(true);
     try {
-      await post(`/admin/meal-tickets/${t.id}/approve`, { counts, note });
-      toast.ok(tr('已批准，等待打包'));
+      await post(`/admin/meal-tickets/${t.id}/approve`, { counts, note, ...(deliver ? { deliverAmount } : {}) });
+      toast.ok(deliver ? tr('已批准并发放，扣 {0} BA币', silver(deliverAmount ?? 0)) : tr('已批准，进入待发放'));
       onDone();
     } catch (e) {
       toast.error(e);
@@ -279,6 +216,15 @@ function TicketCard({
         ))}
         <LockerAssign memberId={t.memberId} memberName={t.memberName} label={t.lockerLabel} onSaved={onDone} />
         <span className={clsx('chip', MEAL_STATUS[t.status]?.cls)}>{MEAL_STATUS[t.status]?.label ?? t.status}</span>
+        {t.status === 'pending' && t.assigneeName && (
+          <span
+            className={clsx('chip whitespace-nowrap', mineToHandle && t.assignActive ? 'bg-boar-500/25 text-boar-100' : 'bg-white/[0.08] text-slate-400')}
+            title={t.assignActive ? tr('1 小时内只有被指定的管理能看到') : tr('超过 1 小时没处理，已回到大家的待审批里')}
+          >
+            {mineToHandle ? tr('指定给我') : tr('指定给 {0}', t.assigneeName)}
+            {!t.assignActive && ` · ${tr('已超时')}`}
+          </span>
+        )}
         <span className="ml-auto text-right text-[11px] text-slate-500">
           {tr('申请：{0}', utc(t.createdAt))}
           <br />
@@ -347,18 +293,38 @@ function TicketCard({
       ) : editable ? (
         <div className="mt-3 border-t border-white/[0.08] pt-3">
           <input className="input w-full" maxLength={200} placeholder={tr('备注（可选，成员能看到）')} value={note} onChange={e => setNote(e.target.value)} />
-          <div className="mt-3 flex items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <button className="btn-danger btn-sm" onClick={onReject}>
               <X className="h-3.5 w-3.5" /> {tr('驳回')}
             </button>
-            <button className="btn-success btn-sm ml-auto" disabled={busy || allRemoved} onClick={approve}>
+            <button className="btn-success btn-sm ml-auto" disabled={busy || allRemoved} onClick={() => approve()} title={tr('进入「饭票发放」，按公会统一发')}>
               {busy ? <Spinner /> : <Check className="h-3.5 w-3.5" />} {tr('批准')}
+            </button>
+          </div>
+          {/* 手上就有货：批准的同时直接发放、扣 BA币 */}
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+            <span className="text-xs text-slate-500">{tr('手上有货可以直接发')}</span>
+            <input
+              className={clsx('input w-32 py-1 text-right font-mono', tooMuch && 'border-rose-500')}
+              inputMode="numeric"
+              placeholder={tr('价格')}
+              value={priceText}
+              onChange={e => setPrice(e.target.value.replace(/[^\d]/g, ''))}
+            />
+            <button
+              className={clsx('btn-sm', mineToHandle ? 'btn-primary' : 'btn-ghost border border-white/[0.12]')}
+              disabled={busy || allRemoved || deliverAmount === null || tooMuch}
+              title={tooMuch ? tr('余额不够') : tr('东西放进成员的箱子后再点：批准并扣 BA币，成员收到私信')}
+              onClick={() => approve(true)}
+            >
+              <Send className="h-3.5 w-3.5" /> {tr('批准并发放')}
             </button>
           </div>
         </div>
       ) : (
         <div className="mt-3 space-y-0.5 border-t border-white/[0.08] pt-3 text-xs text-slate-400">
           {t.status === 'pending' && <div className="italic">{tr('只有大管理可以审批饭票')}</div>}
+          {t.status === 'approved' && <div className="text-sky-300">{tr('在「饭票发放」里发放')}</div>}
           {t.amount !== null && <div className="font-mono text-sm text-boar-400">{tr('-{0} BA币', silver(t.amount))}</div>}
           {t.adminNote && <div className="text-sky-300">{tr('备注：{0}', t.adminNote)}</div>}
           {t.rejectReason && <div className="text-rose-300">{tr('原因：{0}', t.rejectReason)}</div>}

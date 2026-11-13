@@ -14,6 +14,24 @@ import { ItemPicker, type CatalogItem } from '@/components/itempicker';
 import { Confirm, Empty, ErrorBox, Field, Loading, PageHeader, Spinner, Stat, useToast } from '@/components/ui';
 import { compressImage } from '@/lib/image';
 import { useMe } from '@/components/shell';
+import { Select } from '@/components/select';
+
+interface Assignees {
+  admins: Array<{ id: string; name: string }>;
+  hours: number;
+}
+
+/** 指定给哪个管理：空 = 不指定（所有管理都能看到） */
+function AssigneeSelect({ value, onChange, assignees, disabled, className }: { value: string; onChange: (id: string) => void; assignees: Assignees | null; disabled?: boolean; className?: string }) {
+  return (
+    <Select className={clsx('input', className)} value={value} disabled={disabled} onChange={e => onChange(e.target.value)}>
+      <option value="">{tr('不指定（所有管理都能看到）')}</option>
+      {(assignees?.admins ?? []).map(a => (
+        <option key={a.id} value={a.id}>{a.name}</option>
+      ))}
+    </Select>
+  );
+}
 
 export default function MealTicketsPage() {
   const { data, error, loading, reload } = useApi<{ balance: number; lockerLabel: string | null; tickets: MealTicket[]; labels: Record<string, string> }>('/meal-tickets');
@@ -22,10 +40,20 @@ export default function MealTicketsPage() {
   const toast = useToast();
   const me = useMe();
   const tickets = data?.tickets ?? [];
+  const assignees = useApi<Assignees>('/meal-assignees').data;
+  const reassign = async (t: MealTicket, assigneeId: string) => {
+    try {
+      await post(`/meal-tickets/${t.id}/assign`, { assigneeId });
+      toast.ok(assigneeId ? tr('已发给 {0}', assignees?.admins.find(a => a.id === assigneeId)?.name ?? '') : tr('已取消指定'));
+      void reload();
+    } catch (e) {
+      toast.error(e);
+    }
+  };
 
   return (
     <>
-      <PageHeader title={tr('饭票申请')} subtitle={tr('用 BA币 换东西：选好要的东西和数量，找不到的写在备注里（可以附截图）。管理员批准后统一打包发放，发放时按实际价格从你的 BA币 钱包里扣。')} />
+      <PageHeader title={tr('饭票申请')} subtitle={tr('用 BA币 换东西：选好要的东西和数量，找不到的写在备注里（可以附截图）。可以直接发给某个管理处理。批准后放进你的箱子，发放时按实际价格从你的 BA币 钱包里扣。')} />
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
         <Stat
           label={tr('当前余额')}
@@ -36,7 +64,7 @@ export default function MealTicketsPage() {
             </Link>
           }
         />
-        <Stat label={tr('进行中')} value={tickets.filter(t => ['pending', 'approved', 'packed'].includes(t.status)).length} />
+        <Stat label={tr('进行中')} value={tickets.filter(t => ['pending', 'approved'].includes(t.status)).length} />
         <Stat label={tr('已兑现')} value={silver(tickets.filter(t => t.status === 'delivered').reduce((s, t) => s + (t.amount ?? 0), 0))} />
       </div>
       {me.settings.mealTicketsEnabled === false ? (
@@ -45,7 +73,7 @@ export default function MealTicketsPage() {
           {tr('饭票申请暂时关闭，开放后再来申请。已经提交的申请照常处理。')}
         </div>
       ) : (
-        <ApplyForm balance={data?.balance ?? 0} onDone={reload} />
+        <ApplyForm balance={data?.balance ?? 0} assignees={assignees} onDone={reload} />
       )}
 
       <h2 className="mb-2 mt-8 text-sm font-semibold text-slate-100">{tr('我的申请')}</h2>
@@ -90,6 +118,16 @@ export default function MealTicketsPage() {
                   <td>
                     <span className={clsx('chip', MEAL_STATUS[t.status]?.cls)}>{MEAL_STATUS[t.status]?.label ?? t.status}</span>
                     {(t.deliveredBy ?? t.reviewedBy) && <div className="mt-1 text-[11px] text-slate-500">{t.deliveredBy ?? t.reviewedBy}</div>}
+                    {t.status === 'pending' && (
+                      <div className="mt-1.5 space-y-1">
+                        <AssigneeSelect className="w-44 py-1 text-xs" value={t.assigneeId ?? ''} assignees={assignees} onChange={id => void reassign(t, id)} />
+                        {t.assigneeName && (
+                          <div className="text-[11px] text-slate-500">
+                            {t.assignActive ? tr('已发给 {0}，{1} 小时内没处理会转给所有管理', t.assigneeName, assignees?.hours ?? 1) : tr('{0} 没及时处理，已转给所有管理', t.assigneeName)}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </td>
                   <td className="text-right font-mono text-boar-400">{t.amount !== null ? `-${silver(t.amount)}` : '—'}</td>
                   <td className="text-right">
@@ -136,8 +174,9 @@ interface Picked {
 
 const MAX_LINES = 50;
 
-function ApplyForm({ balance, onDone }: { balance: number; onDone: () => void }) {
+function ApplyForm({ balance, assignees, onDone }: { balance: number; assignees: Assignees | null; onDone: () => void }) {
   const toast = useToast();
+  const [assigneeId, setAssigneeId] = useState('');
   const [items, setItems] = useState<Picked[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
   const [request, setRequest] = useState('');
@@ -216,11 +255,12 @@ function ApplyForm({ balance, onDone }: { balance: number; onDone: () => void })
       const form = new FormData();
       form.set('items', JSON.stringify(items.map(i => ({ itemId: i.itemId, count: i.count }))));
       form.set('request', request.trim());
+      if (assigneeId) form.set('assigneeId', assigneeId);
       if (file) form.set('evidence', await compressImage(file));
       const response = await fetch('/api/meal-tickets', { method: 'POST', body: form, credentials: 'include', headers: { 'X-Lang': getLang() } });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error((data as { error?: string }).error ?? tr('提交失败'));
-      toast.ok(tr('饭票申请已提交，等待管理员审批'));
+      toast.ok(assigneeId ? tr('饭票申请已发给 {0}', assignees?.admins.find(a => a.id === assigneeId)?.name ?? '') : tr('饭票申请已提交，等待管理员审批'));
       void menu.reload();
       setItems([]);
       setRequest('');
@@ -286,6 +326,11 @@ function ApplyForm({ balance, onDone }: { balance: number; onDone: () => void })
         <Field label={tr('备注（选填）')} hint={menuOnly ? tr('菜单里没有的东西写在这里，可以配一张截图。') : tr('物品目录里找不到的东西写在这里，可以配一张截图。')}>
           <textarea className="input min-h-[72px]" maxLength={500} placeholder={tr('如：某某坐骑 ×1')} value={request} onChange={e => setRequest(e.target.value)} />
         </Field>
+        {assignees && assignees.admins.length > 0 && (
+          <Field label={tr('发给哪个管理（选填）')} hint={tr('指定后 {0} 小时内只有他能看到并处理（会私信通知他），没处理会转给所有管理。', assignees.hours)}>
+            <AssigneeSelect value={assigneeId} onChange={setAssigneeId} assignees={assignees} />
+          </Field>
+        )}
         <button className="btn-primary w-full py-2" disabled={busy} onClick={submit}>
           {busy && <Spinner />} {tr('提交饭票申请')}
         </button>
