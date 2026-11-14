@@ -56,6 +56,17 @@ export const BS_TAG_PREFIX = 'BS:';
 export const BS_NAME_MAX = 16;
 export const bsTag = (name: string) => `${BS_TAG_PREFIX}${name}`;
 
+/** 固定倍率身份组：有这个身份组的人在 CTA 一键发分里不按位置倍率，固定按这个倍率（标签「倍率:1.5」） */
+export interface RateGroup {
+  platform: 'discord' | 'kook';
+  guildId: string;
+  roleId: string;
+  multiplier: number;
+}
+
+export const RATE_TAG_PREFIX = '倍率:';
+export const rateTag = (multiplier: number) => `${RATE_TAG_PREFIX}${multiplier}`;
+
 export interface AttendanceType {
   name: string;
   score: number;
@@ -95,6 +106,8 @@ export interface Settings {
   extraServers: ExtraServer[];
   /** BS 分组（身份组 → BS:名字 标签） */
   bsGroups: BsGroup[];
+  /** 固定倍率身份组（身份组 → 倍率:x 标签，CTA 发分用） */
+  rateGroups: RateGroup[];
   /** 成员能不能选「补装备」（关掉 = 只能补 BA币） */
   itemsModeEnabled: boolean;
   /** 成员能不能提交新的饭票申请（关掉不影响已经提交的审批 / 发放） */
@@ -207,6 +220,7 @@ export const DEFAULT_SETTINGS: Settings = {
   kook: { guildId: '', memberRoleIds: [], adminRoleIds: [], regearRoleIds: [], attendanceRoleIds: [], mealDispatchRoleIds: [], mealPackRoleIds: [], tagRoleIds: { '7.3': [], '8.3': [] } },
   extraServers: [],
   bsGroups: [],
+  rateGroups: [],
   itemsModeEnabled: false,
   mealTicketsEnabled: true,
   auctionsEnabled: false,
@@ -418,6 +432,27 @@ export async function updateSettings(patch: Record<string, unknown>, actorId: st
     }
     if (groups.length > 30) throw badRequest('BS 分组最多 30 行');
     next.bsGroups = groups;
+  }
+  if ('rateGroups' in patch) {
+    if (!Array.isArray(patch.rateGroups)) throw badRequest('固定倍率格式不对');
+    const groups: RateGroup[] = [];
+    const seen = new Set<string>();
+    for (const raw of patch.rateGroups as Array<Record<string, unknown>>) {
+      const guildId = String(raw?.guildId ?? '').trim();
+      const roleId = String(raw?.roleId ?? '').trim();
+      if (!guildId && !roleId) continue; // 整行空着 = 不用
+      if (raw.platform !== 'discord' && raw.platform !== 'kook') throw badRequest('固定倍率的平台只能是 Discord 或 KOOK');
+      if (!/^\d{1,25}$/.test(guildId)) throw badRequest('固定倍率的服务器 ID 格式不对');
+      if (!/^\d{1,25}$/.test(roleId)) throw badRequest('固定倍率的身份组 ID 格式不对');
+      const multiplier = Math.round(Number(raw.multiplier) * 100) / 100;
+      if (!Number.isFinite(multiplier) || multiplier <= 0 || multiplier > 10) throw badRequest('固定倍率必须是 0-10 之间的数字');
+      const key = `${raw.platform}:${guildId}:${roleId}`;
+      if (seen.has(key)) throw badRequest(`固定倍率的身份组重复：${roleId}`);
+      seen.add(key);
+      groups.push({ platform: raw.platform, guildId, roleId, multiplier });
+    }
+    if (groups.length > 30) throw badRequest('固定倍率最多 30 行');
+    next.rateGroups = groups;
   }
   if ('itemsModeEnabled' in patch) next.itemsModeEnabled = Boolean(patch.itemsModeEnabled);
   if ('mealTicketsEnabled' in patch) next.mealTicketsEnabled = Boolean(patch.mealTicketsEnabled);

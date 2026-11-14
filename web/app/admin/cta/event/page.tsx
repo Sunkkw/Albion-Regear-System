@@ -46,6 +46,8 @@ interface AwardPerson {
   mark: 'absent' | 'skip' | null;
   /** 谁的 BS（按身份组） */
   bs: string[];
+  /** 固定倍率身份组：发分不按位置倍率 */
+  fixedRate: number | null;
 }
 
 function AwardModal({ board, check, onClose, onDone }: { board: AdminBoard; check: CtaCheck | null; onClose: () => void; onDone: () => void }) {
@@ -55,9 +57,9 @@ function AwardModal({ board, check, onClose, onDone }: { board: AdminBoard; chec
   const [rows, setRows] = useState<Array<{ name: string; count: number }>>([{ name: types[0]?.name ?? '', count: 1 }]);
   const people = useMemo<AwardPerson[]>(
     () => [
-      ...board.slots.filter(s => s.taken?.memberId).map(s => ({ memberId: s.taken!.memberId!, name: s.taken!.name, slotRole: s.role, where: `${teamLabel(s.team, board.event.teams[s.team])} #${s.position}`, mark: s.taken!.mark ?? null, bs: s.taken!.bs ?? [] })),
-      ...board.tentative.filter(p => p.memberId).map(p => ({ memberId: p.memberId!, name: p.name, slotRole: null, where: tr('待定'), mark: p.mark ?? null, bs: p.bs ?? [] })),
-      ...board.pending.filter(p => p.memberId).map(p => ({ memberId: p.memberId!, name: p.name, slotRole: null, where: tr('待安排'), mark: p.mark ?? null, bs: p.bs ?? [] })),
+      ...board.slots.filter(s => s.taken?.memberId).map(s => ({ memberId: s.taken!.memberId!, name: s.taken!.name, slotRole: s.role, where: `${teamLabel(s.team, board.event.teams[s.team])} #${s.position}`, mark: s.taken!.mark ?? null, bs: s.taken!.bs ?? [], fixedRate: s.taken!.fixedRate ?? null })),
+      ...board.tentative.filter(p => p.memberId).map(p => ({ memberId: p.memberId!, name: p.name, slotRole: null, where: tr('待定'), mark: p.mark ?? null, bs: p.bs ?? [], fixedRate: p.fixedRate ?? null })),
+      ...board.pending.filter(p => p.memberId).map(p => ({ memberId: p.memberId!, name: p.name, slotRole: null, where: tr('待安排'), mark: p.mark ?? null, bs: p.bs ?? [], fixedRate: p.fixedRate ?? null })),
     ],
     [board]
   );
@@ -74,11 +76,11 @@ function AwardModal({ board, check, onClose, onDone }: { board: AdminBoard; chec
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const scoreFor = (role: string | null) =>
+  const scoreFor = (role: string | null, fixedRate: number | null) =>
     rows.reduce((sum, row) => {
       const type = types.find(t => t.name === row.name);
       if (!type) return sum;
-      const mult = type.fixedMultiplier ? 1 : role ? settings.roleMultipliers[role] ?? 1 : 1;
+      const mult = type.fixedMultiplier ? 1 : fixedRate ?? (role ? settings.roleMultipliers[role] ?? 1 : 1);
       return sum + Math.round(type.score * row.count * mult * 100) / 100;
     }, 0);
   const roleOf = (p: AwardPerson) => p.slotRole ?? roles[p.memberId] ?? null;
@@ -170,7 +172,7 @@ function AwardModal({ board, check, onClose, onDone }: { board: AdminBoard; chec
         {shown.map(p => {
           const value = state[p.memberId];
           const role = roleOf(p);
-          const score = scoreFor(role);
+          const score = scoreFor(role, p.fixedRate);
           const flagged = unseen(p);
           const seenUnslotted = checked && !p.slotRole && seenOf(p) > 0;
           const detail = checked ? seenText(checked, p.name, p.memberId) : null;
@@ -188,6 +190,9 @@ function AwardModal({ board, check, onClose, onDone }: { board: AdminBoard; chec
                   {p.bs.map(g => (
                     <span key={g} className="chip shrink-0 bg-white/[0.08] !px-1.5 !py-0 text-[11px] text-slate-400">{bsLabel(g)}</span>
                   ))}
+                  {p.fixedRate !== null && (
+                    <span className="chip shrink-0 bg-amber-500/15 !px-1.5 !py-0 text-[11px] text-amber-300" title={tr('固定倍率身份组：不按位置倍率')}>{tr('固定 ×{0}', p.fixedRate)}</span>
+                  )}
                 </div>
                 <div className="text-[11px] text-slate-500">
                   {p.where}

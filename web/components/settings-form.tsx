@@ -109,6 +109,13 @@ interface BsGroup {
   roleId: string;
 }
 
+interface RateGroup {
+  platform: 'discord' | 'kook';
+  guildId: string;
+  roleId: string;
+  multiplier: number;
+}
+
 interface Settings {
   albionGuildId: string;
   albionGuildName: string;
@@ -118,6 +125,7 @@ interface Settings {
   kook: PlatformSettings;
   extraServers?: ExtraServer[];
   bsGroups?: BsGroup[];
+  rateGroups?: RateGroup[];
   itemsModeEnabled?: boolean;
   mealTicketsEnabled?: boolean;
   groupEntryEvidenceRequired?: boolean;
@@ -233,7 +241,7 @@ export function SettingsForm({ part }: { part: 'servers' | 'general' }) {
       if (part === 'general') {
         const roles = roleList(text.roles);
         // 身份组那几项在另一页，这里不带，免得把那边的改动盖掉
-        const { discord: _dc, kook: _kk, extraServers: _ex, bsGroups: _bs, ...rest } = s;
+        const { discord: _dc, kook: _kk, extraServers: _ex, bsGroups: _bs, rateGroups: _rg, ...rest } = s;
         await put('/admin/settings', {
           ...rest,
           roles,
@@ -266,6 +274,7 @@ export function SettingsForm({ part }: { part: 'servers' | 'general' }) {
         },
         extraServers: servers.map(fromDraft),
         bsGroups: s.bsGroups ?? [],
+        rateGroups: s.rateGroups ?? [],
       });
       toast.ok(tr('设置已保存'));
       void reload();
@@ -434,6 +443,46 @@ export function SettingsForm({ part }: { part: 'servers' | 'general' }) {
               {(s.bsGroups ?? []).length < 30 && (
                 <button className="btn-ghost btn-sm" onClick={() => setS({ ...s, bsGroups: [...(s.bsGroups ?? []), { name: '', platform: 'discord', guildId: '', roleId: '' }] })}>
                   <Plus className="h-3.5 w-3.5" />{' '}{tr('添加 BS')}</button>
+              )}
+            </div>
+          </Section>
+        </div>
+
+        <div className="xl:col-span-2">
+          <Section title={tr('固定倍率身份组')} desc={tr('有这个身份组的人在 CTA 一键发分时不按位置倍率，固定按这里填的倍率算（出勤类型勾了「固定 1 倍」的仍是 1 倍）。一个人有好几个取最高。只影响之后发的分。Bot 要在对应的服务器里；登录时同步，之后每 6 小时用网站时再核对一次。')}>
+            <div className="space-y-2">
+              {(s.rateGroups ?? []).map((g, i) => {
+                const set = (patch: Partial<RateGroup>) => setS({ ...s, rateGroups: (s.rateGroups ?? []).map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+                return (
+                  <div key={i} className="flex flex-wrap items-end gap-2 rounded-lg border border-white/[0.08] p-3">
+                    <Field label={tr('平台')}>
+                      <select className="input w-32" value={g.platform} onChange={e => set({ platform: e.target.value as RateGroup['platform'] })}>
+                        <option value="discord">Discord</option>
+                        <option value="kook">KOOK</option>
+                      </select>
+                    </Field>
+                    <div className="min-w-[180px] flex-1">
+                      <Field label={tr('服务器 ID')}>
+                        <input className="input font-mono" value={g.guildId} onChange={e => set({ guildId: e.target.value })} />
+                      </Field>
+                    </div>
+                    <div className="min-w-[180px] flex-1">
+                      <Field label={tr('身份组 ID')}>
+                        <input className="input font-mono" value={g.roleId} onChange={e => set({ roleId: e.target.value })} />
+                      </Field>
+                    </div>
+                    <Field label={tr('倍率')}>
+                      <input className="input w-24" type="number" step="0.1" min={0.1} max={10} value={g.multiplier} onChange={e => set({ multiplier: Number(e.target.value) })} />
+                    </Field>
+                    <button className="mb-1 rounded p-1.5 text-slate-500 hover:text-rose-300" onClick={() => setS({ ...s, rateGroups: (s.rateGroups ?? []).filter((_, j) => j !== i) })} aria-label={tr('删除')}>
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                );
+              })}
+              {(s.rateGroups ?? []).length < 30 && (
+                <button className="btn-ghost btn-sm" onClick={() => setS({ ...s, rateGroups: [...(s.rateGroups ?? []), { platform: 'discord', guildId: s.discord.guildId ?? '', roleId: '', multiplier: 1.5 }] })}>
+                  <Plus className="h-3.5 w-3.5" />{' '}{tr('添加固定倍率')}</button>
               )}
             </div>
           </Section>

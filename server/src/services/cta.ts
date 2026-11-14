@@ -10,7 +10,7 @@ import { audit, type Actor } from './audit';
 import { claimScore, multiplierFor } from './attendanceClaims';
 import { BUILD_SLOTS, defaultBuildsForWeapons, parseSlots, type BuildSlots } from './builds';
 import { itemLabels } from './claims';
-import { BS_TAG_PREFIX, getSettings, TREE_DEMON_ROLE, type AttendanceType, type Settings } from './settings';
+import { BS_TAG_PREFIX, getSettings, RATE_TAG_PREFIX, TREE_DEMON_ROLE, type AttendanceType, type Settings } from './settings';
 
 /**
  * CTA / Mass 报名（方案见 PLAN-20261026-CTA报名.md）。
@@ -987,16 +987,18 @@ export async function getBoard(event: CtaEvent, options: BoardOptions = {}) {
   const teamCount = slots.reduce((max, s) => Math.max(max, s.team + 1), 0);
   // 管理视图：每个人是谁的 BS（不管坐在哪个位置）
   const bsOf = new Map<string, string[]>();
+  let rateOf = new Map<string, number>();
   if (options.admin) {
     const ids = [...slots.flatMap(s => (s.signup ? [s.signup.memberId] : [])), ...unslotted.map(s => s.memberId)];
     const tags = ids.length ? await prisma.memberTag.findMany({ where: { memberId: { in: ids }, tag: { startsWith: BS_TAG_PREFIX } }, select: { memberId: true, tag: true } }) : [];
     for (const t of tags) bsOf.set(t.memberId, [...(bsOf.get(t.memberId) ?? []), t.tag.slice(BS_TAG_PREFIX.length)]);
+    rateOf = await fixedRates(ids);
   }
   const person = (signup: CtaSignup) => ({
     name: signup.characterName,
     mine: signup.memberId === options.viewerId,
     weaponId: signup.weaponId,
-    ...(options.admin ? { memberId: signup.memberId, at: signup.updatedAt, mark: signup.awardMark, bs: bsOf.get(signup.memberId) ?? [] } : {}),
+    ...(options.admin ? { memberId: signup.memberId, at: signup.updatedAt, mark: signup.awardMark, bs: bsOf.get(signup.memberId) ?? [], fixedRate: rateOf.get(signup.memberId) ?? null } : {}),
   });
   const mySignup = options.viewerId ? await prisma.ctaSignup.findUnique({ where: { eventId_memberId: { eventId: event.id, memberId: options.viewerId } } }) : null;
   return {
@@ -1484,9 +1486,11 @@ function awardRow(
   count: number,
   present: boolean,
   settings: Settings,
-  now: Date
+  now: Date,
+  fixedRate?: number
 ) {
-  const multiplier = multiplierFor(type, role, settings);
+  // 固定倍率身份组的人不按位置倍率；类型勾了「固定 1 倍」仍是 1
+  const multiplier = fixedRate !== undefined && !type.fixedMultiplier ? fixedRate : multiplierFor(type, role, settings);
   const score = claimScore(type.score, multiplier, count);
   return {
     memberId: signup.memberId,
@@ -1504,6 +1508,22 @@ function awardRow(
     reviewedAt: now,
     ctaEventId: event.id,
   };
+}
+
+/**
+ * 固定倍率：按身份组同步来的「倍率:x」标签，只认设置里还在的倍率；一个人有好几个取最高。
+ */
+export async function fixedRates(memberIds: string[], settings?: Settings) {
+  const out = new Map<string, number>();
+  const allowed = new Set(((settings ?? (await getSettings())).rateGroups ?? []).map(g => g.multiplier));
+  if (!memberIds.length || !allowed.size) return out;
+  const tags = await prisma.memberTag.findMany({ where: { memberId: { in: memberIds }, tag: { startsWith: RATE_TAG_PREFIX } }, select: { memberId: true, tag: true } });
+  for (const t of tags) {
+    const rate = Number(t.tag.slice(RATE_TAG_PREFIX.length));
+    if (!allowed.has(rate)) continue;
+    out.set(t.memberId, Math.max(out.get(t.memberId) ?? 0, rate));
+  }
+  return out;
 }
 
 const awardNote = (event: Pick<CtaEvent, 'title'>, present: boolean) => `CTA：${event.title}${present ? '' : '（没来，扣分）'}`.slice(0, 300);
@@ -1551,7 +1571,8 @@ export async function awardAttendance(
   });
 
   const now = new Date();
-  const rows = people.flatMap(p => types.map(({ type, count }) => awardRow(actor, event, p.signup, p.role, type, count, p.present, settings, now)));
+  const rates = await fixedRates(people.map(p => p.signup.memberId), settings);
+  const rows = people.flatMap(p => types.map(({ type, count }) => awardRow(actor, event, p.signup, p.role, type, count, p.present, settings, now, rates.get(p.signup.memberId))));
   const record: AwardRecord = { types: types.map(t => ({ name: t.type.name, count: t.count })), present: people.filter(p => p.present).length, absent: people.filter(p => !p.present).length };
   await serial(() =>
     prisma.$transaction(async tx => {
@@ -1616,6 +1637,7 @@ export async function setAwardPerson(actor: Actor, eventId: string, memberId: st
   const state = String(input.state ?? '') as (typeof AWARD_STATES)[number];
   if (!AWARD_STATES.includes(state)) throw badRequest('不支持的操作');
   const settings = await getSettings();
+  const rate = (await fixedRates([memberId], settings)).get(memberId);
   const record = await serial(() =>
     prisma.$transaction(async tx => {
       const existing = await tx.attendanceClaim.findMany({ where: { ctaEventId: eventId, memberId } });
@@ -1636,7 +1658,7 @@ export async function setAwardPerson(actor: Actor, eventId: string, memberId: st
         const rows = award.types.map(t => {
           const type = settings.attendanceTypes.find(x => x.name === t.name);
           if (!type) throw badRequest(`没有这个出勤类型：${t.name}`);
-          return awardRow(actor, event, signup, role, type, t.count, state === 'present', settings, now);
+          return awardRow(actor, event, signup, role, type, t.count, state === 'present', settings, now, rate);
         });
         if (!rows.length) throw badRequest('请选择出勤类型');
         await tx.attendanceClaim.createMany({ data: rows });

@@ -17,6 +17,8 @@ export interface CtaPerson {
   mark?: 'absent' | 'skip' | null;
   /** 只有管理视图有：这个人是谁的 BS（按身份组） */
   bs?: string[];
+  /** 只有管理视图有：固定倍率身份组（发分不按位置倍率） */
+  fixedRate?: number | null;
 }
 
 export interface CtaSlotView {

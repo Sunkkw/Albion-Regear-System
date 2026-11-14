@@ -5,7 +5,7 @@ import prisma from '../db';
 import { config } from '../config';
 import { clearCookie, parseCookies, serializeCookie } from '../lib/oauth';
 import { forbidden, HttpError } from '../http';
-import { anyServerConfigured, BS_TAG_PREFIX, bsTag, getSettings, platformServers, ROLE_TAGS, tagRoleConfigured, type Settings } from '../services/settings';
+import { anyServerConfigured, BS_TAG_PREFIX, bsTag, RATE_TAG_PREFIX, rateTag, getSettings, platformServers, ROLE_TAGS, tagRoleConfigured, type Settings } from '../services/settings';
 import { membership, PlatformError, type GuildMembership, type Platform } from './platforms';
 
 export const SESSION_COOKIE = 'br_session';
@@ -41,14 +41,21 @@ export interface AccessResult {
   bsTags?: string[];
   /** 查询出错、不知道有没有的 BS 标签（先保留）；不影响 uncertain，BS 服务器出问题不能牵连登录和权限 */
   bsUnknown?: string[];
+  /** 有身份组的固定倍率标签（倍率:1.5） */
+  rateTags?: string[];
+  rateUnknown?: string[];
 }
 
-/** 查 BS 身份组：已经查过的服务器直接用结果，一个服务器只查一次 */
-async function checkBsGroups(s: Settings, accounts: Array<[Platform, string | null]>, known: Map<string, GuildMembership | null>) {
+/** 查「身份组 → 标签」这类分组（BS、固定倍率）：已经查过的服务器直接用结果，一个服务器只查一次 */
+async function checkGroupTags(
+  groups: Array<{ platform: Platform; guildId: string; roleId: string; tag: string; label: string }>,
+  accounts: Array<[Platform, string | null]>,
+  known: Map<string, GuildMembership | null>,
+  failed: Set<string>
+) {
   const tags = new Set<string>();
   const unknown = new Set<string>();
-  const failed = new Set<string>();
-  for (const group of s.bsGroups ?? []) {
+  for (const group of groups) {
     const userId = accounts.find(([platform]) => platform === group.platform)?.[1];
     if (!userId) continue;
     const key = `${group.platform}:${group.guildId}`;
@@ -57,13 +64,20 @@ async function checkBsGroups(s: Settings, accounts: Array<[Platform, string | nu
         known.set(key, await membership(group.platform, group.guildId, userId));
       } catch (error) {
         failed.add(key);
-        console.warn(`[auth] 查询 BS 身份组失败（${group.name}）:`, (error as Error).message);
+        console.warn(`[auth] 查询身份组失败（${group.label}）:`, (error as Error).message);
       }
     }
-    if (failed.has(key)) unknown.add(bsTag(group.name));
-    else if (known.get(key)?.roles.includes(group.roleId)) tags.add(bsTag(group.name));
+    if (failed.has(key)) unknown.add(group.tag);
+    else if (known.get(key)?.roles.includes(group.roleId)) tags.add(group.tag);
   }
-  return { bsTags: [...tags], bsUnknown: [...unknown] };
+  return { tags: [...tags], unknown: [...unknown] };
+}
+
+async function checkBsGroups(s: Settings, accounts: Array<[Platform, string | null]>, known: Map<string, GuildMembership | null>) {
+  const failed = new Set<string>();
+  const bs = await checkGroupTags((s.bsGroups ?? []).map(g => ({ ...g, tag: bsTag(g.name), label: `BS ${g.name}` })), accounts, known, failed);
+  const rate = await checkGroupTags((s.rateGroups ?? []).map(g => ({ ...g, tag: rateTag(g.multiplier), label: `倍率 ×${g.multiplier}` })), accounts, known, failed);
+  return { bsTags: bs.tags, bsUnknown: bs.unknown, rateTags: rate.tags, rateUnknown: rate.unknown };
 }
 
 function isSuperAdmin(member: Pick<Member, 'discordId' | 'kookId'>): boolean {
@@ -145,18 +159,23 @@ export async function checkAccess(
  *   DC 或 KOOK 任意一边有身份组就加上（另一边查询出错也照加）；
  *   去掉标签要两边都确定没有才去（有一边查询出错就先保留）。
  */
-export async function syncRoleTags(memberId: string, access: Pick<AccessResult, 'uncertain' | 'roleTags' | 'bsTags' | 'bsUnknown'>, settings?: Settings): Promise<void> {
+/** 前缀标签完全跟身份组走（设置里删掉的分组也会去掉）；查询出错的先保留 */
+async function syncPrefixTags(memberId: string, prefix: string, tags: string[] | undefined, unknown: string[] | undefined) {
+  if (!tags) return;
+  const had = (await prisma.memberTag.findMany({ where: { memberId, tag: { startsWith: prefix } }, select: { tag: true } })).map(t => t.tag);
+  const drop = had.filter(tag => !tags.includes(tag) && !unknown?.includes(tag));
+  if (drop.length) await prisma.memberTag.deleteMany({ where: { memberId, tag: { in: drop } } });
+  for (const tag of tags) {
+    if (!had.includes(tag)) await prisma.memberTag.upsert({ where: { memberId_tag: { memberId, tag } }, update: {}, create: { memberId, tag, createdBy: 'role-sync' } });
+  }
+}
+
+export async function syncRoleTags(memberId: string, access: Pick<AccessResult, 'uncertain' | 'roleTags' | 'bsTags' | 'bsUnknown' | 'rateTags' | 'rateUnknown'>, settings?: Settings): Promise<void> {
   const s = settings ?? (await getSettings());
   let changed = false;
-  // BS 标签：完全跟身份组走（设置里删掉的分组也会去掉）；不影响补装规则，不用 reapply
-  if (access.bsTags) {
-    const had = (await prisma.memberTag.findMany({ where: { memberId, tag: { startsWith: BS_TAG_PREFIX } }, select: { tag: true } })).map(t => t.tag);
-    const drop = had.filter(tag => !access.bsTags!.includes(tag) && !access.bsUnknown?.includes(tag));
-    if (drop.length) await prisma.memberTag.deleteMany({ where: { memberId, tag: { in: drop } } });
-    for (const tag of access.bsTags) {
-      if (!had.includes(tag)) await prisma.memberTag.upsert({ where: { memberId_tag: { memberId, tag } }, update: {}, create: { memberId, tag, createdBy: 'role-sync' } });
-    }
-  }
+  // BS / 固定倍率标签：不影响补装规则，不用 reapply
+  await syncPrefixTags(memberId, BS_TAG_PREFIX, access.bsTags, access.bsUnknown);
+  await syncPrefixTags(memberId, RATE_TAG_PREFIX, access.rateTags, access.rateUnknown);
   for (const tag of ROLE_TAGS) {
     if (!tagRoleConfigured(s, tag)) continue;
     const had = Boolean(await prisma.memberTag.findUnique({ where: { memberId_tag: { memberId, tag } } }));

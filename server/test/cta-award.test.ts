@@ -318,3 +318,44 @@ test('CTA：取消了的可以改成结束、发完分单独改某个人的分�
   await cta.setAwardPerson(admin, id, m3.id, { state: 'present', role: 'Demon' });
   assert.equal((await prisma.attendanceClaim.findFirstOrThrow({ where: { ctaEventId: id, memberId: m3.id } })).score, 14);
 });
+
+test('CTA：固定倍率身份组发分不按位置倍率，身份组同步打标签', async () => {
+  const { default: prisma } = await import('../src/db');
+  const cta = await import('../src/services/cta');
+  const settings = await import('../src/services/settings');
+  const { syncRoleTags } = await import('../src/auth/session');
+
+  await assert.rejects(settings.updateSettings({ rateGroups: [{ platform: 'discord', guildId: '1', roleId: '2', multiplier: 0 }] }, 'admin-1'), /固定倍率必须/);
+  await settings.updateSettings({ rateGroups: [{ platform: 'discord', guildId: '1', roleId: '2', multiplier: 1.5 }, { platform: 'kook', guildId: '3', roleId: '4', multiplier: 2 }] }, 'admin-1');
+
+  const vip = await prisma.member.create({ data: { displayName: 'VIP' } });
+  await prisma.character.create({ data: { id: 'vip-1', name: 'Vip', memberId: vip.id } });
+  const normal = await prisma.member.create({ data: { displayName: 'N' } });
+  await prisma.character.create({ data: { id: 'vip-2', name: 'Normal', memberId: normal.id } });
+  await syncRoleTags(vip.id, { uncertain: false, roleTags: [], rateTags: ['倍率:1.5'], rateUnknown: [] });
+  assert.equal((await cta.fixedRates([vip.id, normal.id])).get(vip.id), 1.5);
+
+  const { id } = await cta.createEvent(admin, {
+    title: '固定倍率',
+    startTime: new Date(Date.now() - 3600_000).toISOString(),
+    teams: [{ slots: [{ role: 'Demon', weaponId: '2H_NATURESTAFF_KEEPER' }, { role: 'Demon', weaponId: '2H_NATURESTAFF_KEEPER' }] }],
+  });
+  await cta.setEventStatus(admin, id, 'publish');
+  const board = await cta.getBoard(await prisma.ctaEvent.findUniqueOrThrow({ where: { id } }), { admin: true });
+  await cta.adminAssign(admin, id, { memberId: vip.id, slotId: board.slots[0].id });
+  await cta.adminAssign(admin, id, { memberId: normal.id, slotId: board.slots[1].id });
+  const adminBoard = await cta.getBoard(await prisma.ctaEvent.findUniqueOrThrow({ where: { id } }), { admin: true });
+  assert.equal(adminBoard.slots[0].taken?.fixedRate, 1.5, '管理视图带固定倍率');
+  assert.equal(adminBoard.slots[1].taken?.fixedRate, null);
+  await cta.setEventStatus(admin, id, 'end');
+  await cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ' }], people: [{ memberId: vip.id }, { memberId: normal.id }] });
+  const { claims } = await cta.awardClaims(id);
+  assert.equal(claims.find(c => c.characterName === 'Vip')!.score, 15, '固定 1.5 倍（不按恶魔 1.4）');
+  assert.equal(claims.find(c => c.characterName === 'Normal')!.score, 14);
+
+  // 身份组没了 → 标签去掉；查询出错先保留
+  await syncRoleTags(vip.id, { uncertain: false, roleTags: [], rateTags: [], rateUnknown: ['倍率:1.5'] });
+  assert.equal((await cta.fixedRates([vip.id])).get(vip.id), 1.5);
+  await syncRoleTags(vip.id, { uncertain: false, roleTags: [], rateTags: [], rateUnknown: [] });
+  assert.equal((await cta.fixedRates([vip.id])).size, 0);
+});
