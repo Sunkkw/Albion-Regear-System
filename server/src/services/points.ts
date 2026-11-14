@@ -191,6 +191,7 @@ export async function reverseEntry(actor: Actor, entryId: string, note: string) 
         delta: -entry.delta,
         kind: 'reversal',
         claimId: entry.claimId,
+        lootDueId: entry.lootDueId,
         reversalOf: entry.id,
         note: note.trim().slice(0, 200),
         createdBy: actor.id,

@@ -1,6 +1,7 @@
 import prisma from '../db';
 import { badRequest } from '../http';
 import { isLang, type Lang } from '../lib/lang';
+import { DEFAULT_LOOT_RULES, normalizeLootRules, type LootRules } from '../lib/lootLogs';
 
 /**
  * 系统设置。全部在管理后台改，代码里只放默认值。
@@ -146,6 +147,23 @@ export interface Settings {
   bridge: { pairs: BridgePair[] };
   /** 出勤赛季：按开始时间排，每个赛季到下一个赛季开始为止；第一个可以不填开始（= 之前的全部） */
   seasons: Season[];
+  /** 查 loot（在「查 loot」页面里改，Regear 权限） */
+  loot: LootSettings;
+}
+
+export interface LootSettings {
+  /** 算「我们公会」的公会名（不区分大小写）；空 = 用主公会 + 其他自家公会 */
+  guilds: string[];
+  /** 哪个 BS 分组的人能上传拾取日志（标签 BS:名字）；管理员 / Regear 权限总是能传 */
+  uploaderGroup: string;
+  /** 管理取出名单（角色名）：这些人从箱子里取出的记录不参与对账 */
+  staffNames: string[];
+  /** 扣 BA币：估值 1 银 = 多少 BA币 */
+  coinRate: number;
+  /** 已截止还有没交的 loot → 不能提交补装 */
+  blocksRegear: boolean;
+  /** 默认排除规则（每天可以单独改） */
+  rules: LootRules;
 }
 
 export interface Season {
@@ -260,6 +278,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   bridge: { pairs: [] },
   seasons: [],
+  loot: { guilds: [], uploaderGroup: 'Looter', staffNames: [], coinRate: 1, blocksRegear: false, rules: DEFAULT_LOOT_RULES },
 };
 
 /** 所有自家公会（主公会在第一个） */
@@ -529,6 +548,8 @@ export async function updateSettings(patch: Record<string, unknown>, actorId: st
     next.attendanceTypes = types;
   }
 
+  if ('loot' in patch) next.loot = lootSettings(patch.loot, current.loot);
+
   if ('seasons' in patch) {
     if (!Array.isArray(patch.seasons)) throw badRequest('赛季格式不对');
     const seen = new Set<string>();
@@ -667,4 +688,35 @@ export async function updateSettings(patch: Record<string, unknown>, actorId: st
 
   invalidateSettingsCache();
   return getSettings();
+}
+
+const NAME_RE = /^[A-Za-z0-9_\- ]{1,40}$/;
+
+/** 查 loot 设置：只改传进来的字段 */
+function lootSettings(raw: unknown, current: LootSettings): LootSettings {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const names = (value: unknown, label: string) => {
+    if (!Array.isArray(value)) throw badRequest(`${label}格式不对`);
+    const list = [...new Set(value.map(v => String(v ?? '').trim()).filter(Boolean))];
+    if (list.length > 100) throw badRequest(`${label}最多 100 个`);
+    const bad = list.find(n => !NAME_RE.test(n));
+    if (bad) throw badRequest(`${label}里有不对的名字：${bad}`);
+    return list;
+  };
+  const next = { ...current };
+  if ('guilds' in r) next.guilds = names(r.guilds, '公会名单');
+  if ('staffNames' in r) next.staffNames = names(r.staffNames, '管理取出名单');
+  if ('uploaderGroup' in r) {
+    const group = String(r.uploaderGroup ?? '').trim();
+    if (!group || group.length > 20) throw badRequest('上传分组名字不对');
+    next.uploaderGroup = group;
+  }
+  if ('coinRate' in r) {
+    const rate = Number(r.coinRate);
+    if (!Number.isFinite(rate) || rate <= 0 || rate > 100) throw badRequest('折算比例必须在 0-100 之间');
+    next.coinRate = Math.round(rate * 1000) / 1000;
+  }
+  if ('blocksRegear' in r) next.blocksRegear = r.blocksRegear === true;
+  if ('rules' in r) next.rules = normalizeLootRules(r.rules);
+  return next;
 }

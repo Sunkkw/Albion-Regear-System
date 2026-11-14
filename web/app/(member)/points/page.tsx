@@ -13,7 +13,7 @@ interface Ledger {
   entries: Array<{ id: string; delta: number; kind: string; note: string | null; createdAt: string; createdByName: string | null; evidenceUrl: string | null }>;
 }
 
-const KIND: Record<string, string> = { claim: tr('补装入账'), manual: tr('手动调整'), redeem: tr('已兑现'), reversal: tr('冲正'), auction: tr('拍卖') };
+const KIND: Record<string, string> = { claim: tr('补装入账'), manual: tr('手动调整'), redeem: tr('已兑现'), reversal: tr('冲正'), auction: tr('拍卖'), loot: tr('查 loot 扣币') };
 
 export default function MyPointsPage() {
   const { data, error, loading, reload } = useApi<Ledger>('/points');

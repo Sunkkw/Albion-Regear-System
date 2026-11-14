@@ -1,0 +1,259 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+import {
+  DEFAULT_LOOT_RULES,
+  dedupePickups,
+  excludeReason,
+  mergeChestPastes,
+  parseChestLog,
+  parseLootCsv,
+  reconcileLoot,
+  resolveChestItemId,
+} from '../src/lib/lootLogs';
+
+// 查 loot：解析 / 去重 / 对账（纯函数）+ 上传 → 贴箱子日志 → 截止 → 扣币 → 冲正 → 补装联动（走库）
+const dbFile = path.join(__dirname, 'loot.db');
+process.env.DATABASE_URL = `file:${dbFile}`;
+process.env.ITEM_NAME_BACKGROUND_FETCH = 'off';
+
+before(() => {
+  fs.rmSync(dbFile, { force: true });
+  execSync('npx prisma db push --skip-generate', { cwd: path.join(__dirname, '..'), env: { ...process.env }, stdio: 'ignore' });
+});
+after(async () => {
+  const { default: prisma } = await import('../src/db');
+  await prisma.$disconnect();
+  fs.rmSync(dbFile, { force: true });
+});
+
+const HEADER =
+  'timestamp_utc;looted_by__alliance;looted_by__guild;looted_by__name;item_id;item_name;quantity;looted_from__alliance;looted_from__guild;looted_from__name;died;died_player_guild;killed_by;killed_by_guild;average_est_market_value;cluster;died_player_alliance;killed_by_alliance';
+const line = (at: string, looter: string, itemId: string, name: string, qty: number, from: [string, string, string], value: number, guild = 'Boar Army') =>
+  `${at};WSND;${guild};${looter};${itemId};${name};${qty};${from[0]};${from[1]};${from[2]};;;;;${value};Somewhere;;`;
+const ENEMY: [string, string, string] = ['XX', 'Enemy Guild', 'Victim'];
+const MOB: [string, string, string] = ['', '', '小怪'];
+const ALLY: [string, string, string] = ['WSND', 'Boar Army', 'Teammate'];
+
+const csvA = [
+  '﻿' + HEADER,
+  line('2026-11-13T14:00:00.100Z', 'Alice', 'T6_2H_LONGBOW@2', '大师级长弓', 1, ENEMY, 500000),
+  line('2026-11-13T14:00:00.200Z', 'Alice', 'T7_POTION_REVIVE', 'T7_POTION_REVIVE', 3, ENEMY, 13000),
+  line('2026-11-13T14:00:01.000Z', 'Alice', 'T8_ARMOR_PLATE_SET3@1', '禅师级守卫铠甲', 1, ALLY, 800000),
+  line('2026-11-13T14:00:02.000Z', 'Bob', 'T5_CAPEITEM_SMUGGLER@3', '专家级走私者披风', 2, ENEMY, 240000),
+  line('2026-11-13T14:00:03.000Z', 'Bob', 'T5_RUNE', '专家级符石', 5, MOB, 170),
+  line('2026-11-13T14:00:04.000Z', 'Enemy1', 'T8_MAIN_SWORD', '禅师级阔剑', 1, ALLY, 900000, 'Enemy Guild'),
+  line('2026-11-13T14:00:05.000Z', 'HiddenGuy', 'T8_MAIN_SWORD', '禅师级阔剑', 1, ENEMY, 900000),
+].join('\n');
+// 另一个人同时开着记录：时钟慢 4.1 秒，记到了 Alice 的长弓、Bob 的披风，外加 Bob 一件 A 没记到的
+const csvB = [
+  HEADER,
+  line('2026-11-13T14:00:04.200Z', 'Alice', 'T6_2H_LONGBOW@2', 'T6_2H_LONGBOW@2', 1, ENEMY, 500000),
+  line('2026-11-13T14:00:06.100Z', 'Bob', 'T5_CAPEITEM_SMUGGLER@3', 'T5_CAPEITEM_SMUGGLER@3', 2, ENEMY, 240000),
+  line('2026-11-13T14:00:06.200Z', 'Alice', 'T7_POTION_REVIVE', 'T7_POTION_REVIVE', 3, ENEMY, 13000),
+  line('2026-11-13T14:00:06.300Z', 'Alice', 'T8_ARMOR_PLATE_SET3@1', 'T8_ARMOR_PLATE_SET3@1', 1, ALLY, 800000),
+  line('2026-11-13T14:00:06.400Z', 'Bob', 'T5_RUNE', 'T5_RUNE', 5, MOB, 170),
+  line('2026-11-13T14:30:00.000Z', 'Bob', 'T6_HEAD_CLOTH_SET2@2', '大师级牧师风帽', 1, ENEMY, 100000),
+].join('\n');
+
+// 箱子日志（中文客户端，多页粘贴夹着表头）：Alice 存了长弓；Bob 存了 1 件披风又取出 1 件；管理员 Boss 取走了 Alice 的长弓
+const chest = [
+  '"日期"\t"玩家"\t"物品"\t"附魔"\t"品质"\t"数量"',
+  '"11/13/2026 15:00:00"\t"Alice"\t"大师级长弓"\t"2"\t"3"\t"1"',
+  '"11/13/2026 15:00:01"\t"Bob"\t"专家级走私者披风"\t"3"\t"2"\t"1"',
+  '"日期"\t"玩家"\t"物品"\t"附魔"\t"品质"\t"数量"',
+  '"11/13/2026 15:05:00"\t"Bob"\t"专家级走私者披风"\t"3"\t"2"\t"-1"',
+  '"11/13/2026 15:10:00"\t"Boss"\t"大师级长弓"\t"2"\t"3"\t"-1"',
+  '"11/13/2026 15:11:00"\t"Carol"\t"大师级牧师风帽"\t"2"\t"1"\t"1"',
+  '"11/12/2026 10:00:00"\t"Alice"\t"禅师级守卫铠甲"\t"1"\t"1"\t"1"',
+  '"11/13/2026 15:12:00"\t"Alice"\t"不认识的东西"\t"0"\t"1"\t"1"',
+].join('\r\n');
+
+const GUILDS = new Set(['boar army']);
+
+function pureInput() {
+  const pickups = [...parseLootCsv(csvA).map(r => ({ ...r, uploadId: 'a' })), ...parseLootCsv(csvB).map(r => ({ ...r, uploadId: 'b' }))];
+  const fromPickups = new Map(pickups.filter(p => p.itemName !== p.itemId).map(p => [p.itemName, p.itemId.split('@')[0]]));
+  const lookups = { alias: new Map<string, string>(), fromPickups, library: new Map<string, string[]>(), pickupBases: new Set<string>() };
+  const deposits = parseChestLog(chest).rows.map(r => ({ ...r, pasteId: 'p1', itemId: resolveChestItemId(r.rawName, r.enchant, lookups) }));
+  return { pickups, deposits };
+}
+
+test('解析：CSV 表头 / BOM，箱子日志跳过中间的表头、日期按 UTC', () => {
+  const rows = parseLootCsv(csvA);
+  assert.equal(rows.length, 7);
+  assert.equal(rows[0].looter, 'Alice');
+  assert.equal(rows[0].value, 500000);
+  assert.throws(() => parseLootCsv('a;b;c\n1;2;3'), /表头对不上/);
+  const { rows: chestRows, skipped } = parseChestLog(chest);
+  assert.equal(chestRows.length, 7);
+  assert.equal(skipped, 0);
+  assert.equal(chestRows[0].at.toISOString(), '2026-11-13T15:00:00.000Z');
+  assert.equal(chestRows[2].amount, -1);
+});
+
+test('去重：不同文件之间先校正时钟差再合并；同一文件里的不合并', () => {
+  const { pickups } = pureInput();
+  const { kept, duplicates } = dedupePickups(pickups.filter(p => p.looterGuild === 'Boar Army'));
+  assert.equal(duplicates, 5, 'B 里 5 条是 A 记过的（时钟慢 4.1 秒）');
+  assert.equal(kept.length, 6 + 1);
+  // 同一份文件里两条一模一样的不合并
+  const twice = dedupePickups([
+    { at: new Date(0), looter: 'x', itemId: 'I', quantity: 1, fromName: 'v', uploadId: 'a' },
+    { at: new Date(500), looter: 'x', itemId: 'I', quantity: 1, fromName: 'v', uploadId: 'a' },
+  ]);
+  assert.equal(twice.kept.length, 2);
+});
+
+test('箱子日志贴两次不重复计算（取出现次数的最大值）', () => {
+  const rows = parseChestLog(chest).rows;
+  const merged = mergeChestPastes([...rows.map(r => ({ ...r, pasteId: 'p1' })), ...rows.slice(0, 3).map(r => ({ ...r, pasteId: 'p2' }))]);
+  assert.equal(merged.length, rows.length);
+});
+
+test('排除规则：来源 / 类型 / 阶级 / 价值 / 名单', () => {
+  const r = DEFAULT_LOOT_RULES;
+  assert.equal(excludeReason(r, { itemId: 'T5_RUNE', source: 'mob', unitValue: 34 }), 'source');
+  assert.equal(excludeReason(r, { itemId: 'T7_POTION_REVIVE', source: 'enemy', unitValue: 4000 }), 'category');
+  assert.equal(excludeReason(r, { itemId: 'T3_MAIN_SWORD', source: 'enemy', unitValue: 50000 }), 'tier');
+  assert.equal(excludeReason(r, { itemId: 'T5_MAIN_SWORD', source: 'enemy', unitValue: 5000 }), 'value');
+  assert.equal(excludeReason(r, { itemId: 'T5_MAIN_SWORD', source: 'enemy', unitValue: 0 }), null, '不知道估值不按价值排除');
+  assert.equal(excludeReason({ ...r, include: ['T7_POTION_REVIVE'] }, { itemId: 'T7_POTION_REVIVE', source: 'enemy', unitValue: 4000 }), null);
+  assert.equal(excludeReason({ ...r, exclude: ['T6_2H_LONGBOW'] }, { itemId: 'T6_2H_LONGBOW@2', source: 'enemy', unitValue: 500000 }), 'list');
+});
+
+test('对账：管理取出不算、本人取出抵扣自己、记录外存入只作参考、豁免名单完全不出现', () => {
+  const { pickups, deposits } = pureInput();
+  const result = reconcileLoot({
+    pickups,
+    deposits,
+    rules: DEFAULT_LOOT_RULES,
+    ourGuilds: GUILDS,
+    staff: new Set(['boss']),
+    exempt: new Set(['hiddenguy']),
+    closedAt: null,
+    waived: new Map(),
+  });
+  const alice = result.players.find(p => p.name === 'Alice')!;
+  const bob = result.players.find(p => p.name === 'Bob')!;
+  assert.ok(!result.players.some(p => p.name === 'HiddenGuy' || p.name === 'Enemy1'));
+  // Alice：长弓交了（Boss 取走不影响）；铠甲（捡队友的）要交，11/12 存的那件在窗口外不算；药水不用交
+  assert.deepEqual(
+    alice.items.map(i => [i.itemId, i.due, i.deposited, i.missing]),
+    [
+      ['T8_ARMOR_PLATE_SET3@1', 1, 0, 1],
+      ['T6_2H_LONGBOW@2', 1, 1, 0],
+    ]
+  );
+  assert.equal(alice.missingValue, 800000);
+  // Bob：披风 2 件，存 1 取 1 → 净 0；风帽只在 B 文件里，也要交；符石是小怪的
+  assert.equal(bob.missingCount, 3);
+  assert.equal(result.staffWithdrawals.length, 1);
+  assert.deepEqual(result.depositOnly, [{ player: 'Carol', quantity: 1 }]);
+  assert.deepEqual(result.unrecognized, [{ rawName: '不认识的东西', count: 1 }]);
+  assert.equal(result.stats.outOfWindow, 1);
+
+  // 豁免某件 + 截止时间之后的存入不算
+  const waived = reconcileLoot({
+    pickups,
+    deposits,
+    rules: DEFAULT_LOOT_RULES,
+    ourGuilds: GUILDS,
+    staff: new Set(),
+    exempt: new Set(),
+    closedAt: new Date('2026-11-13T14:59:59Z'),
+    waived: new Map([['alice', { all: false, items: new Set(['T8_ARMOR_PLATE_SET3@1']) }]]),
+  });
+  const alice2 = waived.players.find(p => p.name === 'Alice')!;
+  assert.equal(alice2.items.find(i => i.itemId === 'T6_2H_LONGBOW@2')!.missing, 1, '截止后存的不算');
+  assert.equal(alice2.items.find(i => i.itemId === 'T8_ARMOR_PLATE_SET3@1')!.missing, 0);
+});
+
+test('流程：上传（Looter 标签）→ 贴箱子日志 → 截止 → 扣币（余额不够扣到 0）→ 冲正 → 补装联动', async () => {
+  const { default: prisma } = await import('../src/db');
+  const loot = await import('../src/services/loot');
+  const { updateSettings } = await import('../src/services/settings');
+  const { reverseEntry } = await import('../src/services/points');
+  await updateSettings({ loot: { guilds: ['Boar Army'], staffNames: ['Boss'], blocksRegear: true } }, 'admin');
+
+  const admin = await prisma.member.create({ data: { displayName: 'Admin', isAdmin: true } });
+  const looter = await prisma.member.create({ data: { displayName: 'Looter' } });
+  const nobody = await prisma.member.create({ data: { displayName: 'Nobody' } });
+  const alice = await prisma.member.create({ data: { displayName: 'AliceM' } });
+  await prisma.character.create({ data: { id: 'c-alice', name: 'Alice', memberId: alice.id } });
+  await prisma.memberTag.create({ data: { memberId: looter.id, tag: 'BS:Looter' } });
+  await prisma.pointsLedger.create({ data: { memberId: alice.id, delta: 300000, kind: 'manual' } });
+  const actor = { id: admin.id, name: 'Admin', isAdmin: true };
+
+  await assert.rejects(loot.uploadLootLog(nobody, { date: '2026-11-13', fileName: 'a.csv', text: csvA }), /只有 Looter/);
+  // 选错日期：先问
+  const ask = await loot.uploadLootLog(looter, { date: '2026-11-20', fileName: 'a.csv', text: csvA });
+  assert.equal((ask as { needConfirm?: boolean }).needConfirm, true);
+  const up = await loot.uploadLootLog(looter, { date: '2026-11-13', fileName: 'a.csv', text: csvA });
+  assert.equal((up as { upload: { keptRows: number } }).upload.keptRows, 6, '敌对公会的那行不存');
+  await loot.uploadLootLog(looter, { date: '2026-11-13', fileName: 'b.csv', text: csvB });
+  await loot.pasteChestLog(actor, '2026-11-13', chest);
+  await loot.pasteChestLog(actor, '2026-11-13', chest); // 贴两次
+
+  const view = await loot.lootDayView('2026-11-13');
+  const a = view.players.find(p => p.name === 'Alice')!;
+  assert.equal(a.memberId, alice.id);
+  assert.equal(a.missingCount, 1);
+  assert.equal(a.status, 'missing');
+  assert.equal(a.suggestedDeduct, 800000);
+  assert.equal(view.stats.duplicates, 5);
+
+  await assert.rejects(loot.deductLoot(actor, '2026-11-13', [{ player: 'Alice', amount: 800000 }]), /先截止/);
+  await loot.closeLootDay(actor, '2026-11-13', true);
+  await assert.rejects(loot.uploadLootLog(looter, { date: '2026-11-13', fileName: 'c.csv', text: csvA }), /已经截止/);
+
+  // 补装联动：截止后还没交 → 不能提交
+  await assert.rejects(loot.assertLootClear(alice.id), /还没交的 loot/);
+
+  // 手动改成 500000，余额只有 300000 → 扣到 0，欠 200000
+  const res = await loot.deductLoot(actor, '2026-11-13', [{ player: 'Alice', amount: 500000 }]);
+  assert.deepEqual(res.results, [{ player: 'Alice', taken: 300000, owed: 200000 }]);
+  const entry = await prisma.pointsLedger.findFirstOrThrow({ where: { kind: 'loot' } });
+  assert.match(entry.note ?? '', /手动改为 500,000/);
+  await assert.rejects(loot.assertLootClear(alice.id), /还没交的 loot/, '还欠着 → 还挡着');
+
+  // 补够钱再补扣一次
+  await prisma.pointsLedger.create({ data: { memberId: alice.id, delta: 500000, kind: 'manual' } });
+  const res2 = await loot.deductLoot(actor, '2026-11-13', [{ player: 'Alice', amount: 500000 }]);
+  assert.deepEqual(res2.results, [{ player: 'Alice', taken: 200000, owed: 0 }]);
+  await loot.assertLootClear(alice.id);
+  assert.equal((await loot.lootDayView('2026-11-13')).players.find(p => p.name === 'Alice')!.status, 'deducted');
+
+  // 冲正第二笔 → 回到「未交」
+  const second = await prisma.pointsLedger.findFirstOrThrow({ where: { kind: 'loot', delta: -200000 } });
+  await reverseEntry(actor, second.id, '扣错了');
+  assert.equal((await loot.lootDayView('2026-11-13')).players.find(p => p.name === 'Alice')!.status, 'missing');
+
+  // 我的 loot + 申诉；豁免整个人后不再挡补装
+  const mine = await loot.myLoot(alice);
+  assert.equal(mine.dues.length, 1);
+  assert.equal(mine.dues[0].owed, 200000);
+  await loot.disputeLoot(alice, mine.dues[0].id, '那件给队友了');
+  await loot.waiveLoot(actor, '2026-11-13', { player: 'Alice', on: true, note: '确认给了队友' });
+  await loot.assertLootClear(alice.id);
+  const after = (await loot.lootDayView('2026-11-13')).players.find(p => p.name === 'Alice')!;
+  assert.equal(after.status, 'waived');
+  assert.equal(after.disputeNote, '那件给队友了');
+
+  // 开关关掉就不挡
+  await loot.waiveLoot(actor, '2026-11-13', { player: 'Alice', on: false });
+  await updateSettings({ loot: { blocksRegear: false } }, 'admin');
+  await loot.assertLootClear(alice.id);
+});
+
+test('隐藏豁免名单从环境变量读（逗号 / 空格分隔，不区分大小写）', async () => {
+  const { lootExemptSet } = await import('../src/services/lootExempt');
+  const before = process.env.LOOT_EXEMPT_NAMES;
+  process.env.LOOT_EXEMPT_NAMES = ' Foo, bar  Baz ';
+  assert.deepEqual([...lootExemptSet()].sort(), ['bar', 'baz', 'foo']);
+  delete process.env.LOOT_EXEMPT_NAMES;
+  assert.equal(lootExemptSet().size, 0);
+  if (before !== undefined) process.env.LOOT_EXEMPT_NAMES = before;
+});

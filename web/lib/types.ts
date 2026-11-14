@@ -34,6 +34,8 @@ export interface MeResponse {
   /** 自己按哪套补装规则（看标签） */
   regearRules: RegearRuleSet;
   providers: { discord: boolean; kook: boolean; kookBot: boolean };
+  /** 查 loot：能不能上传拾取日志、有没有没交 / 扣过币的 loot */
+  loot?: { canUpload: boolean; hasDues: boolean };
   settings: { roles: string[]; slots: string[]; itemsModeEnabled?: boolean; mealTicketsEnabled?: boolean; auctionsEnabled?: boolean; regearRate: number; pointsRate: number; claimWindowHours: number; guildName: string; attendanceTypes: Array<{ name: string; score: number; countable?: boolean; fixedMultiplier?: boolean }>; roleMultipliers: Record<string, number>; roleNamesZh?: Record<string, string>; bsGroupNames?: string[]; seasons?: Array<{ name: string; start: string }> };
 }
 

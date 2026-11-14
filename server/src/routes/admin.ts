@@ -109,6 +109,7 @@ import { exportWorkbook } from '../services/ctaExport';
 import { battleCandidates, bindBattle, eventCheck, unbindBattle } from '../services/ctaCheck';
 import { langOf } from '../lib/lang';
 import { baseOf, listPriceBases, priceBaseDetail, refreshBase, setGroupPrice, setGrouped, setItemPrice } from '../services/prices';
+import { closeLootDay, deductLoot, deleteChestPaste, deleteLootUpload, listLootDays, lootDayRows, lootDayView, lootSettingsView, notifyLootDue, pasteChestLog, setLootAlias, setLootDayRules, waiveLoot } from '../services/loot';
 
 const router = Router();
 router.use(requireAdminPath);
@@ -944,6 +945,36 @@ router.get(
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="cta.xlsx"; filename*=UTF-8''${encodeURIComponent(filename)}`);
     res.send(buffer);
+  })
+);
+
+/* ------------------------------ 查 loot（Regear） ------------------------------ */
+
+router.get('/loot/days', route(() => listLootDays()));
+router.get('/loot/days/:date', route(req => lootDayView(req.params.date)));
+router.get(
+  '/loot/days/:date/export',
+  route(async (req, res) => {
+    const rows = await lootDayRows(req.params.date);
+    sendCsv(res, `loot-${req.params.date}.csv`, ['角色', '成员', '状态', '物品ID', '物品', '应交', '已交', '未交', '单价', '未交估值', '豁免'], rows);
+  })
+);
+router.post('/loot/days/:date/chest', route(req => pasteChestLog(actorOf(req), req.params.date, req.body?.text)));
+router.delete('/loot/pastes/:id', route(req => deleteChestPaste(actorOf(req), req.params.id)));
+router.delete('/loot/uploads/:id', route(req => deleteLootUpload(req.member!, req.params.id)));
+router.put('/loot/days/:date/rules', route(req => setLootDayRules(actorOf(req), req.params.date, req.body?.rules ?? null)));
+router.post('/loot/days/:date/close', route(req => closeLootDay(actorOf(req), req.params.date, req.body?.close !== false)));
+router.post('/loot/days/:date/waive', route(req => waiveLoot(actorOf(req), req.params.date, req.body ?? {})));
+router.post('/loot/days/:date/notify', route(req => notifyLootDue(actorOf(req), req.params.date, req.body?.players)));
+router.post('/loot/days/:date/deduct', route(req => deductLoot(actorOf(req), req.params.date, req.body?.entries)));
+router.put('/loot/alias', route(req => setLootAlias(actorOf(req), req.body?.name, req.body?.itemId)));
+router.get('/loot/settings', route(() => lootSettingsView()));
+router.put(
+  '/loot/settings',
+  route(async req => {
+    await updateSettings({ loot: req.body ?? {} }, req.member!.id);
+    await audit(actorOf(req), 'loot.settings', null, req.body);
+    return lootSettingsView();
   })
 );
 

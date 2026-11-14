@@ -1,0 +1,840 @@
+'use client';
+
+import { tr } from '@/lib/i18n';
+import clsx from 'clsx';
+import { Bell, ClipboardPaste, Coins, Download, Lock, PackageSearch, Settings2, SlidersHorizontal, Trash2, Unlock } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ApiError, api, del, post, put, useApi } from '@/lib/api';
+import { silver, silverShort, utc } from '@/lib/format';
+import { ItemIcon } from '@/components/items';
+import { LootRulesEditor, LootStatus, REASON_LABELS, type ExcludeReason, type LootDueStatus, type LootRules } from '@/components/loot';
+import { Confirm, Empty, ErrorBox, Loading, Modal, PageHeader, Spinner, Stat, useToast } from '@/components/ui';
+
+interface DayRow {
+  date: string;
+  status: 'open' | 'closed';
+  uploads: number;
+  pastes: number;
+  missingPlayers: number;
+  missingValue: number;
+  notifiedAt: string | null;
+}
+
+interface ItemLine {
+  itemId: string;
+  due: number;
+  deposited: number;
+  withdrawn: number;
+  missing: number;
+  unitValue: number;
+  missingValue: number;
+  waived: boolean;
+}
+
+interface Player {
+  key: string;
+  name: string;
+  guild: string;
+  items: ItemLine[];
+  excluded: Array<{ itemId: string; quantity: number; value: number; reason: ExcludeReason }>;
+  extra: Array<{ itemId: string; quantity: number }>;
+  dueCount: number;
+  depositedCount: number;
+  missingCount: number;
+  missingValue: number;
+  overWithdrawn: number;
+  memberId: string | null;
+  memberName: string | null;
+  status: LootDueStatus;
+  waivedAll: boolean;
+  waiveNote: string | null;
+  memberDoneAt: string | null;
+  disputeNote: string | null;
+  notifyCount: number;
+  lastNotifiedAt: string | null;
+  deducted: number;
+  deductTarget: number;
+  suggestedDeduct: number;
+}
+
+interface DayView {
+  day: { date: string; status: 'open' | 'closed'; closedAt: string | null; notifiedAt: string | null; customRules: boolean };
+  rules: LootRules;
+  coinRate: number;
+  stats: {
+    pickupRows: number;
+    duplicates: number;
+    dueRows: number;
+    excludedByReason: Record<ExcludeReason, { quantity: number; value: number }>;
+    depositRows: number;
+    outOfWindow: number;
+    windowStart: string | null;
+    dueCount: number;
+    missingCount: number;
+    missingValue: number;
+  };
+  players: Player[];
+  staffWithdrawals: Array<{ player: string; itemId: string | null; rawName: string; enchant: number; amount: number; at: string }>;
+  unrecognized: Array<{ rawName: string; count: number }>;
+  depositOnly: Array<{ player: string; quantity: number }>;
+  uploads: Array<{ id: string; fileName: string; totalRows: number; keptRows: number; createdAt: string; uploader: string }>;
+  pastes: Array<{ id: string; rows: number; createdAt: string; by: string }>;
+  labels: Record<string, string>;
+}
+
+interface LootSettings {
+  guilds: string[];
+  uploaderGroup: string;
+  staffNames: string[];
+  coinRate: number;
+  blocksRegear: boolean;
+  rules: LootRules;
+  defaultGuilds: string[];
+  bsGroupNames: string[];
+}
+
+const todayUtc = () => new Date().toISOString().slice(0, 10);
+const lines = (text: string) => [...new Set(text.split(/\r?\n|,/).map(s => s.trim()).filter(Boolean))];
+
+export default function AdminLootPage() {
+  const toast = useToast();
+  const days = useApi<{ days: DayRow[] } | DayRow[]>('/admin/loot/days');
+  const dayList = (Array.isArray(days.data) ? days.data : days.data?.days) ?? [];
+  const [date, setDate] = useState<string | null>(null);
+  const [view, setView] = useState<DayView | null>(null);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const [missingDay, setMissingDay] = useState(false);
+  const [loadingView, setLoadingView] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [filter, setFilter] = useState<'missing' | 'all'>('missing');
+  const [busy, setBusy] = useState(false);
+  const [modal, setModal] = useState<null | 'paste' | 'rules' | 'settings' | 'deduct' | 'notify' | 'close' | 'waive'>(null);
+
+  // 打开时默认最近一天
+  useEffect(() => {
+    if (date === null && days.data) setDate(dayList[0]?.date ?? todayUtc());
+  }, [days.data, date, dayList]);
+
+  const loadView = async (d = date) => {
+    if (!d) return;
+    setLoadingView(true);
+    try {
+      const result = await api<DayView>(`/admin/loot/days/${d}`);
+      setView(result);
+      setViewError(null);
+      setMissingDay(false);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        setView(null);
+        setMissingDay(true);
+        setViewError(null);
+      } else setViewError((e as Error).message);
+    } finally {
+      setLoadingView(false);
+    }
+  };
+  useEffect(() => {
+    setSelected(null);
+    void loadView(date);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [date]);
+
+  const refresh = async () => {
+    await Promise.all([loadView(), days.reload()]);
+  };
+  const act = async (fn: () => Promise<unknown>, ok?: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      if (ok) toast.ok(ok);
+      await refresh();
+      return true;
+    } catch (e) {
+      toast.error(e);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const players = useMemo(() => (view?.players ?? []).filter(p => filter === 'all' || p.status === 'missing' || p.disputeNote), [view, filter]);
+  const current = view?.players.find(p => p.key === selected) ?? null;
+  const closed = view?.day.status === 'closed';
+  const label = (id: string) => view?.labels[id] ?? id;
+
+  return (
+    <>
+      <PageHeader
+        title={tr('查 loot')}
+        subtitle={tr('一天一场：looter 上传拾取日志，管理在这里贴公会箱子日志，按人对出没交的 loot。管理取出名单里的人取东西不影响对账；同一段箱子日志贴多次不会重复计算。')}
+        actions={
+          <>
+            <input className="input w-auto" type="date" value={date ?? ''} onChange={e => e.target.value && setDate(e.target.value)} aria-label={tr('日期')} />
+            <button className="btn-ghost" onClick={() => setModal('settings')}>
+              <Settings2 className="h-4 w-4" />
+              {tr('设置')}
+            </button>
+          </>
+        }
+      />
+
+      {dayList.length > 0 && (
+        <div className="mb-5 flex gap-2 overflow-x-auto pb-1">
+          {dayList.map(d => (
+            <button key={d.date} type="button" className={clsx('seg shrink-0', d.date === date && 'seg-on')} onClick={() => setDate(d.date)}>
+              <span className="font-mono">{d.date.slice(5)}</span>
+              {d.status === 'closed' && <Lock className="h-3 w-3" />}
+              {d.missingPlayers > 0 && <span className="text-[#e07a6e]">{d.missingPlayers}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {days.error && <ErrorBox error={days.error} onRetry={days.reload} />}
+      {viewError && <ErrorBox error={viewError} onRetry={() => loadView()} />}
+      {loadingView && !view && !missingDay && <Loading />}
+      {missingDay && (
+        <Empty
+          icon={<PackageSearch className="h-10 w-10" />}
+          title={tr('{0} 还没有 loot 记录', date ?? '')}
+          hint={
+            <button className="btn-primary btn-sm mt-3" onClick={() => setModal('paste')}>
+              <ClipboardPaste className="h-4 w-4" />
+              {tr('贴箱子日志')}
+            </button>
+          }
+        />
+      )}
+
+      {view && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center gap-2">
+            {closed ? (
+              <span className="chip bg-ink-700 text-slate-300">
+                <Lock className="h-3 w-3" />
+                {tr('已截止 {0}', utc(view.day.closedAt))}
+              </span>
+            ) : (
+              <span className="chip bg-ink-700 text-slate-300">{tr('进行中')}</span>
+            )}
+            {view.day.notifiedAt && <span className="text-xs text-slate-500">{tr('上次催交 {0}', utc(view.day.notifiedAt))}</span>}
+            <div className="ml-auto flex flex-wrap gap-2">
+              <button className="btn-primary btn-sm" onClick={() => setModal('paste')}>
+                <ClipboardPaste className="h-4 w-4" />
+                {tr('贴箱子日志')}
+              </button>
+              <button className="btn-ghost btn-sm" onClick={() => setModal('rules')}>
+                <SlidersHorizontal className="h-4 w-4" />
+                {view.day.customRules ? tr('本日规则（已改）') : tr('本日规则')}
+              </button>
+              <button className="btn-ghost btn-sm" onClick={() => setModal('notify')} disabled={!view.players.some(p => p.status === 'missing' && p.memberId)}>
+                <Bell className="h-4 w-4" />
+                {tr('发送催交')}
+              </button>
+              <button className="btn-ghost btn-sm" onClick={() => setModal('close')}>
+                {closed ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+                {closed ? tr('重新打开') : tr('截止')}
+              </button>
+              {closed && (
+                <button className="btn-ghost btn-sm" onClick={() => setModal('deduct')} disabled={!view.players.some(p => p.status === 'missing' && p.memberId)}>
+                  <Coins className="h-4 w-4" />
+                  {tr('扣 BA币')}
+                </button>
+              )}
+              <a className="btn-ghost btn-sm" href={`/api/admin/loot/days/${view.day.date}/export`}>
+                <Download className="h-4 w-4" />
+                CSV
+              </a>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+            <Stat label={tr('我们公会的拾取')} value={view.stats.pickupRows} hint={tr('其中 {0} 条是重复记录', view.stats.duplicates)} />
+            <Stat label={tr('要交')} value={view.stats.dueCount} hint={tr('件')} />
+            <Stat label={tr('未交')} value={view.stats.missingCount} hint={tr('件')} />
+            <Stat label={tr('未交估值')} value={silverShort(view.stats.missingValue)} />
+            <Stat label={tr('箱子日志')} value={view.stats.depositRows} hint={tr('{0} 条不在时间范围内', view.stats.outOfWindow)} />
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs text-slate-400">
+            <span>{tr('规则排除：')}</span>
+            {(Object.keys(REASON_LABELS) as ExcludeReason[])
+              .filter(r => view.stats.excludedByReason[r].quantity > 0)
+              .map(r => (
+                <span key={r} className="chip bg-ink-700 text-slate-300">
+                  {REASON_LABELS[r]} {view.stats.excludedByReason[r].quantity} · {silverShort(view.stats.excludedByReason[r].value)}
+                </span>
+              ))}
+          </div>
+
+          {view.players.length === 0 ? (
+            <Empty title={view.uploads.length ? tr('没有要交的 loot') : tr('还没有人上传拾取日志')} />
+          ) : (
+            <div className="grid gap-4 lg:grid-cols-[minmax(280px,380px)_1fr]">
+              <div className="card overflow-hidden">
+                <div className="flex gap-2 border-b border-white/[0.07] p-3">
+                  <button className={clsx('seg', filter === 'missing' && 'seg-on')} onClick={() => setFilter('missing')}>
+                    {tr('未交 / 申诉')}
+                  </button>
+                  <button className={clsx('seg', filter === 'all' && 'seg-on')} onClick={() => setFilter('all')}>
+                    {tr('全部 {0}', view.players.length)}
+                  </button>
+                </div>
+                <div className="max-h-[70vh] divide-y divide-white/[0.06] overflow-y-auto">
+                  {players.length === 0 && <div className="p-4 text-sm text-slate-400">{tr('都交齐了')}</div>}
+                  {players.map(p => (
+                    <button
+                      key={p.key}
+                      type="button"
+                      onClick={() => {
+                        setSelected(p.key);
+                        // 手机上明细在列表下面：点了直接滚过去
+                        if (window.innerWidth < 1024) setTimeout(() => document.getElementById('loot-detail')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+                      }}
+                      className={clsx('flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.04]', selected === p.key && 'bg-white/[0.06]')}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-medium text-slate-100">{p.name}</span>
+                          {p.disputeNote && <span className="chip bg-[#d6a85a]/15 text-[#d6a85a]">{tr('申诉')}</span>}
+                          {p.memberDoneAt && p.status === 'missing' && <span className="chip bg-ink-700 text-slate-300">{tr('说已交')}</span>}
+                        </div>
+                        <div className="truncate text-xs text-slate-500">
+                          {p.memberName ?? tr('未绑定')} · {p.guild}
+                          {p.notifyCount > 0 && ` · ${tr('催过 {0} 次', p.notifyCount)}`}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <LootStatus status={p.status} />
+                        {p.missingCount > 0 && (
+                          <div className="mt-1 text-xs text-slate-300">
+                            {p.missingCount} · {silverShort(p.missingValue)}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div id="loot-detail" className="card scroll-mt-20 p-4">
+                {!current ? (
+                  <div className="py-10 text-center text-sm text-slate-400">{tr('点左边的人看明细')}</div>
+                ) : (
+                  <PlayerDetail
+                    player={current}
+                    label={label}
+                    closed={closed}
+                    busy={busy}
+                    onWaiveItem={(itemId, on) => act(() => post(`/admin/loot/days/${view.day.date}/waive`, { player: current.name, itemId, on }))}
+                    onWaiveAll={() => setModal('waive')}
+                    onUnwaiveAll={() => act(() => post(`/admin/loot/days/${view.day.date}/waive`, { player: current.name, on: false }), tr('已取消豁免'))}
+                    onNotify={() => act(() => post(`/admin/loot/days/${view.day.date}/notify`, { players: [current.name] }), tr('已发送'))}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          <DaySources view={view} label={label} busy={busy} act={act} />
+        </div>
+      )}
+
+      {modal === 'paste' && date && <PasteModal date={date} onClose={() => setModal(null)} onDone={refresh} />}
+      {modal === 'rules' && view && <DayRulesModal view={view} onClose={() => setModal(null)} act={act} />}
+      {modal === 'settings' && <SettingsModal onClose={() => setModal(null)} onSaved={refresh} />}
+      {modal === 'deduct' && view && <DeductModal view={view} onClose={() => setModal(null)} act={act} />}
+      {modal === 'waive' && view && current && (
+        <WaiveModal player={current.name} onClose={() => setModal(null)} onSubmit={note => act(() => post(`/admin/loot/days/${view.day.date}/waive`, { player: current.name, on: true, note }), tr('已豁免'))} />
+      )}
+      <Confirm
+        open={modal === 'notify' && Boolean(view)}
+        title={tr('发送催交')}
+        body={
+          view
+            ? tr(
+                '给 {0} 个绑定了账号、还没交的人发私信（每人每天最多 3 次）。没绑定账号的 {1} 人发不了，需要自己联系。',
+                view.players.filter(p => p.status === 'missing' && p.memberId && p.notifyCount < 3).length,
+                view.players.filter(p => p.status === 'missing' && !p.memberId).length
+              )
+            : ''
+        }
+        confirmText={tr('发送')}
+        onClose={() => setModal(null)}
+        onConfirm={async () => {
+          await act(async () => {
+            const r = await post<{ sent: number }>(`/admin/loot/days/${view!.day.date}/notify`, {});
+            toast.ok(tr('已发给 {0} 人', r.sent));
+          });
+        }}
+      />
+      <Confirm
+        open={modal === 'close' && Boolean(view)}
+        title={closed ? tr('重新打开这一天？') : tr('截止这一天？')}
+        body={closed ? tr('重新打开后又可以上传拾取日志，之后的存入也会算进来。') : tr('截止后不能再上传拾取日志，截止之后的存入不算数（截止前的存入还可以补贴进来）。截止后才能扣 BA币。')}
+        confirmText={closed ? tr('重新打开') : tr('截止')}
+        onClose={() => setModal(null)}
+        onConfirm={() => act(() => post(`/admin/loot/days/${view!.day.date}/close`, { close: !closed }), closed ? tr('已重新打开') : tr('已截止')).then(() => undefined)}
+      />
+    </>
+  );
+}
+
+function PlayerDetail({
+  player,
+  label,
+  closed,
+  busy,
+  onWaiveItem,
+  onWaiveAll,
+  onUnwaiveAll,
+  onNotify,
+}: {
+  player: Player;
+  label: (id: string) => string;
+  closed: boolean;
+  busy: boolean;
+  onWaiveItem: (itemId: string, on: boolean) => void;
+  onWaiveAll: () => void;
+  onUnwaiveAll: () => void;
+  onNotify: () => void;
+}) {
+  const [showExcluded, setShowExcluded] = useState(false);
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-lg font-medium text-slate-100">{player.name}</span>
+        <LootStatus status={player.status} />
+        <span className="text-sm text-slate-400">{player.memberName ?? tr('未绑定网站账号')}</span>
+        <div className="ml-auto flex flex-wrap gap-2">
+          {player.status === 'missing' && player.memberId && player.notifyCount < 3 && (
+            <button className="btn-ghost btn-sm" disabled={busy} onClick={onNotify}>
+              <Bell className="h-4 w-4" />
+              {tr('催交')}
+            </button>
+          )}
+          {player.waivedAll ? (
+            <button className="btn-ghost btn-sm" disabled={busy} onClick={onUnwaiveAll}>
+              {tr('取消豁免')}
+            </button>
+          ) : (
+            player.missingCount > 0 && (
+              <button className="btn-ghost btn-sm" disabled={busy} onClick={onWaiveAll}>
+                {tr('豁免整个人')}
+              </button>
+            )
+          )}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-slate-300">
+        <span>{tr('要交 {0}', player.dueCount)}</span>
+        <span>{tr('已交 {0}', player.depositedCount)}</span>
+        <span className={player.missingCount ? 'text-[#e07a6e]' : ''}>{tr('未交 {0}（{1}）', player.missingCount, silver(player.missingValue))}</span>
+        {player.deducted > 0 && <span>{tr('已扣 {0} BA币', player.deducted.toLocaleString('en-US'))}</span>}
+        {player.deductTarget > player.deducted && player.deducted >= 0 && player.deductTarget > 0 && (
+          <span className="text-[#e07a6e]">{tr('欠扣 {0}', (player.deductTarget - player.deducted).toLocaleString('en-US'))}</span>
+        )}
+        {closed && player.status === 'missing' && <span className="text-slate-500">{tr('建议扣 {0}', player.suggestedDeduct.toLocaleString('en-US'))}</span>}
+      </div>
+      {player.waiveNote && <div className="text-xs text-slate-400">{tr('豁免原因：{0}', player.waiveNote)}</div>}
+      {player.disputeNote && <div className="rounded-lg bg-[#d6a85a]/10 p-2 text-sm text-slate-200">{tr('成员申诉：{0}', player.disputeNote)}</div>}
+      {player.overWithdrawn > 0 && <div className="text-xs text-[#e07a6e]">{tr('取出了 {0} 件自己没存过的东西', player.overWithdrawn)}</div>}
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-slate-500">
+              <th className="py-2 pr-2 font-normal">{tr('物品')}</th>
+              <th className="whitespace-nowrap px-2 py-2 text-right font-normal">{tr('应交')}</th>
+              <th className="whitespace-nowrap px-2 py-2 text-right font-normal">{tr('已交')}</th>
+              <th className="whitespace-nowrap px-2 py-2 text-right font-normal">{tr('未交')}</th>
+              <th className="whitespace-nowrap px-2 py-2 text-right font-normal">{tr('未交估值')}</th>
+              <th className="py-2 pl-2 font-normal" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/[0.05]">
+            {player.items.map(i => (
+              <tr key={i.itemId} className={clsx(i.waived && 'opacity-50')}>
+                <td className="py-1.5 pr-2">
+                  <div className="flex items-center gap-2">
+                    <ItemIcon itemId={i.itemId} size={32} title={i.itemId} />
+                    <span className="truncate text-slate-200" title={i.itemId}>{label(i.itemId)}</span>
+                  </div>
+                </td>
+                <td className="px-2 text-right font-mono">{i.due}</td>
+                <td className="px-2 text-right font-mono">{i.deposited}</td>
+                <td className={clsx('px-2 text-right font-mono', i.missing > 0 && 'text-[#e07a6e]')}>{i.missing}</td>
+                <td className="px-2 text-right font-mono text-slate-300">{i.missingValue ? silverShort(i.missingValue) : '—'}</td>
+                <td className="whitespace-nowrap pl-2 text-right">
+                  {(i.missing > 0 || i.waived) && !player.waivedAll && (
+                    <button className="text-xs text-slate-400 hover:text-slate-100" disabled={busy} onClick={() => onWaiveItem(i.itemId, !i.waived)}>
+                      {i.waived ? tr('取消豁免') : tr('豁免')}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {player.extra.length > 0 && (
+        <div>
+          <div className="label">{tr('记录外存入（拾取日志里没记到，只作参考）')}</div>
+          <div className="flex flex-wrap gap-2">
+            {player.extra.map(e => (
+              <span key={e.itemId} className="chip bg-ink-700 text-slate-300" title={e.itemId}>
+                {label(e.itemId)} ×{e.quantity}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      {player.excluded.length > 0 && (
+        <div>
+          <button className="text-xs text-slate-400 hover:text-slate-100" onClick={() => setShowExcluded(v => !v)}>
+            {showExcluded ? tr('收起被规则排除的') : tr('被规则排除的 {0} 种', player.excluded.length)}
+          </button>
+          {showExcluded && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {player.excluded.map(e => (
+                <span key={`${e.itemId}|${e.reason}`} className="chip bg-ink-700 text-slate-400" title={e.itemId}>
+                  {label(e.itemId)} ×{e.quantity} · {REASON_LABELS[e.reason]}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DaySources({ view, label, busy, act }: { view: DayView; label: (id: string) => string; busy: boolean; act: (fn: () => Promise<unknown>, ok?: string) => Promise<boolean> }) {
+  const [alias, setAlias] = useState<Record<string, string>>({});
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <div className="card p-4">
+        <div className="label">{tr('拾取日志（{0} 份）', view.uploads.length)}</div>
+        {view.uploads.length === 0 && <div className="text-sm text-slate-500">{tr('还没有')}</div>}
+        <div className="divide-y divide-white/[0.05]">
+          {view.uploads.map(u => (
+            <div key={u.id} className="flex items-center gap-2 py-2 text-sm">
+              <span className="min-w-0 flex-1 truncate text-slate-200" title={u.fileName}>{u.fileName}</span>
+              <span className="text-xs text-slate-400">{u.uploader}</span>
+              <span className="text-xs text-slate-500">{tr('{0} 行', u.keptRows)}</span>
+              <button className="text-slate-500 hover:text-[#e07a6e]" disabled={busy} aria-label={tr('删除')} onClick={() => window.confirm(tr('删除这份上传？')) && act(() => del(`/admin/loot/uploads/${u.id}`), tr('已删除'))}>
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+        <div className="label mt-4">{tr('箱子日志（{0} 次）', view.pastes.length)}</div>
+        {view.pastes.length === 0 && <div className="text-sm text-slate-500">{tr('还没有')}</div>}
+        <div className="divide-y divide-white/[0.05]">
+          {view.pastes.map(p => (
+            <div key={p.id} className="flex items-center gap-2 py-2 text-sm">
+              <span className="flex-1 text-slate-200">{utc(p.createdAt)}</span>
+              <span className="text-xs text-slate-400">{p.by}</span>
+              <span className="text-xs text-slate-500">{tr('{0} 行', p.rows)}</span>
+              <button className="text-slate-500 hover:text-[#e07a6e]" disabled={busy} aria-label={tr('删除')} onClick={() => window.confirm(tr('删除这次粘贴？')) && act(() => del(`/admin/loot/pastes/${p.id}`), tr('已删除'))}>
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="card space-y-4 p-4">
+        <div>
+          <div className="label">{tr('管理取出（不参与对账）')}</div>
+          {view.staffWithdrawals.length === 0 ? (
+            <div className="text-sm text-slate-500">{tr('没有')}</div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {view.staffWithdrawals.map((w, i) => (
+                <span key={i} className="chip bg-ink-700 text-slate-300" title={utc(w.at)}>
+                  {w.player}: {w.itemId ? label(w.itemId) : w.rawName} ×{-w.amount}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+        {view.unrecognized.length > 0 && (
+          <div>
+            <div className="label">{tr('没认出来的物品名（填物品 ID 后会记住）')}</div>
+            <div className="space-y-2">
+              {view.unrecognized.map(u => (
+                <div key={u.rawName} className="flex items-center gap-2 text-sm">
+                  <span className="min-w-0 flex-1 truncate text-slate-200">
+                    {u.rawName} <span className="text-slate-500">×{u.count}</span>
+                  </span>
+                  <input className="input w-48 font-mono text-xs" placeholder="T5_MOUNT_..." value={alias[u.rawName] ?? ''} onChange={e => setAlias(a => ({ ...a, [u.rawName]: e.target.value }))} />
+                  <button className="btn-ghost btn-sm" disabled={busy || !alias[u.rawName]?.trim()} onClick={() => act(() => put('/admin/loot/alias', { name: u.rawName, itemId: alias[u.rawName] }), tr('已保存'))}>
+                    {tr('保存')}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {view.depositOnly.length > 0 && (
+          <div>
+            <div className="label">{tr('有存入但没有拾取记录的人（只作参考）')}</div>
+            <div className="flex flex-wrap gap-2">
+              {view.depositOnly.map(d => (
+                <span key={d.player} className="chip bg-ink-700 text-slate-300">
+                  {d.player} ×{d.quantity}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PasteModal({ date, onClose, onDone }: { date: string; onClose: () => void; onDone: () => Promise<void> }) {
+  const toast = useToast();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal
+      open
+      wide
+      onClose={onClose}
+      title={tr('贴箱子日志（{0}）', date)}
+      footer={
+        <>
+          <button className="btn-ghost" onClick={onClose}>{tr('取消')}</button>
+          <button
+            className="btn-primary"
+            disabled={busy || !text.trim()}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const r = await post<{ rows: number; skipped: number }>(`/admin/loot/days/${date}/chest`, { text });
+                toast.ok(r.skipped ? tr('读到 {0} 行，{1} 行没看懂', r.rows, r.skipped) : tr('读到 {0} 行', r.rows));
+                await onDone();
+                onClose();
+              } catch (e) {
+                toast.error(e);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy && <Spinner className="h-4 w-4" />}
+            {tr('提交')}
+          </button>
+        </>
+      }
+    >
+      <p className="mb-2 text-sm text-slate-400">{tr('在游戏里打开公会箱子的「日志」页，复制后粘贴到这里。可以一次贴多页，也可以分几次贴；重复的行不会算两次。管理拿东西之前最好先贴一次。')}</p>
+      <textarea className="input min-h-[280px] font-mono text-xs" value={text} onChange={e => setText(e.target.value)} placeholder={'"日期"\t"玩家"\t"物品"\t"附魔"\t"品质"\t"数量"'} />
+    </Modal>
+  );
+}
+
+function DayRulesModal({ view, onClose, act }: { view: DayView; onClose: () => void; act: (fn: () => Promise<unknown>, ok?: string) => Promise<boolean> }) {
+  const [rules, setRules] = useState<LootRules>(view.rules);
+  return (
+    <Modal
+      open
+      wide
+      onClose={onClose}
+      title={tr('本日规则（{0}）', view.day.date)}
+      footer={
+        <>
+          {view.day.customRules && (
+            <button className="btn-ghost mr-auto" onClick={async () => (await act(() => put(`/admin/loot/days/${view.day.date}/rules`, { rules: null }), tr('已恢复默认规则'))) && onClose()}>
+              {tr('恢复默认规则')}
+            </button>
+          )}
+          <button className="btn-ghost" onClick={onClose}>{tr('取消')}</button>
+          <button className="btn-primary" onClick={async () => (await act(() => put(`/admin/loot/days/${view.day.date}/rules`, { rules }), tr('已保存'))) && onClose()}>
+            {tr('保存')}
+          </button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-slate-400">{tr('只改这一天。默认规则在「设置」里改。')}</p>
+      <LootRulesEditor value={rules} onChange={setRules} />
+    </Modal>
+  );
+}
+
+function SettingsModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => Promise<void> }) {
+  const toast = useToast();
+  const { data, error } = useApi<LootSettings>('/admin/loot/settings');
+  const [form, setForm] = useState<{ guilds: string; staffNames: string; uploaderGroup: string; coinRate: string; blocksRegear: boolean; rules: LootRules } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (data && !form)
+      setForm({ guilds: data.guilds.join('\n'), staffNames: data.staffNames.join('\n'), uploaderGroup: data.uploaderGroup, coinRate: String(data.coinRate), blocksRegear: data.blocksRegear, rules: data.rules });
+  }, [data, form]);
+  return (
+    <Modal
+      open
+      wide
+      onClose={onClose}
+      title={tr('查 loot 设置')}
+      footer={
+        <>
+          <button className="btn-ghost" onClick={onClose}>{tr('取消')}</button>
+          <button
+            className="btn-primary"
+            disabled={busy || !form}
+            onClick={async () => {
+              if (!form) return;
+              setBusy(true);
+              try {
+                await put('/admin/loot/settings', {
+                  guilds: lines(form.guilds),
+                  staffNames: lines(form.staffNames),
+                  uploaderGroup: form.uploaderGroup,
+                  coinRate: Number(form.coinRate),
+                  blocksRegear: form.blocksRegear,
+                  rules: form.rules,
+                });
+                toast.ok(tr('已保存'));
+                await onSaved();
+                onClose();
+              } catch (e) {
+                toast.error(e);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {tr('保存')}
+          </button>
+        </>
+      }
+    >
+      {error && <ErrorBox error={error} />}
+      {!form && !error && <Loading />}
+      {form && data && (
+        <div className="space-y-5">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className="label">{tr('管理取出名单（角色名，一行一个）')}</span>
+              <textarea className="input min-h-[110px] font-mono text-xs" value={form.staffNames} onChange={e => setForm({ ...form, staffNames: e.target.value })} />
+              <span className="mt-1 block text-xs text-slate-500">{tr('这些人从箱子里取出的记录不参与对账')}</span>
+            </label>
+            <label className="block">
+              <span className="label">{tr('算我们公会的公会名（一行一个）')}</span>
+              <textarea className="input min-h-[110px] font-mono text-xs" value={form.guilds} placeholder={data.defaultGuilds.join('\n')} onChange={e => setForm({ ...form, guilds: e.target.value })} />
+              <span className="mt-1 block text-xs text-slate-500">{tr('空着 = 用系统设置里的自家公会：{0}', data.defaultGuilds.join(' / '))}</span>
+            </label>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <label className="block">
+              <span className="label">{tr('谁能上传（BS 分组）')}</span>
+              <input className="input" list="loot-bs-groups" value={form.uploaderGroup} onChange={e => setForm({ ...form, uploaderGroup: e.target.value })} />
+              <datalist id="loot-bs-groups">
+                {data.bsGroupNames.map(n => (
+                  <option key={n} value={n} />
+                ))}
+              </datalist>
+              <span className="mt-1 block text-xs text-slate-500">{data.bsGroupNames.includes(form.uploaderGroup) ? tr('管理员和 Regear 权限总是能传') : tr('系统设置的 BS 分组里还没有这个名字')}</span>
+            </label>
+            <label className="block">
+              <span className="label">{tr('扣币比例（估值 1 银 = ? BA币）')}</span>
+              <input className="input" type="number" min={0} step={0.1} value={form.coinRate} onChange={e => setForm({ ...form, coinRate: e.target.value })} />
+            </label>
+            <label className="flex items-center gap-2 pt-6 text-sm text-slate-200">
+              <input type="checkbox" checked={form.blocksRegear} onChange={e => setForm({ ...form, blocksRegear: e.target.checked })} />
+              {tr('已截止还有没交的 loot → 不能提交补装')}
+            </label>
+          </div>
+          <div>
+            <div className="mb-2 text-sm font-medium text-slate-200">{tr('默认排除规则')}</div>
+            <LootRulesEditor value={form.rules} onChange={rules => setForm({ ...form, rules })} />
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function DeductModal({ view, onClose, act }: { view: DayView; onClose: () => void; act: (fn: () => Promise<unknown>, ok?: string) => Promise<boolean> }) {
+  const toast = useToast();
+  const candidates = view.players.filter(p => p.status === 'missing' && p.memberId);
+  const [rows, setRows] = useState(() =>
+    Object.fromEntries(candidates.map(p => [p.key, { on: false, amount: String(p.deductTarget > p.deducted ? p.deductTarget : p.suggestedDeduct) }]))
+  );
+  const chosen = candidates.filter(p => rows[p.key]?.on);
+  const valid = chosen.every(p => /^\d+$/.test(rows[p.key].amount.trim()));
+  return (
+    <Modal
+      open
+      wide
+      onClose={onClose}
+      title={tr('按估值扣 BA币（{0}）', view.day.date)}
+      footer={
+        <>
+          <button className="btn-ghost" onClick={onClose}>{tr('取消')}</button>
+          <button
+            className="btn-danger"
+            disabled={!chosen.length || !valid}
+            onClick={async () => {
+              const ok = await act(async () => {
+                const r = await post<{ results: Array<{ player: string; taken: number; owed: number }> }>(`/admin/loot/days/${view.day.date}/deduct`, {
+                  entries: chosen.map(p => ({ player: p.name, amount: Number(rows[p.key].amount) })),
+                });
+                const owed = r.results.filter(x => x.owed > 0);
+                toast.ok(owed.length ? tr('已扣 {0} 人，{1} 人余额不够，记为欠扣', r.results.length, owed.length) : tr('已扣 {0} 人', r.results.length));
+              });
+              if (ok) onClose();
+            }}
+          >
+            {tr('扣 {0} 人', chosen.length)}
+          </button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-slate-400">{tr('默认 = 未交估值 × {0}，可以改成任意数。余额不够时扣到 0，剩下的记为欠扣，之后可以再扣一次。扣的币能在 BA币钱包里冲正。', view.coinRate)}</p>
+      <div className="divide-y divide-white/[0.05]">
+        {candidates.map(p => (
+          <label key={p.key} className="flex items-center gap-3 py-2 text-sm">
+            <input type="checkbox" checked={rows[p.key].on} onChange={e => setRows(r => ({ ...r, [p.key]: { ...r[p.key], on: e.target.checked } }))} />
+            <span className="min-w-0 flex-1 truncate text-slate-100">
+              {p.name} <span className="text-slate-500">{p.memberName}</span>
+            </span>
+            <span className="text-xs text-slate-400">{tr('未交 {0}（{1}）', p.missingCount, silverShort(p.missingValue))}</span>
+            {p.deducted > 0 && <span className="text-xs text-slate-400">{tr('已扣 {0}', p.deducted.toLocaleString('en-US'))}</span>}
+            <input
+              className="input w-36 text-right font-mono"
+              inputMode="numeric"
+              value={rows[p.key].amount}
+              onChange={e => setRows(r => ({ ...r, [p.key]: { on: true, amount: e.target.value.replace(/[^\d]/g, '') } }))}
+              aria-label={tr('扣多少 BA币')}
+            />
+          </label>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+function WaiveModal({ player, onClose, onSubmit }: { player: string; onClose: () => void; onSubmit: (note: string) => Promise<boolean> }) {
+  const [note, setNote] = useState('');
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={tr('豁免 {0}', player)}
+      footer={
+        <>
+          <button className="btn-ghost" onClick={onClose}>{tr('取消')}</button>
+          <button className="btn-primary" onClick={async () => (await onSubmit(note)) && onClose()}>
+            {tr('豁免')}
+          </button>
+        </>
+      }
+    >
+      <textarea className="input min-h-[90px]" value={note} maxLength={200} onChange={e => setNote(e.target.value)} placeholder={tr('原因（会留痕），比如：给了队友 / 捡回自己的装备')} />
+    </Modal>
+  );
+}

@@ -14,6 +14,7 @@ import { awakenedAllowed, capItemLevel, isAwakenedWeapon, overRule, slotLimit, t
 import { getRuleSets, ruleSetForClaim, ruleSetForMember } from './regearRules';
 import { currentLang } from '../lib/lang';
 import { walletSerial } from '../lib/serial';
+import { assertLootClear } from './loot';
 
 export const CLAIM_MODES = ['items', 'points'] as const;
 export type ClaimMode = (typeof CLAIM_MODES)[number];
@@ -406,6 +407,7 @@ export async function createDeathClaim(member: Member, input: { eventId: number;
   const role = assertRole(input.role, settings);
   const note = cleanNote(input.note);
   const { death, character } = await ownDeath(member, input.eventId);
+  await assertLootClear(member.id);
 
   if (!character.inGuild) throw forbidden(`「${character.name}」已离会，不能再申请新补装`);
 
@@ -511,6 +513,7 @@ export async function createOcbClaim(
   const role = assertRole(input.role, settings);
   const note = cleanNote(input.note);
   if (!input.videoPath) throw badRequest('请上传录像');
+  await assertLootClear(member.id);
 
   const characterId = String(input.characterId ?? '');
   const character = await prisma.character.findUnique({ where: { id: characterId } });

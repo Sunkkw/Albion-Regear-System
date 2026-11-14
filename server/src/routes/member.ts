@@ -33,6 +33,7 @@ import { addSelfSlot, bsEvents, bsGroupByCode, ctaBus, resolveCode, getBoard, jo
 
 import { getRuleSets } from '../services/regearRules';
 import { ruleSetForTags } from '../lib/regearLevel';
+import { canUploadLoot, deleteLootUpload, disputeLoot, markLootDone, myLoot, myLootUploads, uploadLootLog } from '../services/loot';
 
 const router = Router();
 router.use(requireMember);
@@ -66,6 +67,10 @@ router.get(
         roleNamesZh: settings.roleNamesZh,
         bsGroupNames: [...new Set((settings.bsGroups ?? []).map(g => g.name))],
         seasons: settings.seasons ?? [],
+      },
+      loot: {
+        canUpload: await canUploadLoot(member, settings),
+        hasDues: (await prisma.lootDue.count({ where: { memberId: member.id, OR: [{ missingCount: { gt: 0 } }, { deductTarget: { gt: 0 } }] } })) > 0,
       },
     };
   })
@@ -669,5 +674,14 @@ router.get(
     return searchCatalog(String(req.query.q ?? ''), typeof req.query.slot === 'string' && req.query.slot ? req.query.slot : undefined, limit, Number.isInteger(tier) && tier >= 1 && tier <= 8 ? tier : undefined, kind);
   })
 );
+
+/* ------------------------------ 查 loot ------------------------------ */
+
+router.get('/loot/uploads', route(async req => ({ canUpload: await canUploadLoot(req.member!), uploads: await myLootUploads(req.member!) })));
+router.post('/loot/uploads', route(req => uploadLootLog(req.member!, req.body ?? {})));
+router.delete('/loot/uploads/:id', route(req => deleteLootUpload(req.member!, req.params.id)));
+router.get('/loot/mine', route(req => myLoot(req.member!)));
+router.post('/loot/mine/:id/done', route(req => markLootDone(req.member!, req.params.id)));
+router.post('/loot/mine/:id/dispute', route(req => disputeLoot(req.member!, req.params.id, req.body?.note)));
 
 export default router;

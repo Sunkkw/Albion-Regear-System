@@ -43,6 +43,8 @@ import {
   Users,
   CalendarRange,
   LayoutDashboard,
+  PackageSearch,
+  FileUp,
 } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, post, put, useApi } from '@/lib/api';
@@ -72,7 +74,7 @@ type NavItem = { href: string; label: string; icon: React.ComponentType<{ classN
 type Permission = 'admin' | 'regear' | 'attendance' | 'mealDispatch' | 'mealPack';
 
 /** 管理页需要哪种权限（和后端 permissionForAdminPath 一致） */
-const REGEAR_PAGES = ['/admin/meal-onsite', '/admin/meal-tickets', '/admin/review', '/admin/cutoffs', '/admin/points', '/admin/members', '/admin/death-points', '/admin/lockers'];
+const REGEAR_PAGES = ['/admin/meal-onsite', '/admin/meal-tickets', '/admin/review', '/admin/cutoffs', '/admin/points', '/admin/members', '/admin/death-points', '/admin/lockers', '/admin/loot'];
 const ATTENDANCE_PAGES = ['/admin/attendance-groups', '/admin/attendance-claims', '/admin/attendance', '/admin/scores', '/admin/stats', '/admin/cta'];
 /** 有其中任意一种权限就能进 */
 const SHARED_PAGES: Record<string, Permission[]> = { '/admin/meal-deliver': ['regear', 'mealDispatch', 'mealPack'] };
@@ -215,6 +217,8 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
     { href: '/attendance', label: tr('我的出勤'), icon: CalendarCheck },
     { href: '/cta', label: tr('CTA 报名'), icon: Users },
     { href: '/meal-tickets', label: tr('饭票申请'), icon: Utensils },
+    ...(me.loot?.hasDues ? [{ href: '/loot', label: tr('我的 loot'), icon: PackageSearch }] : []),
+    ...(me.loot?.canUpload ? [{ href: '/loot-upload', label: tr('上传 loot 日志'), icon: FileUp }] : []),
     ...(me.settings.auctionsEnabled || me.member.isAdmin ? [{ href: '/auctions', label: tr('拍卖'), icon: Gavel }] : []),
     ...(me.attendanceCharacterIds.length
       ? [
@@ -245,6 +249,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
         { href: '/admin/death-points', label: tr('死亡补装BA币'), icon: BarChart3 },
         { href: '/admin/members', label: tr('成员 · 箱子 · 标签'), icon: Boxes },
         { href: '/admin/lockers', label: tr('箱子管理'), icon: Warehouse },
+        { href: '/admin/loot', label: tr('查 loot'), icon: PackageSearch },
       ],
     },
     {

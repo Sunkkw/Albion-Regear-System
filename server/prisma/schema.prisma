@@ -230,6 +230,7 @@ model PointsLedger {
   reversalOf   String? // 冲正：被冲掉的那条流水 ID（一条只能冲一次）
   mealTicketId String? // 饭票申请批准时扣的那条
   auctionId    String? // 拍卖成交：买家扣 / 卖家入账（kind=auction）
+  lootDueId    String? // 查 loot 扣币（kind=loot；冲正那条也带上）
   note         String?
   evidencePath String? // 兑现 / 手动加减的截图留档（相对 uploads 目录，可选）
   createdBy    String?
@@ -239,6 +240,7 @@ model PointsLedger {
   @@index([memberId, createdAt])
   @@index([createdAt])
   @@index([reversalOf])
+  @@index([lootDueId])
 }
 
 // 饭票申请：成员用 BA币 换东西。成员发截图 + 写要什么、要多少；管理员批准时填金额，从钱包扣（写一条 redeem 流水）。
@@ -1021,4 +1023,120 @@ model AuctionBid {
 
   @@index([auctionId, amount])
   @@index([memberId])
+}
+
+// ============================== 查 loot ==============================
+// 一天一场：looter 传拾取日志（StatisticsAnalysis 导出的 CSV），管理员贴公会箱子日志，按人对账。
+// 对账结果不存（每次按原始行现算），LootDue 只存人工操作（豁免 / 申诉 / 催交 / 扣币）和最近一次算出来的未交摘要（给补装联动用）。
+
+model LootDay {
+  id         String           @id @default(cuid())
+  date       String           @unique // YYYY-MM-DD（UTC）
+  status     String           @default("open") // open | closed（手动截止）
+  closedAt   DateTime? // 截止时间：之后的存入不算
+  closedBy   String?
+  rulesJson  String? // 本日排除规则；空 = 用设置里的默认规则
+  notifiedAt DateTime? // 最近一次「发送催交」
+  createdAt  DateTime         @default(now())
+  uploads    LootUpload[]
+  pastes     LootChestPaste[]
+  dues       LootDue[]
+}
+
+// looter 上传的一份拾取日志
+model LootUpload {
+  id         String       @id @default(cuid())
+  dayId      String
+  uploaderId String
+  fileName   String
+  totalRows  Int // 文件里的行数
+  keptRows   Int // 我们公会的行数（存下来的）
+  createdAt  DateTime     @default(now())
+  day        LootDay      @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  pickups    LootPickup[]
+
+  @@index([dayId])
+}
+
+// 拾取（只存我们公会的；多份文件之间的重复在对账时去掉）
+model LootPickup {
+  id             String     @id @default(cuid())
+  dayId          String
+  uploadId       String
+  at             DateTime
+  looter         String
+  looterGuild    String
+  looterAlliance String
+  itemId         String // 含附魔：T6_HEAD_CLOTH_SET2@2
+  itemName       String // 日志里的名字（记录人的客户端语言；箱子日志反查 ID 用）
+  quantity       Int
+  fromName       String
+  fromGuild      String
+  fromAlliance   String
+  value          Int // 这一行的总估值（average_est_market_value）
+  upload         LootUpload @relation(fields: [uploadId], references: [id], onDelete: Cascade)
+
+  @@index([dayId])
+  @@index([uploadId])
+}
+
+// 管理员贴的一段箱子日志
+model LootChestPaste {
+  id        String        @id @default(cuid())
+  dayId     String
+  createdBy String
+  rows      Int
+  createdAt DateTime      @default(now())
+  day       LootDay       @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  deposits  LootDeposit[]
+
+  @@index([dayId])
+}
+
+model LootDeposit {
+  id      String         @id @default(cuid())
+  dayId   String
+  pasteId String
+  at      DateTime
+  player  String
+  rawName String // 箱子日志里的物品显示名
+  enchant Int
+  quality Int
+  amount  Int // 正 = 存入，负 = 取出
+  paste   LootChestPaste @relation(fields: [pasteId], references: [id], onDelete: Cascade)
+
+  @@index([dayId])
+  @@index([pasteId])
+}
+
+// 每天每个玩家一条：人工操作 + 最近一次对账的摘要
+model LootDue {
+  id             String    @id @default(cuid())
+  dayId          String
+  player         String // 小写角色名
+  displayName    String // 日志里的原样
+  memberId       String?
+  missingCount   Int       @default(0)
+  missingValue   Int       @default(0)
+  waivedAll      Boolean   @default(false)
+  waivedItems    String? // JSON：豁免的 item_id 列表
+  waiveNote      String?
+  memberDoneAt   DateTime? // 成员点了「我已交」
+  disputeNote    String? // 成员申诉
+  disputedAt     DateTime?
+  notifyCount    Int       @default(0)
+  lastNotifiedAt DateTime?
+  deductTarget   Int       @default(0) // 要扣的 BA币（可以手动改）；已扣 = 流水里 lootDueId 的合计
+  updatedAt      DateTime  @updatedAt
+  day            LootDay   @relation(fields: [dayId], references: [id], onDelete: Cascade)
+
+  @@unique([dayId, player])
+  @@index([memberId])
+}
+
+// 箱子日志物品名 → item_id（不含附魔）：管理员手动指定的
+model LootNameAlias {
+  name      String   @id
+  itemId    String
+  createdAt DateTime @default(now())
 }
