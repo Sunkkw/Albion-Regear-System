@@ -128,6 +128,26 @@ test('去重：时钟差几分钟、以及和最大那份文件不重叠的另�
   assert.equal(kept.length, 10 + 1 + 8);
 });
 
+test('对账：去重后留下的那条没估值，用别的文件里的估值判断是否够价', () => {
+  const base = { looter: 'X', looterGuild: 'Boar Army', looterAlliance: 'WSND', itemId: 'T5_SHOES_PLATE_SET1', itemName: '靴', quantity: 1, fromName: 'e', fromGuild: 'Enemy', fromAlliance: '' };
+  const result = reconcileLoot({
+    pickups: [
+      { ...base, at: new Date(1000), value: 0, uploadId: 'a' },
+      { ...base, at: new Date(1500), value: 4113, uploadId: 'b' },
+    ],
+    deposits: [],
+    rules: DEFAULT_LOOT_RULES,
+    ourGuilds: GUILDS,
+    staff: new Set(),
+    exempt: new Set(),
+    closedAt: null,
+    waived: new Map(),
+  });
+  const x = result.players.find(p => p.name === 'X')!;
+  assert.equal(x.dueCount, 0);
+  assert.equal(x.excluded[0]?.reason, 'value');
+});
+
 test('箱子日志贴两次不重复计算（取出现次数的最大值）', () => {
   const rows = parseChestLog(chest).rows;
   const merged = mergeChestPastes([...rows.map(r => ({ ...r, pasteId: 'p1' })), ...rows.slice(0, 3).map(r => ({ ...r, pasteId: 'p2' }))]);

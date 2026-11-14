@@ -440,9 +440,9 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
   const { kept, duplicates } = dedupePickups(pickupsAll);
   const ourAlliances = new Set(kept.map(p => p.looterAlliance.toLowerCase()).filter(Boolean));
 
-  // 单价：同一件物品在这一天里的平均（有估值的行）
+  // 单价：同一件物品在这一天里的平均（有估值的行；用去重前的，重复记录里可能只有一份带估值）
   const dayUnit = new Map<string, { value: number; qty: number }>();
-  for (const p of kept) {
+  for (const p of pickupsAll) {
     if (p.value <= 0) continue;
     const u = dayUnit.get(p.itemId) ?? { value: 0, qty: 0 };
     u.value += p.value;
