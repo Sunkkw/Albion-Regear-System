@@ -39,6 +39,7 @@ import {
   Warehouse,
   X,
   MessageSquareText,
+  Vote,
   ListChecks,
   Users,
   CalendarRange,
@@ -229,6 +230,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
       : []),
     { href: '/battles', label: tr('战报'), icon: Flame },
     { href: '/builds', label: tr('配装'), icon: Swords },
+    { href: '/polls', label: tr('投票'), icon: Vote },
     { href: '/feedback', label: tr('需求反馈'), icon: MessageSquareText },
     { href: '/me', label: tr('账号与角色'), icon: UserRound },
   ];

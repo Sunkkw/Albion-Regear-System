@@ -1150,3 +1150,30 @@ model LootNameAlias {
   itemId    String
   createdAt DateTime @default(now())
 }
+
+// 投票：最简单的 A / B 二选一，管理员发起，成员在网站上投，名单公开
+model Poll {
+  id        String     @id @default(cuid())
+  title     String
+  optionA   String
+  optionB   String
+  status    String     @default("open") // open | closed
+  createdBy String
+  createdAt DateTime   @default(now())
+  closedAt  DateTime?
+  votes     PollVote[]
+
+  @@index([status, createdAt])
+}
+
+model PollVote {
+  id         String   @id @default(cuid())
+  pollId     String
+  memberId   String
+  memberName String // 投票时的游戏角色名快照
+  choice     String // a | b
+  votedAt    DateTime @default(now())
+  poll       Poll     @relation(fields: [pollId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, memberId])
+}

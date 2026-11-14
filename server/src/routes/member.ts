@@ -28,6 +28,7 @@ import { LANGS } from '../lib/lang';
 import { assignMealTicket, createMealTicket, estimateMealPrices, mealAssignees, myMealTickets, withdrawMealTicket } from '../services/mealTickets';
 import { getMealMenu } from '../services/mealMenu';
 import { AUCTION_IMAGES_MAX, cancelAuction, confirmDelivered, confirmSilver, createAuction, getAuction, listAuctions, placeBid, voidSale, withdrawBid } from '../services/auctions';
+import { listPolls, vote } from '../services/polls';
 import { createFeedback, FEEDBACK_IMAGES_MAX, feedbackCategories, myFeedback } from '../services/feedback';
 import { addSelfSlot, bsEvents, bsGroupByCode, ctaBus, resolveCode, getBoard, joinSlot, weaponLibrary, joinTentative, leaveEvent, memberEvents, signupCharacters, type CtaChange } from '../services/cta';
 
@@ -525,6 +526,11 @@ router.post('/auctions/:id/silver', route(async req => (await confirmSilver(req.
 router.post('/auctions/:id/delivered', route(async req => (await confirmDelivered(req.member!, req.params.id), { ok: true })));
 /** 作废成交：管理员（服务里查权限） */
 router.post('/auctions/:id/void', route(async req => (await voidSale(req.member!, req.params.id, req.body?.reason), { ok: true })));
+
+/* ------------------------------ 投票 ------------------------------ */
+
+router.get('/polls', route(req => listPolls(req.member!.id)));
+router.post('/polls/:id/vote', route(async req => (await vote(req.member!, req.params.id, req.body?.choice), { ok: true })));
 
 /* ------------------------------ 需求反馈 ------------------------------ */
 

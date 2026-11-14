@@ -66,6 +66,7 @@ import { deleteBuild, saveBuild, templateMismatches } from '../services/builds';
 import { adjustSiphon, deleteSiphonAdjust, importSiphon, siphonPlayer, siphonSummary } from '../services/siphon';
 import { runJobNow, jobStatus } from '../jobs/scheduler';
 import { audit, listAuditLogs } from '../services/audit';
+import { closePoll, createPoll, deletePoll } from '../services/polls';
 import { cancelGiveaway, createGiveaway, drawGiveaway, giveawayEntries, lastGiveawayChannels, listGiveaways, rerollGiveaway, revokeGiveawayWinner } from '../services/giveaways';
 import { archiveTicket, listTickets, publishPanel, ticketTranscriptFile } from '../services/tickets';
 import { botStatus } from '../bot/events';
@@ -847,6 +848,9 @@ router.get('/bot/channels', route(req => botChannels(req.query.refresh === '1'))
 
 /* ============================== 抽奖 ============================== */
 
+router.post('/polls', route(req => createPoll(actorOf(req), req.body ?? {})));
+router.post('/polls/:id/close', route(async req => (await closePoll(actorOf(req), req.params.id), { ok: true })));
+router.delete('/polls/:id', route(async req => (await deletePoll(actorOf(req), req.params.id), { ok: true })));
 router.get('/giveaways', route(async req => ({ giveaways: await listGiveaways(q(req.query.status)) })));
 router.get('/giveaways-last-channels', route(() => lastGiveawayChannels()));
 router.post('/giveaways', route(async req => createGiveaway(actorOf(req), req.body ?? {})));
