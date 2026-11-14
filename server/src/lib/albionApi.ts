@@ -301,8 +301,11 @@ export async function fetchGuildMembers(region: AlbionRegion, guildId: string): 
  *
  * ⚠️ 注意：`/events?guildId=` 实测**只返回本公会的击杀**，不含死亡（2026-10-15 抽查 306 条全是击杀），
  * 所以死亡只能按角色拉 —— 这就是为什么要先绑定角色。
- * ⚠️ 不带参数的 URL 会被官方 CDN 缓存很久（2026-11-06 实测停在 4 天前），带上 limit 才拿得到新的。
+ * ⚠️ 官方 CDN 会把同一个 URL 的旧结果缓存很久：2026-11-06 实测不带参数的停在 4 天前；
+ * 2026-11-14 实测 `?limit=10` 也会：DengYu 一条 11-12 的野外死亡，两天里每轮都拿到停在 11-06 的旧列表，一直没进库。
+ * 所以每次都加一个不重复的 `_` 参数，让 CDN 认成新 URL、直接回源（实测这样请求不带 age / x-cached-since）。
  */
 export async function fetchPlayerDeaths(region: AlbionRegion, playerId: string): Promise<AlbionKillEvent[]> {
-  return (await getJson<AlbionKillEvent[]>(`${getApiBase(region)}/players/${encodeURIComponent(playerId)}/deaths?limit=10`, region)) ?? [];
+  const url = `${getApiBase(region)}/players/${encodeURIComponent(playerId)}/deaths?limit=10&_=${Date.now()}`;
+  return (await getJson<AlbionKillEvent[]>(url, region)) ?? [];
 }
