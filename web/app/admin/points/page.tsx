@@ -61,6 +61,7 @@ const KIND: Record<string, { label: string; cls: string }> = {
   redeem: { label: tr('兑现'), cls: 'bg-amber-500/15 text-amber-300' },
   auction: { label: tr('拍卖'), cls: 'bg-violet-500/15 text-violet-300' },
   loot: { label: tr('查 loot 扣币'), cls: 'bg-rose-500/15 text-rose-300' },
+  giveaway: { label: tr('抽奖'), cls: 'bg-amber-500/15 text-amber-300' },
   reversal: { label: tr('冲正'), cls: 'bg-rose-500/15 text-rose-300' },
 };
 

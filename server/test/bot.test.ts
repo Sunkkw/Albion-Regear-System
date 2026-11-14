@@ -269,6 +269,45 @@ test('抽奖：两个平台发卡片，同一个人在 DC 和 KOOK 各点一次�
   await refreshCards(id);
 });
 
+test('抽 BA币：只有网站账号能参与，开奖自动入账，可单独撤回（原数 / 双倍扣回，可扣成负数）', async () => {
+  const { default: prisma } = await import('../src/db');
+  const { createGiveaway, joinGiveaway, drawGiveaway, listGiveaways, revokeGiveawayWinner } = await import('../src/services/giveaways');
+  const admin = { id: 'admin', name: 'Admin' };
+  const a = await prisma.member.create({ data: { displayName: 'CoinA', discordId: '700000000000000201' } });
+  const b = await prisma.member.create({ data: { displayName: 'CoinB', kookId: '2201' } });
+  await prisma.pointsLedger.create({ data: { memberId: b.id, delta: 50, kind: 'manual', note: 'seed' } });
+
+  await assert.rejects(createGiveaway(admin, { prize: '', coinAmount: 0, winnerCount: 1, durationMinutes: 10, discordChannelId: '500000000000000001' }), /每人 BA币/);
+  const { id } = await createGiveaway(admin, { prize: '', coinAmount: 1000, winnerCount: 2, durationMinutes: 60, discordChannelId: '500000000000000001', kookChannelId: '2002' });
+  const value = `gw:join:${id}`;
+  assert.match(await joinGiveaway({ platform: 'discord', userId: '700000000000000299', userName: 'stranger', value }), /需要先登录补装网站/);
+  assert.match(await joinGiveaway({ platform: 'discord', userId: '700000000000000201', userName: 'a', value }), /参与成功/);
+  assert.match(await joinGiveaway({ platform: 'kook', userId: '2201', userName: 'b', value }), /参与成功/);
+
+  await drawGiveaway(id, admin);
+  const sum = async (memberId: string) => (await prisma.pointsLedger.aggregate({ where: { memberId }, _sum: { delta: true } }))._sum.delta ?? 0;
+  assert.equal(await sum(a.id), 1000);
+  assert.equal(await sum(b.id), 1050);
+
+  const g = (await listGiveaways()).find(x => x.id === id)!;
+  assert.equal(g.prize, '1,000 BA币');
+  assert.equal(g.coinAmount, 1000);
+  const wa = g.winners.find(w => w.name === 'a')!;
+  const wb = g.winners.find(w => w.name === 'b')!;
+  assert.ok(wa.credited && wb.credited);
+
+  await assert.rejects(revokeGiveawayWinner(admin, id, wa.id, { multiplier: 3 }), /倍数/);
+  assert.deepEqual(await revokeGiveawayWinner(admin, id, wa.id, { multiplier: 1, note: '没出勤' }), { name: 'a', debit: 1000 });
+  await assert.rejects(revokeGiveawayWinner(admin, id, wa.id, { multiplier: 1 }), /已经撤回过/);
+  await revokeGiveawayWinner(admin, id, wb.id, { multiplier: 2 });
+  assert.equal(await sum(a.id), 0);
+  assert.equal(await sum(b.id), -950); // 双倍扣，允许负数
+  const after = (await listGiveaways()).find(x => x.id === id)!;
+  assert.ok(after.winners.every(w => w.revokedAt));
+  assert.equal(after.winners.find(w => w.name === 'b')!.revokeDebit, 2000);
+  assert.equal(await prisma.pointsLedger.count({ where: { giveawayId: id, kind: 'giveaway' } }), 4);
+});
+
 /* ------------------------------ Ticket 全流程 ------------------------------ */
 
 test('Ticket：开单建私密频道，一人只能一个，非管理不能归档，归档导出记录并改成只读', async () => {

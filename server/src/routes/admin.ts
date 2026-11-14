@@ -66,7 +66,7 @@ import { deleteBuild, saveBuild, templateMismatches } from '../services/builds';
 import { adjustSiphon, deleteSiphonAdjust, importSiphon, siphonPlayer, siphonSummary } from '../services/siphon';
 import { runJobNow, jobStatus } from '../jobs/scheduler';
 import { audit, listAuditLogs } from '../services/audit';
-import { cancelGiveaway, createGiveaway, drawGiveaway, giveawayEntries, lastGiveawayChannels, listGiveaways, rerollGiveaway } from '../services/giveaways';
+import { cancelGiveaway, createGiveaway, drawGiveaway, giveawayEntries, lastGiveawayChannels, listGiveaways, rerollGiveaway, revokeGiveawayWinner } from '../services/giveaways';
 import { archiveTicket, listTickets, publishPanel, ticketTranscriptFile } from '../services/tickets';
 import { botStatus } from '../bot/events';
 import { adminDashboard } from '../services/dashboard';
@@ -853,6 +853,7 @@ router.post('/giveaways', route(async req => createGiveaway(actorOf(req), req.bo
 router.get('/giveaways/:id/entries', route(async req => ({ entries: await giveawayEntries(req.params.id) })));
 router.post('/giveaways/:id/draw', route(async req => ({ winners: await drawGiveaway(req.params.id, actorOf(req)) })));
 router.post('/giveaways/:id/reroll', route(async req => ({ winners: await rerollGiveaway(actorOf(req), req.params.id, int(req.body?.count ?? 1, '人数', { min: 1, max: 50 })) })));
+router.post('/giveaways/:id/winners/:winnerId/revoke', route(async req => revokeGiveawayWinner(actorOf(req), req.params.id, req.params.winnerId, req.body ?? {})));
 router.post('/giveaways/:id/cancel', route(async req => (await cancelGiveaway(actorOf(req), req.params.id), { ok: true })));
 
 /* ============================== Ticket ============================== */

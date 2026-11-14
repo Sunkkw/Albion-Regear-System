@@ -5,7 +5,9 @@ import { badRequest, notFound } from '../http';
 import { discordButtons, discordEdit, discordSend } from '../bot/discordRest';
 import { kmdEscape, kookCard, kookEdit, kookMention, kookSend } from '../bot/kookRest';
 import type { BotPlatform, ButtonClick } from '../bot/events';
+import { walletSerial } from '../lib/serial';
 import { audit, type Actor } from './audit';
+import { inBackground, notifyMember } from './notify';
 import { channelLang, clickerLang, type Texts } from './botLang';
 import type { Lang } from '../lib/lang';
 
@@ -15,6 +17,9 @@ import type { Lang } from '../lib/lang';
  * 去重：点按钮的账号已经登录过网站（DC / KOOK 合并到同一个 Member）→ 身份 = member:<id>，
  * 两个平台各点一次也只算一个人；没登录过的按 discord:<id> / kook:<id> 算。
  * 参与不需要任何条件（不用登录、不查身份组），名单里显示绑定的游戏 ID（没绑就显示平台昵称）。
+ *
+ * 抽 BA币（coinAmount 有值）：只有登录过网站的人能参与（要有钱包），开奖 / 重抽时自动给中奖者入账（kind=giveaway）。
+ * 抽奖有附加条件时，管理员可以单独撤回某个中奖者：扣回发的 BA币，可以按倍数扣（比如双倍），余额可以扣成负数。
  */
 
 export const JOIN_PREFIX = 'gw:join:';
@@ -37,6 +42,7 @@ const T = {
   nobody: { zh: '😶 没有人参与，无人中奖', en: '😶 No one entered, no winners', ko: '😶 참여자가 없어 당첨자가 없습니다' },
   cancelled: { zh: '❌ 抽奖已取消', en: '❌ Giveaway cancelled', ko: '❌ 추첨이 취소되었습니다' },
   join: { zh: '参与', en: 'Enter', ko: '참여' },
+  coinHint: { zh: '💰 BA币直接发到中奖者钱包 · 需要先登录补装网站才能参与', en: '💰 BA coins go straight to the winners\' wallets · you must have logged in to the regear site to enter', ko: '💰 BA코인은 당첨자 지갑으로 바로 지급 · 리기어 사이트에 로그인한 적이 있어야 참여할 수 있습니다' },
   closed: { zh: '已结束', en: 'Ended', ko: '종료' },
 } satisfies Record<string, Texts>;
 
@@ -51,6 +57,7 @@ export function discordCard(g: Giveaway, count: number, winners: WinnerView[] = 
   const lines = [
     g.description ? `${g.description}\n` : '',
     ended ? '' : T.hint[lang],
+    g.coinAmount && !ended ? T.coinHint[lang] : '',
     `${T.winnerCount[lang]}**${g.winnerCount}**`,
     ended ? `${T.ended[lang]}<t:${unix(g.endedAt ?? g.endTime)}:f>` : `${T.ends[lang]}<t:${unix(g.endTime)}:R>${paren(lang, `<t:${unix(g.endTime)}:f>`)}`,
     T.entries[lang].replace('{0}', String(count)),
@@ -71,7 +78,7 @@ export function kookGiveawayCard(g: Giveaway, count: number, winners: WinnerView
     type: 'section',
     text: {
       type: 'kmarkdown',
-      content: [ended ? '' : T.hint[lang], `${T.winnerCount[lang]}**${g.winnerCount}**`, T.entries[lang].replace('{0}', String(count))].filter(Boolean).join('\n'),
+      content: [ended ? '' : T.hint[lang], g.coinAmount && !ended ? T.coinHint[lang] : '', `${T.winnerCount[lang]}**${g.winnerCount}**`, T.entries[lang].replace('{0}', String(count))].filter(Boolean).join('\n'),
     },
   });
   if (!ended) modules.push({ type: 'countdown', mode: 'day', endTime: g.endTime.getTime() });
@@ -147,6 +154,7 @@ function cancelPendingRefresh(giveawayId: string) {
 
 export interface CreateGiveawayInput {
   prize: unknown;
+  coinAmount?: unknown;
   description?: unknown;
   winnerCount: unknown;
   durationMinutes?: unknown;
@@ -156,7 +164,12 @@ export interface CreateGiveawayInput {
 }
 
 export async function createGiveaway(actor: Actor, input: CreateGiveawayInput) {
-  const prize = String(input.prize ?? '').trim();
+  let coinAmount: number | null = null;
+  if (input.coinAmount !== undefined && input.coinAmount !== null && input.coinAmount !== '') {
+    coinAmount = Number(input.coinAmount);
+    if (!Number.isInteger(coinAmount) || coinAmount < 1 || coinAmount > 100_000_000) throw badRequest('每人 BA币必须是 1 - 100,000,000 的整数');
+  }
+  const prize = String(input.prize ?? '').trim() || (coinAmount ? `${coinAmount.toLocaleString('en-US')} BA币` : '');
   if (!prize || prize.length > 100) throw badRequest('奖品必须是 1-100 个字');
   const description = String(input.description ?? '').trim().slice(0, 1000) || null;
   const winnerCount = Number(input.winnerCount);
@@ -178,7 +191,7 @@ export async function createGiveaway(actor: Actor, input: CreateGiveawayInput) {
   const kookChannelId = String(input.kookChannelId ?? '').trim();
   if (!discordChannelId && !kookChannelId) throw badRequest('至少选一个频道（DC 或 KOOK）');
 
-  const g = await prisma.giveaway.create({ data: { prize, description, winnerCount, endTime, createdBy: actor.name } });
+  const g = await prisma.giveaway.create({ data: { prize, description, winnerCount, coinAmount, endTime, createdBy: actor.name } });
   const errors: string[] = [];
   const posts: Array<{ platform: string; channelId: string; messageId: string }> = [];
   if (discordChannelId) {
@@ -202,7 +215,7 @@ export async function createGiveaway(actor: Actor, input: CreateGiveawayInput) {
     throw badRequest(`发布失败：${errors.join('；')}`);
   }
   await prisma.giveawayPost.createMany({ data: posts.map(p => ({ ...p, giveawayId: g.id })) });
-  await audit(actor, 'giveaway.create', g.id, { prize, winnerCount, endTime, posts: posts.map(p => p.platform), errors });
+  await audit(actor, 'giveaway.create', g.id, { prize, winnerCount, coinAmount, endTime, posts: posts.map(p => p.platform), errors });
   return { id: g.id, warnings: errors };
 }
 
@@ -217,6 +230,13 @@ export async function joinGiveaway(click: Pick<ButtonClick, 'platform' | 'userId
   if (g.status !== 'active' || g.endTime.getTime() <= Date.now()) return ({ zh: '⏰ 这个抽奖已经结束了', en: '⏰ This giveaway has ended', ko: '⏰ 이 추첨은 이미 끝났습니다' } as Texts)[lang];
 
   const who = await identityFor(click.platform, click.userId);
+  if (g.coinAmount && !who.memberId) {
+    return ({
+      zh: '❌ BA币抽奖需要先登录补装网站（用这个 DC / KOOK 账号登录一次就行），中奖的币会直接发到你的钱包',
+      en: '❌ BA coin giveaways require a regear site account (log in once with this DC / KOOK account) so the coins can go to your wallet',
+      ko: '❌ BA코인 추첨은 리기어 사이트 로그인이 필요합니다 (이 DC / KOOK 계정으로 한 번 로그인하면 됩니다). 당첨 코인은 지갑으로 바로 지급됩니다',
+    } as Texts)[lang];
+  }
   const shown = who.gameName ?? click.userName;
   const already = (existing: GiveawayEntry | null) => {
     const other = existing && existing.platform !== click.platform ? PLATFORM_LABEL[existing.platform] : null;
@@ -306,7 +326,31 @@ async function drawInto(g: FullGiveaway, count: number, round: number) {
     count
   );
   if (picked.length) await prisma.giveawayWinner.createMany({ data: picked.map(e => ({ giveawayId: g.id, entryId: e.id, round })) });
+  if (g.coinAmount) await creditWinners(g, picked);
   return picked.map(e => ({ platform: e.platform, platformUserId: e.platformUserId, name: entryName(e) }));
+}
+
+/** 抽 BA币：给这批中奖者入账（没钱包的跳过，参与时已经挡掉了，正常不会有） */
+async function creditWinners(g: Giveaway, picked: GiveawayEntry[]) {
+  const amount = g.coinAmount!;
+  for (const e of picked) {
+    if (!e.memberId) continue;
+    const memberId = e.memberId;
+    await prisma.$transaction(async tx => {
+      const credit = await tx.pointsLedger.create({
+        data: { memberId, delta: amount, kind: 'giveaway', giveawayId: g.id, note: `抽奖中奖：${g.prize}`.slice(0, 200) },
+      });
+      await tx.giveawayWinner.update({ where: { giveawayId_entryId: { giveawayId: g.id, entryId: e.id } }, data: { creditId: credit.id } });
+    });
+    const shown = amount.toLocaleString('en-US');
+    inBackground(() =>
+      notifyMember(memberId, {
+        zh: `🎉 恭喜你抽中「${g.prize}」，${shown} BA币已发到你的钱包`,
+        en: `🎉 You won "${g.prize}" — ${shown} BA coins have been added to your wallet`,
+        ko: `🎉 「${g.prize}」에 당첨되었습니다 — ${shown} BA코인이 지갑에 지급되었습니다`,
+      })
+    );
+  }
 }
 
 /** 开奖（到时间自动开，或管理员手动提前开） */
@@ -336,6 +380,54 @@ export async function rerollGiveaway(actor: Actor, id: string, count: number) {
   await announce(g, winners, true);
   await audit(actor, 'giveaway.reroll', id, { winners: winners.map(w => w.name) });
   return winners;
+}
+
+/**
+ * 撤回某个中奖者（不符合抽奖的附加条件）：扣回 BA币 × 倍数（1 = 原数扣回，2 = 双倍扣）。
+ * 扣币允许把余额扣成负数（罚的那部分以后从入账里抵）。只能撤回一次；撤回的人不会再被重抽选中。
+ */
+export async function revokeGiveawayWinner(actor: Actor, giveawayId: string, winnerId: string, input: { multiplier: unknown; note?: unknown }) {
+  const multiplier = Number(input.multiplier);
+  if (multiplier !== 1 && multiplier !== 2) throw badRequest('扣回倍数只能是 1 或 2');
+  const note = String(input.note ?? '').trim().slice(0, 150);
+  const g = await prisma.giveaway.findUnique({ where: { id: giveawayId } });
+  if (!g) throw notFound('没有这个抽奖');
+  if (!g.coinAmount) throw badRequest('只有 BA币抽奖能撤回扣币');
+  const result = await walletSerial(async () => {
+    const winner = await prisma.giveawayWinner.findUnique({ where: { id: winnerId }, include: { entry: true } });
+    if (!winner || winner.giveawayId !== giveawayId) throw notFound('没有这个中奖记录');
+    if (winner.revokedAt) throw badRequest('这个中奖者已经撤回过了');
+    if (!winner.creditId || !winner.entry.memberId) throw badRequest('这个中奖者没有发过 BA币');
+    const credit = await prisma.pointsLedger.findUnique({ where: { id: winner.creditId } });
+    if (!credit) throw badRequest('这个中奖者没有发过 BA币');
+    const debit = credit.delta * multiplier;
+    const name = entryName(winner.entry);
+    return prisma.$transaction(async tx => {
+      const entry = await tx.pointsLedger.create({
+        data: {
+          memberId: winner.entry.memberId!,
+          delta: -debit,
+          kind: 'giveaway',
+          giveawayId,
+          note: `抽奖撤回${multiplier > 1 ? `（${multiplier} 倍扣回）` : ''}：${g.prize}${note ? `，${note}` : ''}`.slice(0, 200),
+          createdBy: actor.id,
+        },
+      });
+      await tx.giveawayWinner.update({ where: { id: winner.id }, data: { revokedAt: new Date(), revokedBy: actor.name, revokeDebit: debit, revokeNote: note || null, revokeLedgerId: entry.id } });
+      return { memberId: winner.entry.memberId!, name, debit };
+    });
+  });
+  await audit(actor, 'giveaway.revoke', giveawayId, { winner: result.name, multiplier, debit: result.debit, note: note || undefined });
+  const shown = result.debit.toLocaleString('en-US');
+  const why = note ? { zh: `（${note}）`, en: ` (${note})`, ko: ` (${note})` } : { zh: '', en: '', ko: '' };
+  inBackground(() =>
+    notifyMember(result.memberId, {
+      zh: `⚠️ 你在「${g.prize}」抽奖的中奖被撤回${why.zh}，已从钱包扣除 ${shown} BA币`,
+      en: `⚠️ Your win in the "${g.prize}" giveaway was revoked${why.en}; ${shown} BA coins were deducted from your wallet`,
+      ko: `⚠️ 「${g.prize}」 추첨 당첨이 취소되었습니다${why.ko}. 지갑에서 ${shown} BA코인이 차감되었습니다`,
+    })
+  );
+  return { name: result.name, debit: result.debit };
 }
 
 export async function cancelGiveaway(actor: Actor, id: string) {
@@ -376,6 +468,7 @@ export async function listGiveaways(status?: string) {
     prize: g.prize,
     description: g.description,
     winnerCount: g.winnerCount,
+    coinAmount: g.coinAmount,
     endTime: g.endTime,
     endedAt: g.endedAt,
     status: g.status,
@@ -385,7 +478,19 @@ export async function listGiveaways(status?: string) {
     platforms: g.posts.map(p => p.platform),
     winners: winners
       .filter(w => w.giveawayId === g.id)
-      .map(w => ({ round: w.round, name: entryName(w.entry), platform: w.entry.platform, platformName: w.entry.platformName, gameName: w.entry.gameName })),
+      .map(w => ({
+        id: w.id,
+        round: w.round,
+        name: entryName(w.entry),
+        platform: w.entry.platform,
+        platformName: w.entry.platformName,
+        gameName: w.entry.gameName,
+        credited: Boolean(w.creditId),
+        revokedAt: w.revokedAt,
+        revokedBy: w.revokedBy,
+        revokeDebit: w.revokeDebit,
+        revokeNote: w.revokeNote,
+      })),
   }));
 }
 

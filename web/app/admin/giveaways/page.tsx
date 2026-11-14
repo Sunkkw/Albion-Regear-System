@@ -2,7 +2,7 @@
 
 import { tr } from '@/lib/i18n';
 import clsx from 'clsx';
-import { Gift, Plus, RotateCcw, Trophy, Users, X } from 'lucide-react';
+import { Coins, Gift, Plus, RotateCcw, Trophy, Undo2, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { post, qs, useApi } from '@/lib/api';
 import { utc } from '@/lib/format';
@@ -11,7 +11,13 @@ import { Confirm, Empty, ErrorBox, Field, Loading, Modal, PageHeader, Spinner, T
 import { Select } from '@/components/select';
 
 interface Winner {
+  id: string;
   round: number;
+  credited: boolean;
+  revokedAt: string | null;
+  revokedBy: string | null;
+  revokeDebit: number | null;
+  revokeNote: string | null;
   name: string;
   platform: string;
   platformName: string;
@@ -23,6 +29,7 @@ interface Giveaway {
   prize: string;
   description: string | null;
   winnerCount: number;
+  coinAmount: number | null;
   endTime: string;
   endedAt: string | null;
   status: 'active' | 'ended' | 'cancelled';
@@ -66,6 +73,7 @@ function Giveaways() {
   const [creating, setCreating] = useState(false);
   const [viewing, setViewing] = useState<Giveaway | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'draw' | 'cancel'; g: Giveaway } | null>(null);
+  const [revoking, setRevoking] = useState<{ g: Giveaway; w: Winner } | null>(null);
   const { data, error, loading, reload } = useApi<{ giveaways: Giveaway[] }>(`/admin/giveaways${qs({ status: filter })}`);
   const rows = data?.giveaways ?? [];
 
@@ -99,6 +107,12 @@ function Giveaways() {
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-slate-100">{g.prize}</div>
+                {g.coinAmount != null && (
+                  <span className="chip mt-1 bg-amber-500/15 text-amber-300">
+                    <Coins className="mr-1 inline h-3.5 w-3.5" />
+                    {tr('BA币抽奖 · 每人 {0}', g.coinAmount.toLocaleString('en-US'))}
+                  </span>
+                )}
                 {g.description && <div className="mt-0.5 line-clamp-2 text-xs text-slate-400">{g.description}</div>}
               </div>
               <span className={clsx('chip', STATUS[g.status].cls)}>{STATUS[g.status].label}</span>
@@ -114,7 +128,33 @@ function Giveaways() {
               <span>{tr('发到 {0}', g.platforms.map(p => PLATFORM[p]).join(' + '))}</span>
               <span>by {g.createdBy}</span>
             </div>
-            {g.winners.length > 0 && (
+            {g.winners.length > 0 && g.coinAmount != null && (
+              <div className="space-y-1 rounded-lg bg-white/[0.05] px-3 py-2 text-sm">
+                <div className="text-slate-400">{tr('中奖：')}</div>
+                {g.winners.map(w => (
+                  <div key={w.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className={clsx('font-medium', w.revokedAt ? 'text-slate-500 line-through' : 'text-boar-400')}>{w.name}</span>
+                    <span className="text-xs text-slate-500">{tr('（{0}{1}）', PLATFORM[w.platform], w.round > 1 ? tr(' · 第 {0} 轮', w.round) : '')}</span>
+                    {w.revokedAt ? (
+                      <span className="text-xs text-rose-300" title={w.revokeNote ?? undefined}>
+                        {tr('已撤回，扣回 {0}', (w.revokeDebit ?? 0).toLocaleString('en-US'))}
+                        {w.revokeNote ? ` · ${w.revokeNote}` : ''}
+                        {w.revokedBy ? ` · ${w.revokedBy}` : ''}
+                      </span>
+                    ) : w.credited ? (
+                      <>
+                        <span className="text-xs text-emerald-300">{tr('+{0} 已入账', g.coinAmount!.toLocaleString('en-US'))}</span>
+                        <button className="btn-ghost btn-sm ml-auto text-rose-300" onClick={() => setRevoking({ g, w })}>
+                          <Undo2 className="h-3.5 w-3.5" />{' '}{tr('撤回')}</button>
+                      </>
+                    ) : (
+                      <span className="text-xs text-slate-500">{tr('未入账（没有网站账号）')}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {g.winners.length > 0 && g.coinAmount == null && (
               <div className="rounded-lg bg-white/[0.05] px-3 py-2 text-sm">
                 <span className="text-slate-400">{tr('中奖：')}</span>
                 {g.winners.map((w, i) => (
@@ -167,6 +207,17 @@ function Giveaways() {
         />
       )}
       {viewing && <EntriesModal giveaway={viewing} onClose={() => setViewing(null)} />}
+      {revoking && (
+        <RevokeModal
+          giveaway={revoking.g}
+          winner={revoking.w}
+          onClose={() => setRevoking(null)}
+          onDone={() => {
+            setRevoking(null);
+            void reload();
+          }}
+        />
+      )}
       <Confirm
         open={Boolean(confirm)}
         title={confirm?.kind === 'draw' ? tr('立即开奖') : tr('取消抽奖')}
@@ -205,6 +256,8 @@ const DURATIONS = [
 function CreateModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [prize, setPrize] = useState('');
+  const [kind, setKind] = useState<'item' | 'coin'>('item');
+  const [coinAmount, setCoinAmount] = useState('');
   const [description, setDescription] = useState('');
   const [winnerCount, setWinnerCount] = useState(1);
   const [minutes, setMinutes] = useState(1440);
@@ -229,7 +282,7 @@ function CreateModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
   const submit = async () => {
     setBusy(true);
     try {
-      const r = await post<{ id: string; warnings: string[] }>('/admin/giveaways', { prize, description, winnerCount, durationMinutes: minutes, discordChannelId, kookChannelId });
+      const r = await post<{ id: string; warnings: string[] }>('/admin/giveaways', { prize, coinAmount: kind === 'coin' ? Number(coinAmount) : undefined, description, winnerCount, durationMinutes: minutes, discordChannelId, kookChannelId });
       if (r.warnings.length) toast.error(tr('部分发布失败：{0}', r.warnings.join(tr('；'))));
       else toast.ok(tr('抽奖已发布'));
       onDone();
@@ -248,14 +301,27 @@ function CreateModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
       footer={
         <>
           <button className="btn-ghost" onClick={onClose}>{tr('取消')}</button>
-          <button className="btn-primary" disabled={busy || !prize.trim() || (!discordChannelId && !kookChannelId)} onClick={submit}>
+          <button className="btn-primary" disabled={busy || (kind === 'item' ? !prize.trim() : !(Number(coinAmount) > 0)) || (!discordChannelId && !kookChannelId)} onClick={submit}>
             {busy && <Spinner />}{' '}{tr('发布')}</button>
         </>
       }
     >
       <div className="space-y-3">
-        <Field label={tr('奖品')}>
-          <input className="input" maxLength={100} placeholder={tr('如 8.3 大剑 / 1000 万银币')} value={prize} onChange={e => setPrize(e.target.value)} />
+        <Tabs<'item' | 'coin'>
+          value={kind}
+          onChange={setKind}
+          tabs={[
+            { value: 'item', label: tr('物品 / 其他') },
+            { value: 'coin', label: tr('BA币') },
+          ]}
+        />
+        {kind === 'coin' && (
+          <Field label={tr('每个中奖者发多少 BA币')}>
+            <input className="input" type="number" min={1} step={1} placeholder="100000" value={coinAmount} onChange={e => setCoinAmount(e.target.value)} />
+          </Field>
+        )}
+        <Field label={kind === 'coin' ? tr('标题（可选，不填就是「{0} BA币」）', Number(coinAmount) > 0 ? Number(coinAmount).toLocaleString('en-US') : 'N') : tr('奖品')}>
+          <input className="input" maxLength={100} placeholder={kind === 'coin' ? '' : tr('如 8.3 大剑 / 1000 万银币')} value={prize} onChange={e => setPrize(e.target.value)} />
         </Field>
         <Field label={tr('说明（可选）')}>
           <textarea className="input min-h-[60px]" maxLength={1000} value={description} onChange={e => setDescription(e.target.value)} />
@@ -284,6 +350,9 @@ function CreateModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
           <p className="text-xs text-slate-400">{tr('已默认选上次发抽奖的频道，不发某一边就选「不发」。')}</p>
         )}
         <p className="text-xs text-slate-500">{tr('两边都选 = 两个平台的人一起抽。参与不需要任何条件，名单里显示绑定的游戏 ID（没绑就显示昵称）。')}</p>
+        {kind === 'coin' && (
+          <p className="text-xs text-amber-300/90">{tr('BA币抽奖：只有登录过补装网站的人能参与，开奖时 BA币自动发到中奖者钱包。有附加条件的话，不符合的中奖者可以在这里单独撤回，按原数或双倍扣回。')}</p>
+        )}
       </div>
     </Modal>
   );
@@ -327,6 +396,56 @@ function EntriesModal({ giveaway, onClose }: { giveaway: Giveaway; onClose: () =
           </tbody>
         </table>
       )}
+    </Modal>
+  );
+}
+
+function RevokeModal({ giveaway, winner, onClose, onDone }: { giveaway: Giveaway; winner: Winner; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [mult, setMult] = useState<'1' | '2'>('1');
+  const multiplier = Number(mult);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const amount = giveaway.coinAmount ?? 0;
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const r = await post<{ name: string; debit: number }>(`/admin/giveaways/${giveaway.id}/winners/${winner.id}/revoke`, { multiplier, note });
+      toast.ok(tr('已撤回 {0}，扣回 {1} BA币', r.name, r.debit.toLocaleString('en-US')));
+      onDone();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={tr('撤回中奖 · {0}', winner.name)}
+      footer={
+        <>
+          <button className="btn-ghost" onClick={onClose}>{tr('取消')}</button>
+          <button className="btn-danger" disabled={busy} onClick={submit}>
+            {busy && <Spinner />}{' '}{tr('撤回并扣回 {0}', (amount * multiplier).toLocaleString('en-US'))}</button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <p className="text-sm text-slate-300">{tr('{0} 在「{1}」中了 {2} BA币。撤回后从对方钱包扣币，余额不够会扣成负数，对方会收到私信通知。', winner.name, giveaway.prize, amount.toLocaleString('en-US'))}</p>
+        <Tabs<'1' | '2'>
+          value={mult}
+          onChange={setMult}
+          tabs={[
+            { value: '1', label: tr('原数扣回 {0}', amount.toLocaleString('en-US')) },
+            { value: '2', label: tr('双倍扣回 {0}', (amount * 2).toLocaleString('en-US')) },
+          ]}
+        />
+        <Field label={tr('原因（可选，会写进流水和通知）')}>
+          <input className="input" maxLength={150} placeholder={tr('如 不满足出勤条件')} value={note} onChange={e => setNote(e.target.value)} />
+        </Field>
+      </div>
     </Modal>
   );
 }

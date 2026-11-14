@@ -231,6 +231,7 @@ model PointsLedger {
   mealTicketId String? // 饭票申请批准时扣的那条
   auctionId    String? // 拍卖成交：买家扣 / 卖家入账（kind=auction）
   lootDueId    String? // 查 loot 扣币（kind=loot；冲正那条也带上）
+  giveawayId   String? // 抽 BA币：中奖发币 / 撤回扣币（kind=giveaway）
   note         String?
   evidencePath String? // 兑现 / 手动加减的截图留档（相对 uploads 目录，可选）
   createdBy    String?
@@ -241,6 +242,7 @@ model PointsLedger {
   @@index([createdAt])
   @@index([reversalOf])
   @@index([lootDueId])
+  @@index([giveawayId])
 }
 
 // 饭票申请：成员用 BA币 换东西。成员发截图 + 写要什么、要多少；管理员批准时填金额，从钱包扣（写一条 redeem 流水）。
@@ -667,6 +669,7 @@ model Giveaway {
   prize       String
   description String?
   winnerCount Int              @default(1)
+  coinAmount  Int? // 抽 BA币：每个中奖者发多少（null = 普通奖品，线下发）；只有登录过网站的人能参与
   endTime     DateTime
   status      String           @default("active") // active | ended | cancelled
   createdBy   String
@@ -711,13 +714,20 @@ model GiveawayEntry {
 }
 
 model GiveawayWinner {
-  id         String        @id @default(cuid())
-  giveawayId String
-  entryId    String
-  round      Int           @default(1) // 1 = 第一次开奖，2+ = 重抽
-  wonAt      DateTime      @default(now())
-  giveaway   Giveaway      @relation(fields: [giveawayId], references: [id], onDelete: Cascade)
-  entry      GiveawayEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  id             String        @id @default(cuid())
+  giveawayId     String
+  entryId        String
+  round          Int           @default(1) // 1 = 第一次开奖，2+ = 重抽
+  wonAt          DateTime      @default(now())
+  creditId       String? // 抽 BA币：发币那条流水
+  // 撤回（不符合抽奖条件）：扣回的 BA币（发的数量 × 倍数）和扣币流水
+  revokedAt      DateTime?
+  revokedBy      String?
+  revokeDebit    Int?
+  revokeNote     String?
+  revokeLedgerId String?
+  giveaway       Giveaway      @relation(fields: [giveawayId], references: [id], onDelete: Cascade)
+  entry          GiveawayEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
 
   @@unique([giveawayId, entryId])
 }
