@@ -7,7 +7,8 @@ import { getLang, tr } from '@/lib/i18n';
 import { roleLabel } from '@/lib/roles';
 import { teamLabel } from '@/lib/cta';
 import { remaining, silver, silverShort } from '@/lib/format';
-import { ErrorBox, Loading, PageHeader, RangeSelect } from '@/components/ui';
+import { useSeasonRange } from '@/components/season-range';
+import { ErrorBox, Loading, PageHeader } from '@/components/ui';
 import { useMe } from '@/components/shell';
 import { NumberTile, TodoCard, TodoRow } from '@/components/dashboard';
 import { ChartCard, RankBars, UnitToggle, WeekBars, WeekLine, type Unit } from '@/components/charts';
@@ -41,8 +42,8 @@ const parts = (items: Array<[number, string]>) =>
 
 export default function DashboardPage() {
   const me = useMe();
-  const [range, setRange] = useState('all');
-  const { data, error, loading, reload } = useApi<Dashboard>(`/dashboard${qs({ range: range === 'all' ? '' : range })}`);
+  const { param: r, select } = useSeasonRange('all');
+  const { data, error, loading, reload } = useApi<Dashboard>(`/dashboard${qs({ range: r })}`);
   const locale = getLang() === 'zh' ? 'zh-CN' : getLang() === 'ko' ? 'ko-KR' : 'en-GB';
 
   const todos: ReactNode[] = [];
@@ -123,7 +124,7 @@ export default function DashboardPage() {
 
   return (
     <div>
-      <PageHeader title={tr('概览')} subtitle={tr('你的概况和要处理的事')} actions={<RangeSelect value={range} onChange={setRange} />} />
+      <PageHeader title={tr('概览')} subtitle={tr('你的概况和要处理的事')} actions={select} />
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}
       {data && (

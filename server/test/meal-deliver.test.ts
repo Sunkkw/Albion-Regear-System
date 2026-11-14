@@ -229,3 +229,32 @@ test('饭票：旧打包单里没发的饭票启动时收回待发放，打包�
   assert.equal((await prisma.mealPack.findUniqueOrThrow({ where: { id: pack.id } })).status, 'done');
   assert.equal((await prisma.mealBatch.findUniqueOrThrow({ where: { id: batch.id } })).status, 'done');
 });
+
+test('饭票：未领取退回 → 只退这张的份额、改成已退回；再撤销同批其他张只退剩下的', async () => {
+  const { default: prisma } = await import('../src/db');
+  const meal = await import('../src/services/mealTickets');
+  const officer = { id: 'officer-ret', name: 'Officer' };
+  await prisma.member.create({ data: { id: officer.id, displayName: officer.name, canRegear: true } });
+  const m = await prisma.member.create({ data: { displayName: 'Forgetful' } });
+  await prisma.pointsLedger.create({ data: { memberId: m.id, delta: 1000, kind: 'manual' } });
+  const item = (price: number) => JSON.stringify([{ itemId: 'T8_MEAL_STEW', quality: 1, count: 1, unitPrice: price }]);
+  const a = await prisma.mealTicket.create({ data: { memberId: m.id, itemsJson: item(300), status: 'approved' } });
+  const b = await prisma.mealTicket.create({ data: { memberId: m.id, itemsJson: item(100), status: 'approved' } });
+  await meal.deliverMeal(officer, m.id, [a.id, b.id], 400);
+  assert.equal(await balance(m.id), 600);
+
+  // 还没发的不能退回；自己给自己退钱不行
+  await assert.rejects(meal.returnMealTicket({ id: m.id, name: 'Forgetful' }, a.id), /自己/);
+
+  const { refunded } = await meal.returnMealTicket(officer, a.id);
+  assert.equal(refunded, 300);
+  assert.equal(await balance(m.id), 900);
+  assert.equal((await prisma.mealTicket.findUniqueOrThrow({ where: { id: a.id } })).status, 'returned');
+  await assert.rejects(meal.returnMealTicket(officer, a.id), /已发放/);
+
+  // 同一次发放的另一张撤销：只退它自己的 100，不会把 a 的再退一次
+  await meal.undeliverMeal(officer, b.id);
+  assert.equal(await balance(m.id), 1000);
+  assert.equal((await prisma.mealTicket.findUniqueOrThrow({ where: { id: b.id } })).status, 'approved');
+  assert.equal((await prisma.mealTicket.findUniqueOrThrow({ where: { id: a.id } })).status, 'returned');
+});

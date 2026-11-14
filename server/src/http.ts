@@ -74,7 +74,10 @@ export function strArray(value: unknown, name: string, max = 500): string[] {
   });
 }
 
-/** 解析 ?from=&to= 时间范围（ISO 或 7d/14d/30d/all 快捷值） */
+/**
+ * 解析 ?from=&to= 时间范围（ISO 或 7d/14d/30d/all 快捷值）。
+ * range 也可以是「开始~结束」（ISO，任一边可空；赛季按钮就是这样传的），结束不含。
+ */
 export function parseRange(query: Record<string, unknown>): { from: Date | null; to: Date | null } {
   const range = typeof query.range === 'string' ? query.range : '';
   const match = /^(\d+)d$/.exec(range);
@@ -85,5 +88,11 @@ export function parseRange(query: Record<string, unknown>): { from: Date | null;
     const date = new Date(raw);
     return Number.isNaN(date.getTime()) ? null : date;
   };
+  if (range.includes('~')) {
+    const [from, to] = range.split('~');
+    const end = parse(to);
+    // 各处都是 lte，结束是下个赛季的开始，往前退 1 毫秒
+    return { from: parse(from), to: end ? new Date(end.getTime() - 1) : null };
+  }
   return { from: parse(query.from), to: parse(query.to) };
 }

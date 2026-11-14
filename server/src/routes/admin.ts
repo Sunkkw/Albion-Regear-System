@@ -29,6 +29,7 @@ import {
   setMealItemGiven,
   skipMealRecipient,
   undeliverMeal,
+  returnMealTicket,
   createOnSiteExchange,
   mealAssignableOf,
   setMealAssignable,
@@ -634,6 +635,8 @@ router.post(
   })
 );
 router.post('/meal-deliver/deliver', route(async req => (requireDeliver(req.member), deliverMeal(actorOf(req), str(req.body?.memberId, 'memberId'), req.body?.ticketIds, req.body?.amount))));
+// 未领取退回：已发放的饭票退钱、改成「已退回」
+router.post('/meal-tickets/:id/return', route(async req => (requireDeliver(req.member), returnMealTicket(actorOf(req), req.params.id))));
 router.post('/meal-deliver/undeliver', route(async req => (requireDeliver(req.member), await undeliverMeal(actorOf(req), str(req.body?.ticketId, 'ticketId')), { ok: true })));
 router.post(
   '/meal-deliver/skip',

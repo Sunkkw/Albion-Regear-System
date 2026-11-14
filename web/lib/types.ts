@@ -34,7 +34,7 @@ export interface MeResponse {
   /** 自己按哪套补装规则（看标签） */
   regearRules: RegearRuleSet;
   providers: { discord: boolean; kook: boolean; kookBot: boolean };
-  settings: { roles: string[]; slots: string[]; itemsModeEnabled?: boolean; mealTicketsEnabled?: boolean; auctionsEnabled?: boolean; regearRate: number; pointsRate: number; claimWindowHours: number; guildName: string; attendanceTypes: Array<{ name: string; score: number; countable?: boolean; fixedMultiplier?: boolean }>; roleMultipliers: Record<string, number>; roleNamesZh?: Record<string, string>; bsGroupNames?: string[] };
+  settings: { roles: string[]; slots: string[]; itemsModeEnabled?: boolean; mealTicketsEnabled?: boolean; auctionsEnabled?: boolean; regearRate: number; pointsRate: number; claimWindowHours: number; guildName: string; attendanceTypes: Array<{ name: string; score: number; countable?: boolean; fixedMultiplier?: boolean }>; roleMultipliers: Record<string, number>; roleNamesZh?: Record<string, string>; bsGroupNames?: string[]; seasons?: Array<{ name: string; start: string }> };
 }
 
 export interface ClaimItem {

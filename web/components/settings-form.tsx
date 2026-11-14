@@ -132,6 +132,16 @@ interface Settings {
   roleNamesZh?: Record<string, string>;
   attendanceTypes: Array<{ name: string; score: number; countable?: boolean; fixedMultiplier?: boolean; ctaHold?: boolean }>;
   attendance: { minGuildPlayers: number; minTotalPlayers: number };
+  seasons?: Array<{ name: string; start: string }>;
+}
+
+/** ISO → datetime-local 输入框用的本地时间 */
+function toLocalInput(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 interface Job {
@@ -563,6 +573,35 @@ export function SettingsForm({ part }: { part: 'servers' | 'general' }) {
             ))}
             <button className="btn-ghost btn-sm" onClick={() => setS({ ...s, attendanceTypes: [...s.attendanceTypes, { name: '', score: 1, countable: false }] })}>
               <Plus className="h-3.5 w-3.5" />{' '}{tr('加一个类型')}</button>
+          </div>
+        </Section>
+
+        <Section title={tr('出勤赛季')} desc={tr('出勤分数和出勤率按赛季分开看：每个赛季从开始时间算到下一个赛季开始。第一个赛季可以不填开始（= 之前的全部）。出勤相关页面默认显示当前赛季，旧赛季点按钮就能看。')}>
+          <div className="space-y-2">
+            {(s.seasons ?? []).map((season, i) => (
+              <div key={i} className="flex flex-wrap items-center gap-2">
+                <input
+                  className="input w-32"
+                  placeholder="SS34"
+                  maxLength={20}
+                  value={season.name}
+                  onChange={e => setS({ ...s, seasons: (s.seasons ?? []).map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })}
+                />
+                <input
+                  className="input w-56"
+                  type="datetime-local"
+                  value={toLocalInput(season.start)}
+                  onChange={e => setS({ ...s, seasons: (s.seasons ?? []).map((x, j) => (j === i ? { ...x, start: e.target.value ? new Date(e.target.value).toISOString() : '' } : x)) })}
+                />
+                <span className="text-xs text-slate-500">{season.start ? tr('开始') : tr('不填 = 最早开始')}</span>
+                <button className="rounded p-1.5 text-slate-500 hover:text-rose-300" onClick={() => setS({ ...s, seasons: (s.seasons ?? []).filter((_, j) => j !== i) })} aria-label={tr('删除')}>
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+            <button className="btn-ghost btn-sm" onClick={() => setS({ ...s, seasons: [...(s.seasons ?? []), { name: '', start: '' }] })}>
+              <Plus className="h-3.5 w-3.5" />{' '}{tr('加一个赛季')}</button>
+            <p className="text-xs text-slate-500">{tr('时间按你电脑的时区（{0}）。', Intl.DateTimeFormat().resolvedOptions().timeZone)}</p>
           </div>
         </Section>
 

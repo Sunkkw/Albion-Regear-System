@@ -8,7 +8,8 @@ import { useSearchParams } from 'next/navigation';
 import { qs, useApi } from '@/lib/api';
 import { MODE_LABELS, silver, silverShort, STATUS_LABELS, utc } from '@/lib/format';
 import { ItemIcon } from '@/components/items';
-import { ErrorBox, Loading, PageHeader, RangeSelect, LockerTag, RoleBadge, Stat, StatusBadge, TagBadge } from '@/components/ui';
+import { useSeasonRange } from '@/components/season-range';
+import { ErrorBox, Loading, PageHeader, LockerTag, RoleBadge, Stat, StatusBadge, TagBadge } from '@/components/ui';
 
 interface Detail {
   playerId: string;
@@ -37,8 +38,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function Inner() {
   const id = useSearchParams().get('id') ?? '';
-  const [range, setRange] = useState('30d');
-  const { data, error, loading } = useApi<Detail>(id ? `/admin/stats/members/${encodeURIComponent(id)}${qs({ range: range === 'all' ? '' : range })}` : null);
+  const { param: r, select } = useSeasonRange('30d');
+  const { data, error, loading } = useApi<Detail>(id ? `/admin/stats/members/${encodeURIComponent(id)}${qs({ range: r })}` : null);
   if (error) return <ErrorBox error={error} />;
   if (loading || !data) return <Loading />;
   const maxWeapon = Math.max(1, ...data.deathWeapons.map(w => w.count));
@@ -65,7 +66,7 @@ function Inner() {
             )}
           </span>
         }
-        actions={<RangeSelect value={range} onChange={setRange} />}
+        actions={select}
       />
       <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Stat label={tr('参战')} value={data.battles.length} />

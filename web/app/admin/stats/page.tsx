@@ -8,7 +8,8 @@ import { useMemo, useState } from 'react';
 import { qs, useApi } from '@/lib/api';
 import { silver, silverShort } from '@/lib/format';
 import { ItemIcon } from '@/components/items';
-import { ErrorBox, Loading, PageHeader, RangeSelect, Stat, TagBadge } from '@/components/ui';
+import { useSeasonRange } from '@/components/season-range';
+import { ErrorBox, Loading, PageHeader, Stat, TagBadge } from '@/components/ui';
 import { Select } from '@/components/select';
 
 interface Overview {
@@ -44,12 +45,11 @@ interface Row {
 type SortKey = 'battles' | 'kills' | 'deaths' | 'kd' | 'fame' | 'attendanceRate' | 'score' | 'regears' | 'points';
 
 export default function StatsPage() {
-  const [range, setRange] = useState('30d');
+  const { param: r, select } = useSeasonRange('30d');
   const [scope, setScope] = useState('current');
   const [weapon, setWeapon] = useState('');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('battles');
-  const r = range === 'all' ? '' : range;
   const overview = useApi<Overview>(`/admin/stats/overview${qs({ range: r })}`);
   const table = useApi<{ totalSessions: number; weapons: Array<{ id: string; name: string }>; rows: Row[] }>(`/admin/stats/members${qs({ range: r, scope, weapon })}`);
 
@@ -71,7 +71,7 @@ export default function StatsPage() {
         subtitle={tr('数据来自自动同步的战斗、死亡、补装和出勤记录')}
         actions={
           <>
-            <RangeSelect value={range} onChange={setRange} />
+            {select}
             <a className="btn-ghost" href={`/api/admin/stats/export${qs({ range: r })}`}>
               <Download className="h-4 w-4" />{' '}{tr('导出')}</a>
           </>

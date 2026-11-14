@@ -2,7 +2,7 @@
 
 import { tr } from '@/lib/i18n';
 import clsx from 'clsx';
-import { Check, Inbox, Pencil, Search, Send, Utensils, X } from 'lucide-react';
+import { Check, Inbox, Pencil, Search, Send, Undo2, Utensils, X } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { post, put, qs, useApi } from '@/lib/api';
@@ -13,9 +13,9 @@ import { OnSiteChip } from '@/components/meal';
 import { useMe } from '@/components/shell';
 import { LockerAssign } from '@/components/locker';
 import { Select } from '@/components/select';
-import { Empty, ErrorBox, Loading, PageHeader, Pager, Spinner, Tabs, useToast } from '@/components/ui';
+import { Confirm, Empty, ErrorBox, Loading, PageHeader, Pager, Spinner, Tabs, useToast } from '@/components/ui';
 
-type Tab = 'pending' | 'mine' | 'approved' | 'delivered' | 'rejected' | 'withdrawn';
+type Tab = 'pending' | 'mine' | 'approved' | 'delivered' | 'returned' | 'rejected' | 'withdrawn';
 
 interface ListResponse {
   tickets: MealTicket[];
@@ -93,6 +93,7 @@ export default function MealTicketsAdminPage() {
           { value: 'mine', label: tr('指定给我'), count: counts.pendingMine },
           { value: 'approved', label: tr('待发放'), count: counts.approved },
           { value: 'delivered', label: tr('已发放') },
+          { value: 'returned', label: tr('已退回') },
           { value: 'rejected', label: tr('已驳回') },
           { value: 'withdrawn', label: tr('已撤回') },
         ]}
@@ -182,6 +183,20 @@ function TicketCard({
     try {
       await post(`/admin/meal-tickets/${t.id}/approve`, { counts, note, ...(deliver ? { deliverAmount } : {}) });
       toast.ok(deliver ? tr('已批准并发放，扣 {0} BA币', silver(deliverAmount ?? 0)) : tr('已批准，进入待发放'));
+      onDone();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const [returning, setReturning] = useState(false);
+  const doReturn = async () => {
+    setBusy(true);
+    try {
+      const { refunded } = await post<{ refunded: number }>(`/admin/meal-tickets/${t.id}/return`, {});
+      toast.ok(tr('已退回，退还 {0} BA币', silver(refunded)));
       onDone();
     } catch (e) {
       toast.error(e);
@@ -295,21 +310,16 @@ function TicketCard({
       ) : editable ? (
         <div className="mt-3 border-t border-white/[0.08] pt-3">
           <input className="input w-full" maxLength={200} placeholder={tr('备注（可选，成员能看到）')} value={note} onChange={e => setNote(e.target.value)} />
+          {/* 一行：驳回 ……… 价格 + 批准并发放（手上有货直接发）| 批准（进「饭票发放」） */}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button className="btn-danger btn-sm" onClick={onReject}>
               <X className="h-3.5 w-3.5" /> {tr('驳回')}
             </button>
-            <button className="btn-success btn-sm ml-auto" disabled={busy || allRemoved} onClick={() => approve()} title={tr('进入「饭票发放」，按公会统一发')}>
-              {busy ? <Spinner /> : <Check className="h-3.5 w-3.5" />} {tr('批准')}
-            </button>
-          </div>
-          {/* 手上就有货：批准的同时直接发放、扣 BA币 */}
-          <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-            <span className="text-xs text-slate-500">{tr('手上有货可以直接发')}</span>
             <input
-              className={clsx('input w-32 py-1 text-right font-mono', tooMuch && 'border-rose-500')}
+              className={clsx('input ml-auto w-32 py-1 text-right font-mono', tooMuch && 'border-rose-500')}
               inputMode="numeric"
               placeholder={tr('价格')}
+              title={tr('手上有货可以直接发')}
               value={priceText}
               onChange={e => setPrice(e.target.value.replace(/[^\d]/g, ''))}
             />
@@ -321,17 +331,28 @@ function TicketCard({
             >
               <Send className="h-3.5 w-3.5" /> {tr('批准并发放')}
             </button>
+            <button className="btn-success btn-sm" disabled={busy || allRemoved} onClick={() => approve()} title={tr('进入「饭票发放」，按公会统一发')}>
+              {busy ? <Spinner /> : <Check className="h-3.5 w-3.5" />} {tr('批准')}
+            </button>
           </div>
+          {tooMuch && <div className="mt-1 text-right text-xs text-rose-300">{tr('超过余额（{0}）', silver(balance))}</div>}
         </div>
       ) : (
         <div className="mt-3 space-y-0.5 border-t border-white/[0.08] pt-3 text-xs text-slate-400">
           {t.status === 'pending' && <div className="italic">{tr('只有大管理可以审批饭票')}</div>}
           {t.status === 'approved' && <div className="text-sky-300">{tr('在「饭票发放」里发放')}</div>}
-          {t.amount !== null && <div className="font-mono text-sm text-boar-400">{tr('-{0} BA币', silver(t.amount))}</div>}
+          {t.amount !== null && (t.status === 'returned' ? <div className="font-mono text-sm text-orange-300">{tr('已退还 {0} BA币', silver(t.amount))}</div> : <div className="font-mono text-sm text-boar-400">{tr('-{0} BA币', silver(t.amount))}</div>)}
           {t.adminNote && <div className="text-sky-300">{tr('备注：{0}', t.adminNote)}</div>}
           {t.rejectReason && <div className="text-rose-300">{tr('原因：{0}', t.rejectReason)}</div>}
           {t.reviewedBy && <div>{tr('审核：{0} {1}', t.reviewedBy, utc(t.reviewedAt))}</div>}
           {t.deliveredBy && <div>{tr('发放：{0} {1}', t.deliveredBy, utc(t.deliveredAt))}</div>}
+          {t.status === 'delivered' && !t.onSite && (
+            <div className="flex justify-end pt-1">
+              <button className="btn-ghost btn-sm text-orange-300" disabled={busy} onClick={() => setReturning(true)} title={tr('东西放进箱子 24 小时没人领、退回来了')}>
+                <Undo2 className="h-3.5 w-3.5" /> {tr('未领取退回')}
+              </button>
+            </div>
+          )}
           {t.status === 'approved' && isAdmin && (
             <div className="flex justify-end gap-2 pt-1">
               {t.items.length > 0 && (
@@ -346,6 +367,15 @@ function TicketCard({
           )}
         </div>
       )}
+      <Confirm
+        open={returning}
+        title={tr('未领取退回')}
+        body={tr('{0} 24 小时没领这张饭票、东西已经退回来了？会退还 {1} BA币，饭票改成「已退回」，成员收到私信。', t.memberName, silver(t.amount ?? 0))}
+        confirmText={tr('退回')}
+        danger
+        onClose={() => setReturning(false)}
+        onConfirm={doReturn}
+      />
     </div>
   );
 }

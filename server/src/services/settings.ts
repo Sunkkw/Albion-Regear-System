@@ -131,6 +131,14 @@ export interface Settings {
   tickets: TicketSettings;
   /** DC ↔ KOOK 消息互通 */
   bridge: { pairs: BridgePair[] };
+  /** 出勤赛季：按开始时间排，每个赛季到下一个赛季开始为止；第一个可以不填开始（= 之前的全部） */
+  seasons: Season[];
+}
+
+export interface Season {
+  name: string;
+  /** ISO 时间；空 = 从最早开始 */
+  start: string;
 }
 
 export interface TicketSettings {
@@ -237,6 +245,7 @@ export const DEFAULT_SETTINGS: Settings = {
     welcomeText: '管理员会尽快回复。问题解决后点下面的「🔒 归档」。',
   },
   bridge: { pairs: [] },
+  seasons: [],
 };
 
 /** 所有自家公会（主公会在第一个） */
@@ -483,6 +492,28 @@ export async function updateSettings(patch: Record<string, unknown>, actorId: st
     }
     if (types.length === 0 || types.length > 30) throw badRequest('出勤类型数量必须是 1-30 个');
     next.attendanceTypes = types;
+  }
+
+  if ('seasons' in patch) {
+    if (!Array.isArray(patch.seasons)) throw badRequest('赛季格式不对');
+    const seen = new Set<string>();
+    const seasons: Season[] = [];
+    for (const raw of patch.seasons as Array<Record<string, unknown>>) {
+      const name = String(raw?.name ?? '').trim();
+      const startRaw = String(raw?.start ?? '').trim();
+      if (!name && !startRaw) continue;
+      if (!name) throw badRequest('赛季没填名字');
+      if (name.length > 20) throw badRequest(`赛季名太长：${name}`);
+      if (seen.has(name)) throw badRequest(`赛季重复：${name}`);
+      const start = startRaw ? new Date(startRaw) : null;
+      if (start && Number.isNaN(start.getTime())) throw badRequest(`${name} 的开始时间不对`);
+      seen.add(name);
+      seasons.push({ name, start: start ? start.toISOString() : '' });
+    }
+    seasons.sort((a, b) => (a.start || '').localeCompare(b.start || ''));
+    if (seasons.filter(x => !x.start).length > 1) throw badRequest('只有第一个赛季可以不填开始时间');
+    if (seasons.length > 50) throw badRequest('赛季太多了');
+    next.seasons = seasons;
   }
 
   if ('attendance' in patch) {

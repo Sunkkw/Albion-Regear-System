@@ -6,7 +6,8 @@ import { Download } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { qs, useApi } from '@/lib/api';
 import { utc } from '@/lib/format';
-import { ErrorBox, Loading, PageHeader, RangeSelect } from '@/components/ui';
+import { useSeasonRange } from '@/components/season-range';
+import { ErrorBox, Loading, PageHeader } from '@/components/ui';
 
 interface Matrix {
   sessions: Array<{ id: string; name: string; startTime: string }>;
@@ -14,12 +15,11 @@ interface Matrix {
 }
 
 export default function AttendancePage() {
-  const [range, setRange] = useState('14d');
-  const r = range === 'all' ? '' : range;
+  const { param: r, select } = useSeasonRange('14d');
 
   return (
     <>
-      <PageHeader title={tr('出勤')} subtitle={tr('列 = 这段时间已结束、计入出勤率的 CTA 场次；报名上位置算出勤（只报了待定、或被标缺勤的不算）。分数来自成员的「出勤申请」。')} actions={<RangeSelect value={range} onChange={setRange} />} />
+      <PageHeader title={tr('出勤')} subtitle={tr('列 = 这段时间已结束、计入出勤率的 CTA 场次；报名上位置算出勤（只报了待定、或被标缺勤的不算）。分数来自成员的「出勤申请」。')} actions={select} />
       <MatrixTab range={r} />
     </>
   );

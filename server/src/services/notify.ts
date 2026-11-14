@@ -191,6 +191,16 @@ export function noticeMealOnSiteVoided(memberId: string, amount: number) {
   });
 }
 
+/** 饭票 24 小时没领、东西退回了：退还多少 BA币 */
+export function noticeMealReturned(memberId: string, amount: number) {
+  const coins = amount.toLocaleString('en-US');
+  return notifyMember(memberId, {
+    zh: `↩️ 你的饭票 24 小时没有领取，东西已退回，退还 ${coins} BA币。需要的话请重新申请。`,
+    en: `↩️ Your meal ticket wasn't picked up within 24 hours, so the items were returned and ${coins} BA coins refunded. Please submit a new request if you still need them.`,
+    ko: `↩️ 식권을 24시간 안에 수령하지 않아 물품이 반환되었고 ${coins} BA 코인이 환불되었습니다. 필요하면 다시 신청해 주세요.`,
+  });
+}
+
 /* ------------------------------ 驳回 ------------------------------ */
 
 const groupBy = <T extends { memberId: string }>(rows: T[]) => {

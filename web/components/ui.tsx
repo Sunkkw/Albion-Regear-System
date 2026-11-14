@@ -221,10 +221,10 @@ export const RANGES = [
   { value: 'all', label: tr('全部') },
 ];
 
-export function RangeSelect({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function RangeSelect({ value, onChange, extra = [] }: { value: string; onChange: (value: string) => void; extra?: Array<{ value: string; label: string }> }) {
   return (
-    <div className="glass inline-flex gap-0.5 rounded-[10px] p-0.5">
-      {RANGES.map(r => (
+    <div className="glass inline-flex flex-wrap gap-0.5 rounded-[10px] p-0.5">
+      {[...extra, ...RANGES].map(r => (
         <button
           key={r.value}
           onClick={() => onChange(r.value)}

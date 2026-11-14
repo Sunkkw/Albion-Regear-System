@@ -103,7 +103,11 @@ export default function MealTicketsPage() {
                     {t.request && <div className={clsx('whitespace-pre-wrap text-slate-100', t.items.length > 0 && 'mt-1 text-xs text-slate-300')}>{t.request}</div>}
                     {t.items.length > 0 && t.status !== 'delivered' && <div className="mt-1 text-[11px] text-slate-500">{tr('估价 {0}', silver(t.estValue))}</div>}
                     {t.adminNote && <div className="mt-1 text-xs text-sky-300">{tr('管理员：{0}', t.adminNote)}</div>}
-                    {t.rejectReason && <div className="mt-1 text-xs text-rose-300">{tr('驳回：{0}', t.rejectReason)}</div>}
+                    {t.status === 'returned' ? (
+                      <div className="mt-1 text-xs text-orange-300">{tr('24 小时没有领取，东西已退回，退还 {0} BA币', silver(t.amount ?? 0))}</div>
+                    ) : (
+                      t.rejectReason && <div className="mt-1 text-xs text-rose-300">{tr('驳回：{0}', t.rejectReason)}</div>
+                    )}
                     <div className="mt-1">
                       <MealLockerInfo ticket={t} lockerLabel={data?.lockerLabel ?? null} />
                     </div>

@@ -6,7 +6,8 @@ import Link from 'next/link';
 import { Search, Trophy } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { qs, useApi } from '@/lib/api';
-import { Empty, ErrorBox, Loading, PageHeader, RangeSelect, Stat } from '@/components/ui';
+import { useSeasonRange } from '@/components/season-range';
+import { Empty, ErrorBox, Loading, PageHeader, Stat } from '@/components/ui';
 import { ScoreBreakdownModal } from '@/components/score-breakdown';
 
 interface ScoresResponse {
@@ -19,8 +20,8 @@ interface ScoresResponse {
 
 /** 出勤分数：能提交出勤申请的成员都能看（排行 + 自己的分数） */
 export default function AttendanceScoresPage() {
-  const [range, setRange] = useState('30d');
-  const { data, error, loading, reload } = useApi<ScoresResponse>(`/attendance-scores${qs({ range: range === 'all' ? '' : range })}`);
+  const { param: r, select, season } = useSeasonRange('30d');
+  const { data, error, loading, reload } = useApi<ScoresResponse>(`/attendance-scores${qs({ range: r })}`);
   const [viewing, setViewing] = useState<{ playerId: string; name: string } | null>(null);
   const [search, setSearch] = useState('');
   const [guilds, setGuilds] = useState<string[]>([]);
@@ -44,7 +45,7 @@ export default function AttendanceScoresPage() {
             </Link>
           </>
         }
-        actions={<RangeSelect value={range} onChange={setRange} />}
+        actions={select}
       />
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}
@@ -58,7 +59,7 @@ export default function AttendanceScoresPage() {
           <div className="grid gap-4 xl:grid-cols-[1fr_300px]">
             <div className="card overflow-hidden">
               <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] px-4 py-2">
-                <span className="text-sm font-semibold text-slate-100">{tr('累计分数排行')}</span>
+                <span className="text-sm font-semibold text-slate-100">{season ? tr('{0} 赛季排行', season.name) : tr('累计分数排行')}</span>
                 {(data.guilds?.length ?? 0) > 1 &&
                   data.guilds.map(g => (
                     <button
@@ -136,7 +137,7 @@ export default function AttendanceScoresPage() {
           </div>
         </>
       )}
-      <ScoreBreakdownModal api="/attendance-scores" player={viewing} range={range === 'all' ? '' : range} onClose={() => setViewing(null)} />
+      <ScoreBreakdownModal api="/attendance-scores" player={viewing} range={r} onClose={() => setViewing(null)} />
     </>
   );
 }

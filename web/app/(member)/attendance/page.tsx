@@ -7,7 +7,8 @@ import { CalendarCheck } from 'lucide-react';
 import { useState } from 'react';
 import { qs, useApi } from '@/lib/api';
 import { utc } from '@/lib/format';
-import { Empty, ErrorBox, Loading, PageHeader, RangeSelect, Stat } from '@/components/ui';
+import { useSeasonRange } from '@/components/season-range';
+import { Empty, ErrorBox, Loading, PageHeader, Stat } from '@/components/ui';
 
 interface MyAttendance {
   total: number;
@@ -17,8 +18,8 @@ interface MyAttendance {
 }
 
 export default function MyAttendancePage() {
-  const [range, setRange] = useState('30d');
-  const { data, error, loading, reload } = useApi<MyAttendance>(`/attendance${qs({ range: range === 'all' ? '' : range })}`);
+  const { param: r, select } = useSeasonRange('30d');
+  const { data, error, loading, reload } = useApi<MyAttendance>(`/attendance${qs({ range: r })}`);
 
   return (
     <>
@@ -30,7 +31,7 @@ export default function MyAttendancePage() {
             <Link className="text-boar-400" href="/attendance-apply">{tr('出勤申请')}</Link>{' '}{tr('提交，批准后计入。')}
           </>
         }
-        actions={<RangeSelect value={range} onChange={setRange} />}
+        actions={select}
       />
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}

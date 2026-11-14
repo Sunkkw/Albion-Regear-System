@@ -60,7 +60,7 @@ export interface MealTicket {
   changes: MealChange[];
   estValue: number;
   evidenceUrl: string | null;
-  status: 'pending' | 'approved' | 'packed' | 'delivered' | 'rejected' | 'withdrawn';
+  status: 'pending' | 'approved' | 'packed' | 'delivered' | 'returned' | 'rejected' | 'withdrawn';
   amount: number | null;
   adminNote: string | null;
   rejectReason: string | null;
@@ -89,6 +89,7 @@ export const MEAL_STATUS: Record<string, { label: string; cls: string }> = {
   // 以前打包单流程的状态（已停用，启动时会收回「待发放」）
   packed: { label: tr('待发放'), cls: 'bg-sky-500/15 text-sky-300' },
   delivered: { label: tr('已发放'), cls: 'bg-emerald-500/15 text-emerald-300' },
+  returned: { label: tr('已退回'), cls: 'bg-orange-500/15 text-orange-300' },
   rejected: { label: tr('已驳回'), cls: 'bg-rose-500/15 text-rose-300' },
   withdrawn: { label: tr('已撤回'), cls: 'bg-white/[0.08] text-slate-400' },
 };

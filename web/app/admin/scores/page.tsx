@@ -6,7 +6,8 @@ import Link from 'next/link';
 import { Download, Plus, Search, Trophy, Users } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { post, qs, useApi } from '@/lib/api';
-import { Empty, ErrorBox, Field, Loading, Modal, PageHeader, RangeSelect, Spinner, useToast } from '@/components/ui';
+import { useSeasonRange } from '@/components/season-range';
+import { Empty, ErrorBox, Field, Loading, Modal, PageHeader, Spinner, useToast } from '@/components/ui';
 import { ScoreBreakdownModal } from '@/components/score-breakdown';
 
 interface Row {
@@ -31,8 +32,7 @@ interface Matrix {
 const NO_GUILD = '-';
 
 export default function ScoresPage() {
-  const [range, setRange] = useState('30d');
-  const r = range === 'all' ? '' : range;
+  const { param: r, select } = useSeasonRange('30d');
   const matrix = useApi<Matrix>(`/admin/attendance/matrix${qs({ range: r })}`);
   const kinds = useApi<{ kinds: Array<{ kind: string; count: number; score: number }> }>(`/admin/attendance-claims-by-kind${qs({ range: r })}`);
   const total = kinds.data?.kinds.reduce((s, k) => s + k.score, 0) ?? 0;
@@ -91,7 +91,7 @@ export default function ScoresPage() {
         }
         actions={
           <>
-            <RangeSelect value={range} onChange={setRange} />
+            {select}
             <button className="btn-ghost" onClick={() => setAdding({ players: [], byName: true })}>
               <Users className="h-4 w-4" />{' '}{tr('按名字批量加分')}</button>
             <a className="btn-ghost" href={`/api/admin/attendance/export${qs({ range: r })}`}>

@@ -65,6 +65,7 @@ router.get(
         roleMultipliers: settings.roleMultipliers,
         roleNamesZh: settings.roleNamesZh,
         bsGroupNames: [...new Set((settings.bsGroups ?? []).map(g => g.name))],
+        seasons: settings.seasons ?? [],
       },
     };
   })

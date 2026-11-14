@@ -8,7 +8,7 @@ import { assertNotSelfCredit, audit, type Actor } from './audit';
 import { itemJsonPatterns, slotOfItem } from './catalog';
 import { getRegearPriceIndex } from './prices';
 import { assignMissingLockers, getLockerLayout, lockerSortKey } from './lockers';
-import { inBackground, noticeMealAssigned, noticeMealDelivered, noticeMealOnSite, noticeMealOnSiteVoided, noticeMealRejected } from './notify';
+import { inBackground, noticeMealAssigned, noticeMealDelivered, noticeMealOnSite, noticeMealOnSiteVoided, noticeMealRejected, noticeMealReturned } from './notify';
 import { getSettings, ourGuilds } from './settings';
 import { gameName, MEMBER_WITH_CHARACTERS } from './members';
 import { guildIdsByMember } from './points';
@@ -25,7 +25,7 @@ import { checkMealPerRequest, isCustomItem, isCustomOnMenu, mealItemLabels, meal
  * 撤回 / 驳回只改状态，记录两边都留着。
  */
 
-export const MEAL_TICKET_STATUSES = ['pending', 'approved', 'delivered', 'rejected', 'withdrawn'] as const;
+export const MEAL_TICKET_STATUSES = ['pending', 'approved', 'delivered', 'returned', 'rejected', 'withdrawn'] as const;
 export const MEAL_ITEMS_MAX = 50;
 const MEAL_COUNT_MAX = 9999;
 const NOTE_MAX = 500;
@@ -690,8 +690,13 @@ export async function undeliverMeal(actor: Actor, ticketId: string) {
     for (const ledgerId of new Set(tickets.map(t => t.ledgerId).filter((v): v is string => Boolean(v)))) {
       const entry = await tx.pointsLedger.findUnique({ where: { id: ledgerId } });
       if (!entry || (await tx.pointsLedger.findFirst({ where: { reversalOf: ledgerId } }))) continue;
+      // 同一次发放里有的饭票已经「未领取退回」退过钱了：只退还剩下这几张的份额
+      const share = tickets.filter(t => t.ledgerId === ledgerId).reduce((sum, t) => sum + (t.amount ?? 0), 0);
+      const whole = await tx.mealTicket.count({ where: { ledgerId, status: 'returned' } }) === 0;
+      const refund = whole ? -entry.delta : share;
+      if (refund <= 0) continue;
       await tx.pointsLedger.create({
-        data: { memberId, delta: -entry.delta, kind: 'reversal', reversalOf: entry.id, mealTicketId: entry.mealTicketId, note: '撤销饭票发放', createdBy: actor.id },
+        data: { memberId, delta: refund, kind: 'reversal', reversalOf: whole ? entry.id : null, mealTicketId: entry.mealTicketId, note: '撤销饭票发放', createdBy: actor.id },
       });
     }
     await tx.mealTicket.updateMany({
@@ -701,6 +706,45 @@ export async function undeliverMeal(actor: Actor, ticketId: string) {
     return tickets.map(t => t.id);
   }));
   await audit(actor, 'meal.undeliver', ticketId, { memberId, tickets: ids });
+}
+
+/**
+ * 未领取退回：东西放进箱子 24 小时没人拿，游戏里退回来了 → 这张饭票改成「已退回」，
+ * 退还这张扣的 BA币（一次发放好几张时只退这张的份额），东西放回库存，私信告诉成员。
+ */
+export async function returnMealTicket(actor: Actor, ticketId: string) {
+  const ticket = await prisma.mealTicket.findUnique({ where: { id: ticketId } });
+  if (!ticket) throw notFound('没有这张饭票');
+  if (ticket.status !== 'delivered') throw badRequest('只有「已发放」的饭票可以退回');
+  if (ticket.onSite) throw badRequest('现场兑换是当面给的，要撤销请用「撤销」');
+  assertNotSelfCredit(actor, ticket.memberId); // 退回 = 退钱
+  const refunded = await walletSerial(() =>
+    prisma.$transaction(async tx => {
+      const { count } = await tx.mealTicket.updateMany({
+        where: { id: ticketId, status: 'delivered' },
+        data: { status: 'returned', rejectReason: '24 小时未领取，已退回', reviewedBy: actor.name, reviewedAt: new Date() },
+      });
+      if (!count) throw badRequest('这张饭票刚被别人处理过，请刷新');
+      let refunded = 0;
+      const entry = ticket.ledgerId ? await tx.pointsLedger.findUnique({ where: { id: ticket.ledgerId } }) : null;
+      // 整条流水已经被冲正过（撤销发放）就不再退
+      if (entry && !(await tx.pointsLedger.findFirst({ where: { reversalOf: entry.id } }))) {
+        const siblings = await tx.mealTicket.count({ where: { ledgerId: entry.id, id: { not: ticketId } } });
+        refunded = siblings === 0 ? -entry.delta : ticket.amount ?? 0;
+        if (refunded > 0) {
+          await tx.pointsLedger.create({
+            data: { memberId: ticket.memberId, delta: refunded, kind: 'reversal', reversalOf: siblings === 0 ? entry.id : null, mealTicketId: ticket.id, note: '饭票未领取退回', createdBy: actor.id },
+          });
+        }
+      }
+      // 东西回到公会手里：放回库存（发了多少退多少）
+      await returnMealStock(tx, parseMealItems(ticket.itemsJson).map(i => ({ ...i, count: givenCount(i) })));
+      return refunded;
+    })
+  );
+  await audit(actor, 'meal.return', ticketId, { memberId: ticket.memberId, refunded });
+  inBackground(() => noticeMealReturned(ticket.memberId, refunded));
+  return { refunded };
 }
 
 /** 不发了：这个人没货 / 余额不够等原因发不了 → 这几张饭票驳回（不扣钱，私信告诉他原因） */

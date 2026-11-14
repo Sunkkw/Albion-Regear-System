@@ -141,6 +141,7 @@ const ACTIONS: Record<string, string> = {
   'meal.onsite': tr('饭票现场兑换'),
   'meal.assignable': tr('饭票指定开关'),
   'meal.onsite_void': tr('撤销饭票现场兑换'),
+  'meal.return': tr('饭票未领取退回'),
   'attendanceGroup.team': tr('上传组队队伍截图'),
   'attendanceGroup.create': tr('发起组队出勤'),
   'attendanceGroup.join': tr('加入组队出勤'),

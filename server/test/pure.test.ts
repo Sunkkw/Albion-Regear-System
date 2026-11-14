@@ -179,3 +179,16 @@ test('lockerSetOfLabel: 按套名前缀认，最长优先，区号对不上也�
   assert.equal(lockerSetOfLabel('A-07', layout), null);
   assert.equal(lockerSetOfLabel('Goblinsville A-01', layout), null);
 });
+
+test('时间范围：赛季「开始~结束」，结束不含；任一边可空', async () => {
+  const { parseRange } = await import('../src/http');
+  const r = parseRange({ range: '2026-11-15T00:00:00.000Z~2027-02-01T00:00:00.000Z' });
+  assert.equal(r.from?.toISOString(), '2026-11-15T00:00:00.000Z');
+  assert.equal(r.to?.toISOString(), '2027-01-31T23:59:59.999Z');
+  const first = parseRange({ range: '~2026-11-15T00:00:00.000Z' });
+  assert.equal(first.from, null);
+  assert.equal(first.to?.toISOString(), '2026-11-14T23:59:59.999Z');
+  const open = parseRange({ range: '2026-11-15T00:00:00.000Z~' });
+  assert.equal(open.to, null);
+  assert.equal(parseRange({ range: 'all' }).from, null);
+});
