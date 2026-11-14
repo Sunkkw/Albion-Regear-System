@@ -215,7 +215,6 @@ export async function createAttendanceClaims(member: Member, characterId: unknow
           },
         });
         if (duplicate) throw badRequest(`「${character.name}」在这个时间附近已经申请过 ${row.type.name}`);
-        if (await groupEntryNear(character.id, row.type.name, row.eventTime)) throw badRequest(`「${character.name}」已经在这个时间附近的 ${row.type.name} 组队里了`);
       });
     }
 
@@ -257,23 +256,6 @@ export async function withdrawAttendanceClaim(member: Member, id: string) {
   if (!count) throw badRequest('只能撤回待批准的申请');
   if (claim.evidencePath) await fs.promises.unlink(path.join(config.uploadsDir, claim.evidencePath)).catch(() => undefined);
   await audit({ id: member.id, name: member.displayName }, 'attendanceClaim.withdraw', id);
-}
-
-/** 这个角色在 time 前后 10 分钟内有没有加入同类型、没被驳回的组队出勤（excludeGroupId = 不算这一组） */
-export async function groupEntryNear(characterId: string, kind: string, time: Date, excludeGroupId?: string) {
-  const entry = await prisma.attendanceGroupEntry.findFirst({
-    where: {
-      characterId,
-      group: {
-        kind,
-        status: { not: 'rejected' },
-        ...(excludeGroupId ? { id: { not: excludeGroupId } } : {}),
-        eventTime: { gte: new Date(time.getTime() - DUPLICATE_WINDOW_MS), lte: new Date(time.getTime() + DUPLICATE_WINDOW_MS) },
-      },
-    },
-    select: { id: true },
-  });
-  return Boolean(entry);
 }
 
 function serialize(claim: AttendanceClaim & { member?: Member | null }) {

@@ -63,9 +63,11 @@ test('组队出勤：发起 → 队友加入 → 提交锁表 → 整组批准�
   await assert.rejects(g.setTeamEvidence(lead, group.code, 'attendance/t/party2.png'), /已经锁定/);
   await assert.rejects(g.joinAttendanceGroup(c, group.code, { characterId: 'char-Charlie', role: 'DPS', evidencePath: null }), /已经锁定/);
 
-  // 组里的人不能再单独交同一场
-  const { createAttendanceClaim } = await import('../src/services/attendanceClaims');
-  await assert.rejects(createAttendanceClaim(a, { characterId: 'char-Alpha', kind: '金球', role: 'DPS', captain: 'Lead', time: at(22), note: null, evidencePath: null }), /组队里/);
+  // 同一时间可能有两个球：同一角色可以再进另一个组（没有 10 分钟 CD）
+  const second = await g.createAttendanceGroup(b, { ...base, characterId: 'char-Bravo', captain: 'Bravo', evidencePath: 'attendance/t/orb2.png' });
+  await g.joinAttendanceGroup(a, second.code, { characterId: 'char-Alpha', role: 'DPS', evidencePath: null });
+  assert.equal((await g.memberGroup(a, second.code)).entries.length, 2);
+  await g.cancelAttendanceGroup(b, second.code);
 
   const list = await g.adminGroups('pending', 1, 20);
   assert.equal(list.groups.length, 1);
@@ -88,7 +90,7 @@ test('组队出勤：发起 → 队友加入 → 提交锁表 → 整组批准�
   assert.equal((await prisma.attendanceGroup.findUnique({ where: { id: group.id } }))?.status, 'rejected');
 });
 
-test('组队出勤：已经单独申请过的不能加入同一场；设置要求截图时队友必须传；过了时限自动锁表', async () => {
+test('组队出勤：单独申请过的也能加入同时间的组（管理员看到重复标记）；设置要求截图时队友必须传；过了时限自动锁表', async () => {
   const { default: prisma } = await import('../src/db');
   const { updateSettings } = await import('../src/services/settings');
   const { createAttendanceClaim } = await import('../src/services/attendanceClaims');
@@ -97,7 +99,9 @@ test('组队出勤：已经单独申请过的不能加入同一场；设置要�
 
   await createAttendanceClaim(solo, { characterId: 'char-Solo', kind: '紫风', role: 'DPS', captain: 'Lead2', time: at(30), note: null, evidencePath: null });
   const group = await g.createAttendanceGroup(lead, { characterId: 'char-Lead2', role: 'Tank', kind: '紫风', count: 1, captain: 'Lead2', time: at(28), note: null, evidencePath: 'attendance/t/t2.png' });
-  await assert.rejects(g.joinAttendanceGroup(solo, group.code, { characterId: 'char-Solo', role: 'DPS', evidencePath: null }), /已经申请过/);
+  await g.joinAttendanceGroup(solo, group.code, { characterId: 'char-Solo', role: 'DPS', evidencePath: null });
+  const flagged = (await g.adminGroups('open', 1, 20)).groups.find(x => x.id === group.id)!;
+  assert.equal(flagged.entries.find(e => e.characterName === 'Solo')?.duplicate, true);
 
   await updateSettings({ groupEntryEvidenceRequired: true }, 'test');
   const other = await player('Other2');

@@ -15,7 +15,6 @@ import {
   claimScore,
   DUPLICATE_WINDOW_MS,
   floorMinute,
-  groupEntryNear,
   multiplierFor,
   roleMultiplier,
   typeScore,
@@ -61,22 +60,6 @@ async function ownCharacter(member: Member, characterId: unknown) {
   return character;
 }
 
-/** 同一角色、同一类型、前后 10 分钟：已经单独申请过 / 在别的组里 */
-async function assertNoDuplicate(character: { id: string; name: string }, kind: string, time: Date, groupId?: string) {
-  const claim = await prisma.attendanceClaim.findFirst({
-    where: {
-      characterId: character.id,
-      kind,
-      status: { not: 'rejected' },
-      ...(groupId ? { OR: [{ groupId: null }, { groupId: { not: groupId } }] } : {}),
-      eventTime: { gte: new Date(time.getTime() - DUPLICATE_WINDOW_MS), lte: new Date(time.getTime() + DUPLICATE_WINDOW_MS) },
-    },
-    select: { id: true },
-  });
-  if (claim) throw badRequest(`「${character.name}」在这个时间附近已经申请过 ${kind}`);
-  if (await groupEntryNear(character.id, kind, time, groupId)) throw badRequest(`「${character.name}」已经在这个时间附近的 ${kind} 组队里了`);
-}
-
 async function groupType(kind: unknown) {
   const type = await typeScore(kind);
   if (!typeCountable(type)) throw badRequest('组队出勤只能选球 / 风这类可填数量的类型');
@@ -112,7 +95,6 @@ export async function createAttendanceGroup(member: Member, input: CreateGroupIn
   const note = typeof input.note === 'string' ? input.note.trim().slice(0, 300) || null : null;
 
   return withCharacterLock(character.id, async () => {
-    await assertNoDuplicate(character, type.name, eventTime);
     const group = await prisma.attendanceGroup.create({
       data: {
         code: await uniqueCode(),
@@ -150,7 +132,6 @@ export async function joinAttendanceGroup(member: Member, code: string, input: {
   if (settings.groupEntryEvidenceRequired && !evidencePath) throw badRequest('加入组队要上传自己的截图');
 
   return withCharacterLock(character.id, async () => {
-    await assertNoDuplicate(character, group.kind, group.eventTime, group.id);
     const data = { characterId: character.id, characterName: character.name, role, evidencePath };
     try {
       const entry = existing
