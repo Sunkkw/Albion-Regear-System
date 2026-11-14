@@ -1,7 +1,7 @@
 'use client';
 
 import { tr, trText } from '@/lib/i18n';
-import { Play, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Play, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { post, put, useApi } from '@/lib/api';
 import { ago, SLOT_LABELS } from '@/lib/format';
@@ -133,6 +133,15 @@ interface Settings {
   attendanceTypes: Array<{ name: string; score: number; countable?: boolean; fixedMultiplier?: boolean; ctaHold?: boolean }>;
   attendance: { minGuildPlayers: number; minTotalPlayers: number };
   seasons?: Array<{ name: string; start: string }>;
+}
+
+/** 把第 from 个挪到第 to 个 */
+function moveItem<T>(list: T[], from: number, to: number): T[] {
+  if (to < 0 || to >= list.length) return list;
+  const next = [...list];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
 }
 
 /** ISO → datetime-local 输入框用的本地时间 */
@@ -535,12 +544,33 @@ export function SettingsForm({ part }: { part: 'servers' | 'general' }) {
         </Section>
 
         <Section title={tr('出勤类型与分数')} desc={tr('成员「出勤申请」和管理员确认场次时的下拉选单。改分数只影响之后的申请；已提交的按当时的分数（批准时改类型会按新分数）。')}>
-          <p className="mb-2 text-xs text-slate-500">{tr('「可填数量」：成员可以填拿了几个（球 / 风），分数 × 数量。「固定 1 倍」：这个类型不乘位置倍率，不影响其他类型。「CTA 拦截」：报了 CTA 的人在 CTA 期间交这个类型，放进审批页的「CTA 拦截」由管理员处理。')}</p>
+          <p className="mb-2 text-xs text-slate-500">{tr('用左边的箭头调顺序，成员的下拉选单按这个顺序显示，改完记得保存。')} {tr('「可填数量」：成员可以填拿了几个（球 / 风），分数 × 数量。「固定 1 倍」：这个类型不乘位置倍率，不影响其他类型。「CTA 拦截」：报了 CTA 的人在 CTA 期间交这个类型，放进审批页的「CTA 拦截」由管理员处理。')}</p>
           <div className="space-y-2">
             {s.attendanceTypes.map((type, i) => (
               <div key={i} className="flex flex-wrap items-center gap-2 border-b border-white/[0.05] pb-2 sm:flex-nowrap sm:border-0 sm:pb-0">
+                {/* 调顺序：成员的下拉选单按这里的顺序显示 */}
+                <div className="flex shrink-0 flex-col">
+                  <button
+                    className="rounded p-0.5 text-slate-500 hover:text-slate-100 disabled:opacity-30"
+                    disabled={i === 0}
+                    onClick={() => setS({ ...s, attendanceTypes: moveItem(s.attendanceTypes, i, i - 1) })}
+                    aria-label={tr('上移')}
+                    title={tr('上移')}
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    className="rounded p-0.5 text-slate-500 hover:text-slate-100 disabled:opacity-30"
+                    disabled={i === s.attendanceTypes.length - 1}
+                    onClick={() => setS({ ...s, attendanceTypes: moveItem(s.attendanceTypes, i, i + 1) })}
+                    aria-label={tr('下移')}
+                    title={tr('下移')}
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
+                </div>
                 <input
-                  className="input min-w-0 flex-1 basis-full sm:basis-auto"
+                  className="input min-w-0 flex-1 sm:basis-auto"
                   placeholder={tr('类型名')}
                   value={type.name}
                   onChange={e => setS({ ...s, attendanceTypes: s.attendanceTypes.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })}

@@ -2538,4 +2538,5 @@ export const EN: Record<string, string> = {
   "24 小时没有领取，东西已退回，退还 {0} BA币": "Not picked up within 24 hours; items returned and {0} BA coins refunded",
   "已退还 {0} BA币": "Refunded {0} BA coins",
   "饭票未领取退回": "Meal ticket returned (not picked up)",
+  "用左边的箭头调顺序，成员的下拉选单按这个顺序显示，改完记得保存。": "Use the arrows on the left to reorder; members' dropdowns follow this order. Remember to save.",
 };
