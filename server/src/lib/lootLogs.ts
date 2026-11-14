@@ -190,36 +190,80 @@ export function sourceOf(row: Pick<PickupRow, 'fromName' | 'fromGuild' | 'fromAl
  * 同一份文件里的不去重（一个人 1 秒里舔两件一样的是真的两件）；每条保留的记录从每份别的文件最多吸收一条。
  */
 type DedupeRow = { at: Date; looter: string; itemId: string; quantity: number; fromName: string; uploadId: string };
+/** 校正时钟后，相差这么多以内算同一次拾取 */
+const DEDUPE_TOLERANCE_MS = 3000;
 const dedupeKey = (row: DedupeRow) => `${row.looter.toLowerCase()}|${row.itemId}|${row.quantity}|${row.fromName.toLowerCase()}`;
 
 /**
- * 每个记录人电脑的时钟不一样（实测两份文件稳定差 4.1 秒），先估出每份文件相对最大那份的时差：
- * 同 key、相差 2 分钟以内的最近一条，取差值的中位数（至少 5 对才算，不然当 0）。
+ * 每个记录人电脑的时钟不一样（实测有差 4 秒的，也有差 5 分多钟的），先估出每份文件的时差：
+ * 1. 两两比较：同 key、相差 15 分钟以内的最近一条，取差值的中位数；至少 5 对、并且一半以上的差值
+ *    离中位数不超过 3 秒才算数（不然可能是凑巧同名的拾取）。
+ * 2. 能对上的文件连成一组（不一定都和最大那份重叠，比如两队人各自记录），按配对数从多到少
+ *    串成一棵树，以组里最大的那份为 0 往外推。对不上任何文件的当 0。
  */
+const OFFSET_WINDOW_MS = 15 * 60_000;
+const OFFSET_MIN_PAIRS = 5;
+
 export function uploadClockOffsets(rows: DedupeRow[]): Map<string, number> {
-  const byUpload = new Map<string, DedupeRow[]>();
-  for (const row of rows) byUpload.set(row.uploadId, [...(byUpload.get(row.uploadId) ?? []), row]);
-  const offsets = new Map<string, number>();
-  if (byUpload.size === 0) return offsets;
-  const [refId, refRows] = [...byUpload.entries()].sort((a, b) => b[1].length - a[1].length)[0];
-  const refByKey = new Map<string, number[]>();
-  for (const row of refRows) refByKey.set(dedupeKey(row), [...(refByKey.get(dedupeKey(row)) ?? []), row.at.getTime()]);
-  offsets.set(refId, 0);
-  for (const [uploadId, list] of byUpload) {
-    if (uploadId === refId) continue;
+  const byUpload = new Map<string, Map<string, number[]>>();
+  const sizes = new Map<string, number>();
+  for (const row of rows) {
+    const byKey = byUpload.get(row.uploadId) ?? new Map<string, number[]>();
+    const key = dedupeKey(row);
+    byKey.set(key, [...(byKey.get(key) ?? []), row.at.getTime()]);
+    byUpload.set(row.uploadId, byKey);
+    sizes.set(row.uploadId, (sizes.get(row.uploadId) ?? 0) + 1);
+  }
+  const uploads = [...byUpload.keys()].sort((a, b) => sizes.get(b)! - sizes.get(a)! || a.localeCompare(b));
+
+  /** b 的时钟比 a 快多少毫秒（b.at - a.at）；对不上 = null */
+  const pairOffset = (a: string, b: string): { delta: number; pairs: number } | null => {
+    const refByKey = byUpload.get(a)!;
     const deltas: number[] = [];
-    for (const row of list) {
-      const times = refByKey.get(dedupeKey(row));
-      if (!times) continue;
-      let best: number | null = null;
+    for (const [key, times] of byUpload.get(b)!) {
+      const refTimes = refByKey.get(key);
+      if (!refTimes) continue;
       for (const t of times) {
-        const d = row.at.getTime() - t;
-        if (Math.abs(d) <= 120_000 && (best === null || Math.abs(d) < Math.abs(best))) best = d;
+        let best: number | null = null;
+        for (const r of refTimes) {
+          const d = t - r;
+          if (Math.abs(d) <= OFFSET_WINDOW_MS && (best === null || Math.abs(d) < Math.abs(best))) best = d;
+        }
+        if (best !== null) deltas.push(best);
       }
-      if (best !== null) deltas.push(best);
     }
-    deltas.sort((a, b) => a - b);
-    offsets.set(uploadId, deltas.length >= 5 ? deltas[Math.floor(deltas.length / 2)] : 0);
+    if (deltas.length < OFFSET_MIN_PAIRS) return null;
+    deltas.sort((x, y) => x - y);
+    const delta = deltas[Math.floor(deltas.length / 2)];
+    const close = deltas.filter(d => Math.abs(d - delta) <= DEDUPE_TOLERANCE_MS).length;
+    return close * 2 >= deltas.length ? { delta, pairs: close } : null;
+  };
+
+  const edges: Array<{ a: string; b: string; delta: number; pairs: number }> = [];
+  for (let i = 0; i < uploads.length; i++)
+    for (let j = i + 1; j < uploads.length; j++) {
+      const found = pairOffset(uploads[i], uploads[j]);
+      if (found) edges.push({ a: uploads[i], b: uploads[j], ...found });
+    }
+  edges.sort((x, y) => y.pairs - x.pairs);
+
+  const offsets = new Map<string, number>();
+  for (const root of uploads) {
+    if (offsets.has(root)) continue;
+    offsets.set(root, 0);
+    // 从最大的文件出发，每次挑配对数最多、一头已定一头未定的边
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const e of edges) {
+        const hasA = offsets.has(e.a);
+        const hasB = offsets.has(e.b);
+        if (hasA === hasB) continue;
+        if (hasA) offsets.set(e.b, offsets.get(e.a)! + e.delta);
+        else offsets.set(e.a, offsets.get(e.b)! - e.delta);
+        grew = true;
+        break;
+      }
+    }
   }
   return offsets;
 }
@@ -234,7 +278,7 @@ export function dedupePickups<T extends DedupeRow>(rows: T[]): { kept: T[]; dupl
   for (const row of sorted) {
     const key = dedupeKey(row);
     const list = byKey.get(key) ?? [];
-    const match = list.find(k => k.row.uploadId !== row.uploadId && !k.absorbed.has(row.uploadId) && Math.abs(time(k.row) - time(row)) <= 3000);
+    const match = list.find(k => k.row.uploadId !== row.uploadId && !k.absorbed.has(row.uploadId) && Math.abs(time(k.row) - time(row)) <= DEDUPE_TOLERANCE_MS);
     if (match) {
       match.absorbed.add(row.uploadId);
       duplicates++;

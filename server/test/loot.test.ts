@@ -6,6 +6,7 @@ import { execSync } from 'node:child_process';
 import {
   DEFAULT_LOOT_RULES,
   dedupePickups,
+  uploadClockOffsets,
   excludeReason,
   mergeChestPastes,
   parseChestLog,
@@ -105,6 +106,26 @@ test('去重：不同文件之间先校正时钟差再合并；同一文件里�
     { at: new Date(500), looter: 'x', itemId: 'I', quantity: 1, fromName: 'v', uploadId: 'a' },
   ]);
   assert.equal(twice.kept.length, 2);
+});
+
+test('去重：时钟差几分钟、以及和最大那份文件不重叠的另一组文件，也能校正', () => {
+  // 第一组：a（最大）和 b，b 慢 6.3 秒；第二组：c 和 d（d 慢 5 分钟），和 a/b 完全不重叠
+  const rows: Array<{ at: Date; looter: string; itemId: string; quantity: number; fromName: string; uploadId: string }> = [];
+  for (let i = 0; i < 10; i++) {
+    rows.push({ at: new Date(i * 20_000), looter: `p${i}`, itemId: 'T6_MAIN_SWORD', quantity: 1, fromName: 'e', uploadId: 'a' });
+    rows.push({ at: new Date(i * 20_000 + 6_300), looter: `p${i}`, itemId: 'T6_MAIN_SWORD', quantity: 1, fromName: 'e', uploadId: 'b' });
+  }
+  rows.push({ at: new Date(500_000), looter: 'solo', itemId: 'T6_BAG', quantity: 1, fromName: 'e', uploadId: 'a' });
+  for (let i = 0; i < 8; i++) {
+    rows.push({ at: new Date(5_000_000 + i * 30_000), looter: `q${i}`, itemId: 'T4_CAPEITEM_SMUGGLER@3', quantity: 1, fromName: 'f', uploadId: 'c' });
+    rows.push({ at: new Date(5_000_000 + i * 30_000 - 306_800), looter: `q${i}`, itemId: 'T4_CAPEITEM_SMUGGLER@3', quantity: 1, fromName: 'f', uploadId: 'd' });
+  }
+  const offsets = uploadClockOffsets(rows);
+  assert.equal(offsets.get('b'), 6_300);
+  assert.equal(offsets.get('d')! - offsets.get('c')!, -306_800);
+  const { kept, duplicates } = dedupePickups(rows);
+  assert.equal(duplicates, 18);
+  assert.equal(kept.length, 10 + 1 + 8);
 });
 
 test('箱子日志贴两次不重复计算（取出现次数的最大值）', () => {
