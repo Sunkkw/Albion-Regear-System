@@ -169,6 +169,10 @@ export async function memberDetail(playerId: string, range: Range) {
     inGuild: roster?.inGuild ?? character?.inGuild ?? false,
     firstSeen: roster?.firstSeen ?? null,
     leftAt: roster?.leftAt ?? null,
+    bound: Boolean(character),
+    manual: character?.manualGuildId ? { guildId: character.manualGuildId, at: character.manualAt, by: character.manualBy } : null,
+    guildId: roster?.inGuild ? roster.guildId : null,
+    guilds: ourGuilds(await getSettings()).map(g => ({ id: g.id, name: g.name })),
     member: member
       ? { id: member.id, name: member.displayName, tags: member.tags.map(t => t.tag), lockerLabel: member.lockerLabel, characters: member.characters.map(c => c.name) }
       : null,

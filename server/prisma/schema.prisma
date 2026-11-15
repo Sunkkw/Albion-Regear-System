@@ -114,6 +114,11 @@ model Character {
   boundAt       DateTime  @default(now())
   lastCheckedAt DateTime  @default(now())
   deathsAt      DateTime? // 上次成功拉死亡的时间（死亡同步按这个轮转，最久没拉的先拉）
+  // 管理员手动标「在会」（官方接口迟迟没更新公会时用）：在哪个自家公会。名单同步会一直当他在这个公会，
+  // 等官方名单 / 角色接口里真的出现了就自动清掉
+  manualGuildId String?
+  manualAt      DateTime?
+  manualBy      String?
   member        Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
 
   @@index([memberId])

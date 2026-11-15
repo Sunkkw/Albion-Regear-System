@@ -62,6 +62,7 @@ import {
   updateAttendanceClaim,
 } from '../services/attendanceClaims';
 import { memberDetail, memberTable, overview } from '../services/stats';
+import { setManualGuild } from '../services/sync';
 import { deleteBuild, saveBuild, templateMismatches } from '../services/builds';
 import { adjustSiphon, deleteSiphonAdjust, importSiphon, siphonPlayer, siphonSummary } from '../services/siphon';
 import { runJobNow, jobStatus } from '../jobs/scheduler';
@@ -723,6 +724,11 @@ router.get(
   )
 );
 router.get('/stats/members/:playerId', route(req => memberDetail(req.params.playerId, parseRange(req.query as Record<string, unknown>))));
+// 手动标「在会」：官方接口迟迟没更新公会时用（解锁补装 / 出勤申请，所以要 Regear 权限，路径在 characters 下）
+router.post(
+  '/characters/:id/manual-guild',
+  route(req => setManualGuild(actorOf(req), req.params.id, req.body?.guildId ? str(req.body.guildId, 'guildId', { max: 64 }) : null))
+);
 router.get(
   '/stats/export',
   route(async (req, res) => {

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { Suspense, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { qs, useApi } from '@/lib/api';
+import { api, qs, useApi } from '@/lib/api';
 import { MODE_LABELS, silver, silverShort, STATUS_LABELS, utc } from '@/lib/format';
 import { ItemIcon } from '@/components/items';
 import { useSeasonRange } from '@/components/season-range';
@@ -17,6 +17,10 @@ interface Detail {
   inGuild: boolean;
   firstSeen: string | null;
   leftAt: string | null;
+  bound: boolean;
+  manual: { guildId: string; at: string; by: string | null } | null;
+  guildId: string | null;
+  guilds: Array<{ id: string; name: string }>;
   member: { id: string; name: string; tags: string[]; lockerLabel: string | null; characters: string[] } | null;
   labels: Record<string, string>;
   deathWeapons: Array<{ family: string; name: string; count: number }>;
@@ -36,10 +40,47 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
+function ManualGuild({ data, onDone }: { data: Detail; onDone: () => void }) {
+  const [guildId, setGuildId] = useState(data.guilds[0]?.id ?? '');
+  const [busy, setBusy] = useState(false);
+  const send = async (value: string | null) => {
+    if (!value && !confirm(tr('取消后，下次名单同步按官方数据重新判断，可能又变成已离会。确定？'))) return;
+    setBusy(true);
+    try {
+      await api(`/admin/characters/${encodeURIComponent(data.playerId)}/manual-guild`, { method: 'POST', json: { guildId: value } });
+      onDone();
+    } catch (e) {
+      alert((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (data.manual) {
+    const guild = data.guilds.find(g => g.id === data.manual!.guildId)?.name ?? data.manual.guildId;
+    return (
+      <>
+        <span className="chip bg-amber-500/15 text-amber-300" title={`${data.manual.by ?? ''} ${utc(data.manual.at)}`}>{tr('手动在会 · {0}', guild)}</span>
+        <button className="btn-ghost text-xs" disabled={busy} onClick={() => send(null)}>{tr('取消手动在会')}</button>
+      </>
+    );
+  }
+  if (data.inGuild) return null;
+  return (
+    <span className="inline-flex items-center gap-1" title={tr('官方接口还没更新公会时用：一直当他在所选公会，官方名单里出现后自动取消。')}>
+      <select className="input py-0.5 text-xs" value={guildId} onChange={e => setGuildId(e.target.value)}>
+        {data.guilds.map(g => (
+          <option key={g.id} value={g.id}>{g.name}</option>
+        ))}
+      </select>
+      <button className="btn-ghost text-xs" disabled={busy || !guildId} onClick={() => send(guildId)}>{tr('手动标在会')}</button>
+    </span>
+  );
+}
+
 function Inner() {
   const id = useSearchParams().get('id') ?? '';
   const { param: r, select } = useSeasonRange('30d');
-  const { data, error, loading } = useApi<Detail>(id ? `/admin/stats/members/${encodeURIComponent(id)}${qs({ range: r })}` : null);
+  const { data, error, loading, reload } = useApi<Detail>(id ? `/admin/stats/members/${encodeURIComponent(id)}${qs({ range: r })}` : null);
   if (error) return <ErrorBox error={error} />;
   if (loading || !data) return <Loading />;
   const maxWeapon = Math.max(1, ...data.deathWeapons.map(w => w.count));
@@ -53,6 +94,7 @@ function Inner() {
         subtitle={
           <span className="flex flex-wrap items-center gap-2">
             {data.inGuild ? <span className="chip bg-emerald-500/15 text-emerald-300">{tr('在会')}</span> : <span className="chip bg-rose-500/15 text-rose-300">{tr('已离会 {0}', utc(data.leftAt))}</span>}
+            {data.bound && <ManualGuild data={data} onDone={reload} />}
             {data.member ? (
               <>{tr('网站成员：')}{data.member.name}
                 {data.member.lockerLabel && <LockerTag label={data.member.lockerLabel} />}

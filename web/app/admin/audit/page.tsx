@@ -125,6 +125,8 @@ const ACTIONS: Record<string, string> = {
   'tag.remove': tr('去掉标签'),
   'character.bind': tr('绑定角色'),
   'character.unbind': tr('解绑角色'),
+  'character.manualGuild': tr('手动标在会'),
+  'character.manualGuild.off': tr('取消手动在会'),
   'member.link': tr('合并账号'),
   'attendance.create': tr('新建出勤场次'),
   'attendance.update': tr('修改出勤场次'),

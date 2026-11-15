@@ -124,6 +124,8 @@ const ERRORS: ErrorTable = {
   '没有这场死亡（可能还没同步到）': 'Death not found (it may not be synced yet)',
   '这不是你绑定的角色的死亡': 'This death is not from one of your bound characters',
   '「{0}」已离会，不能再申请新补装': '"{0}" has left the guild and cannot submit new regears',
+  '这个角色没有绑定网站账号': 'This character is not bound to a site account',
+  '不是自家公会': 'Not one of our guilds',
   '已超过 {0} 小时申请时限': 'Past the {0}-hour claim window',
   '这场死亡在补装部位上没有装备': 'This death has no gear in the regear slots',
   '这场死亡已经申请过了': 'This death has already been claimed',

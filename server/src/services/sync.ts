@@ -8,6 +8,8 @@ import {
 } from '../lib/albionApi';
 import { REGION } from './members';
 import { getSettings, ourGuildIds, ourGuilds } from './settings';
+import { badRequest, notFound } from '../http';
+import { audit, type Actor } from './audit';
 
 /**
  * 后台同步：
@@ -148,11 +150,33 @@ export async function syncRoster(): Promise<{ members: number; left: number; ros
       const player = await fetchPlayer(REGION, id).catch(() => null);
       if (player?.GuildId && guildIds.has(player.GuildId)) members.push({ ...player, guildId: player.GuildId });
     }
+    // 管理员手动标了在会的：官方已经能查到 = 清掉手动标记；还查不到 = 当他在标记的那个公会
+    const officialIds = new Set(members.map(m => m.Id));
+    const manual = await prisma.character.findMany({ where: { manualGuildId: { not: null } }, select: { id: true, name: true, manualGuildId: true } });
+    const ourIds = new Set(ourGuilds(settings).map(g => g.id));
+    const manualOnly = new Set<string>();
+    for (const c of manual) {
+      if (officialIds.has(c.id) || !ourIds.has(c.manualGuildId!)) {
+        await prisma.character.update({ where: { id: c.id }, data: { manualGuildId: null, manualAt: null, manualBy: null } });
+        continue;
+      }
+      manualOnly.add(c.id);
+      members.push({ Id: c.id, Name: c.name, guildId: c.manualGuildId! } as (typeof members)[number]);
+    }
     const now = new Date();
     const ids = new Set(members.map(m => m.Id));
     await recordGuildEvents(members, ourGuilds(settings).map(g => g.id), now);
 
     for (const m of members) {
+      if (manualOnly.has(m.Id)) {
+        // 手动标的没有官方数据：别把 fame 清零，名字也用角色上的
+        await prisma.guildRoster.upsert({
+          where: { playerId: m.Id },
+          update: { guildId: m.guildId, inGuild: true, leftAt: null, lastSeen: now },
+          create: { playerId: m.Id, name: m.Name, guildId: m.guildId },
+        });
+        continue;
+      }
       await prisma.guildRoster.upsert({
         where: { playerId: m.Id },
         update: { name: m.Name, guildId: m.guildId, inGuild: true, leftAt: null, lastSeen: now, killFame: Math.round(m.KillFame ?? 0), deathFame: Math.round(m.DeathFame ?? 0) },
@@ -165,6 +189,7 @@ export async function syncRoster(): Promise<{ members: number; left: number; ros
     const left = await prisma.character.updateMany({ where: { inGuild: true, id: { notIn: [...ids] } }, data: { inGuild: false, leftAt: now, lastCheckedAt: now } });
     // 角色改名：跟着名单更新显示名
     for (const m of members) {
+      if (manualOnly.has(m.Id)) continue;
       await prisma.character.updateMany({ where: { id: m.Id, NOT: { name: m.Name } }, data: { name: m.Name } });
     }
 
@@ -202,4 +227,30 @@ export async function recordGuildEvents(members: Array<{ Id: string; Name: strin
     if (old.inGuild && !ids.has(old.playerId) && current.has(old.guildId)) events.push({ playerId: old.playerId, name: old.name, kind: 'leave', guildId: old.guildId, at: now });
   }
   if (events.length) await prisma.guildEvent.createMany({ data: events });
+}
+
+/**
+ * 管理员手动标「在会」/ 取消。guildId = 自家公会 ID；null = 取消（下次名单同步按官方数据重新判断）
+ */
+export async function setManualGuild(actor: Actor, characterId: string, guildId: string | null) {
+  const character = await prisma.character.findUnique({ where: { id: characterId } });
+  if (!character) throw notFound('这个角色没有绑定网站账号');
+  const now = new Date();
+  if (guildId) {
+    const guild = ourGuilds(await getSettings()).find(g => g.id === guildId);
+    if (!guild) throw badRequest('不是自家公会');
+    await prisma.character.update({ where: { id: characterId }, data: { manualGuildId: guildId, manualAt: now, manualBy: actor.name, inGuild: true, leftAt: null } });
+    const before = await prisma.guildRoster.findUnique({ where: { playerId: characterId } });
+    await prisma.guildRoster.upsert({
+      where: { playerId: characterId },
+      update: { guildId, inGuild: true, leftAt: null, lastSeen: now },
+      create: { playerId: characterId, name: character.name, guildId },
+    });
+    if (!before?.inGuild) await prisma.guildEvent.create({ data: { playerId: characterId, name: character.name, kind: 'join', guildId, at: now } });
+    await audit(actor, 'character.manualGuild', characterId, { name: character.name, guildId, guild: guild.name });
+  } else {
+    await prisma.character.update({ where: { id: characterId }, data: { manualGuildId: null, manualAt: null, manualBy: null } });
+    await audit(actor, 'character.manualGuild.off', characterId, { name: character.name });
+  }
+  return { ok: true };
 }
