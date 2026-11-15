@@ -375,6 +375,8 @@ export interface ReconcileInput {
   closedAt: Date | null;
   /** 豁免：小写角色名 → 整个人 / 某些 item_id */
   waived: Map<string, { all: boolean; items: Set<string> }>;
+  /** 管理手动标「已交」：小写角色名 → 整个人 / 某些 item_id（算作交齐） */
+  manualDone?: Map<string, { all: boolean; items: Set<string> }>;
 }
 
 export interface ItemLine {
@@ -386,6 +388,8 @@ export interface ItemLine {
   unitValue: number;
   missingValue: number;
   waived: boolean;
+  /** 管理手动标了已交 */
+  manualDone: boolean;
 }
 
 export interface ExcludedLine {
@@ -537,15 +541,17 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
   for (const [key, acc] of players) {
     const deposits = net.get(key) ?? new Map<string, { dep: number; wd: number }>();
     const waived = input.waived.get(key);
+    const done = input.manualDone?.get(key);
     const items: ItemLine[] = [];
     let overWithdrawn = 0;
     for (const [itemId, due] of acc.due) {
       const cell = deposits.get(itemId) ?? { dep: 0, wd: 0 };
       const netDep = Math.max(0, cell.dep - cell.wd);
       const isWaived = Boolean(waived?.all || waived?.items.has(itemId));
-      const missing = isWaived ? 0 : Math.max(0, due - netDep);
+      const isDone = !isWaived && Boolean(done?.all || done?.items.has(itemId));
+      const missing = isWaived || isDone ? 0 : Math.max(0, due - netDep);
       const unitValue = unitOf(itemId);
-      items.push({ itemId, due, deposited: Math.min(netDep, due), withdrawn: cell.wd, missing, unitValue, missingValue: missing * unitValue, waived: isWaived });
+      items.push({ itemId, due, deposited: isDone ? due : Math.min(netDep, due), withdrawn: cell.wd, missing, unitValue, missingValue: missing * unitValue, waived: isWaived, manualDone: isDone });
     }
     const extra: PlayerResult['extra'] = [];
     for (const [itemId, cell] of deposits) {

@@ -76,12 +76,17 @@ export function createApp() {
         return;
       }
       // 超过 N 天的已经搬到 COS（本地删了）：跳到存储桶的临时链接（几分钟有效，存储桶本身是私有的）
+      // 链接一天内不变：跳转本身也让浏览器缓存到链接快过期（留 1 小时余量），图片由存储桶返回长缓存头
       if (objectStore && !(await fs.promises.access(file).then(() => true, () => false))) {
-        res.set('Cache-Control', 'private, no-store');
-        res.redirect(302, await objectStore.signedUrl(uploadKey(rel)));
+        const { url, validUntil } = await objectStore.stableUrl(uploadKey(rel));
+        const maxAge = Math.max(0, Math.floor((validUntil - Date.now()) / 1000) - 3600);
+        res.set('Cache-Control', `private, max-age=${maxAge}`);
+        res.redirect(302, url);
         return;
       }
-      res.sendFile(file, err => {
+      // 文件名是随机的、内容不会变：浏览器缓存一天，不用每次都来问
+      res.set('Cache-Control', 'private, max-age=86400');
+      res.sendFile(file, { cacheControl: false }, err => {
         if (err && !res.headersSent) res.status(404).end();
       });
     })

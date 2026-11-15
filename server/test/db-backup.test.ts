@@ -20,6 +20,9 @@ function memoryStore(options: { corrupt?: boolean } = {}) {
     async signedUrl(key) {
       return `https://example.invalid/${key}`;
     },
+    async stableUrl(key) {
+      return { url: `https://example.invalid/${key}`, validUntil: Date.now() + 3600_000 };
+    },
   };
   return { store, objects };
 }

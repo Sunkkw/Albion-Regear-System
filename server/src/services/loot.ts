@@ -6,6 +6,7 @@ import { audit, type Actor } from './audit';
 import { getSettings, ourGuilds, bsTag, type Settings } from './settings';
 import { inBackground, notifyMember } from './notify';
 import { lootExemptSet } from './lootExempt';
+import { uploadUrl } from '../lib/uploads';
 import { itemLabels } from './claims';
 import { resolveItemNames, scheduleItemNameFetch } from '../lib/itemNameService';
 import { formatItemLabel, type LocalizedNames } from '../lib/itemNames';
@@ -250,6 +251,25 @@ function waivedOf(due: LootDue) {
   return { all: due.waivedAll, items: new Set(items) };
 }
 
+function manualDoneOf(due: LootDue) {
+  let items: string[] = [];
+  try {
+    items = due.doneItems ? (JSON.parse(due.doneItems) as string[]) : [];
+  } catch {
+    items = [];
+  }
+  return { all: due.doneAll, items: new Set(items) };
+}
+
+function imagesOf(json: string | null): string[] {
+  try {
+    const list = json ? (JSON.parse(json) as unknown) : [];
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 interface Computed {
   day: LootDay;
   rules: LootRules;
@@ -279,6 +299,7 @@ async function computeDay(day: LootDay): Promise<Computed> {
     exempt: lootExemptSet(),
     closedAt: day.status === 'closed' ? day.closedAt : null,
     waived: new Map(dues.map(d => [d.player, waivedOf(d)])),
+    manualDone: new Map(dues.map(d => [d.player, manualDoneOf(d)])),
   });
   return { day, rules, result, dues };
 }
@@ -361,6 +382,9 @@ export async function lootDayView(date: string) {
     prisma.lootChestPaste.findMany({ where: { dayId: day.id }, orderBy: { createdAt: 'asc' } }),
     prisma.member.findMany({ where: { id: { in: memberIds } }, select: { id: true, displayName: true } }),
   ]);
+  // 带 Looter 身份组的人：列表里标出来
+  const looterTags = memberIds.length ? await prisma.memberTag.findMany({ where: { memberId: { in: memberIds }, tag: bsTag(settings.loot.uploaderGroup) }, select: { memberId: true } }) : [];
+  const looters = new Set(looterTags.map(t => t.memberId));
   const uploaderIds = [...new Set([...uploads.map(u => u.uploaderId), ...pastes.map(p => p.createdBy)])];
   const people = new Map((await prisma.member.findMany({ where: { id: { in: uploaderIds } }, select: { id: true, displayName: true } })).map(m => [m.id, m.displayName]));
   const memberName = new Map(members.map(m => [m.id, m.displayName]));
@@ -386,12 +410,15 @@ export async function lootDayView(date: string) {
         ...p,
         memberId: due?.memberId ?? null,
         memberName: due?.memberId ? memberName.get(due.memberId) ?? null : null,
+        isLooter: Boolean(due?.memberId && looters.has(due.memberId)),
         status: statusOf(p.missingCount, due, done),
         waivedAll: due?.waivedAll ?? false,
         waiveNote: due?.waiveNote ?? null,
         memberDoneAt: due?.memberDoneAt ?? null,
         disputeNote: due?.disputeNote ?? null,
+        disputeImages: imagesOf(due?.disputeImages ?? null).map(uploadUrl),
         disputedAt: due?.disputedAt ?? null,
+        doneAll: due?.doneAll ?? false,
         notifyCount: due?.notifyCount ?? 0,
         lastNotifiedAt: due?.lastNotifiedAt ?? null,
         deducted: done,
@@ -413,7 +440,7 @@ export async function lootDayRows(date: string) {
   const view = await lootDayView(date);
   const rows: Array<Array<string | number>> = [];
   for (const p of view.players) {
-    for (const i of p.items) rows.push([p.name, p.memberName ?? '', p.status, i.itemId, view.labels[i.itemId] ?? i.itemId, i.due, i.deposited, i.missing, i.unitValue, i.missingValue, i.waived ? 'Y' : '']);
+    for (const i of p.items) rows.push([p.name, p.memberName ?? '', p.status, i.itemId, view.labels[i.itemId] ?? i.itemId, i.due, i.deposited, i.missing, i.unitValue, i.missingValue, i.waived ? 'Y' : '', i.manualDone ? 'Y' : '']);
   }
   return rows;
 }
@@ -460,6 +487,31 @@ export async function waiveLoot(actor: Actor, date: string, input: { player: unk
     }
   });
   await audit(actor, on ? 'loot.waive' : 'loot.unwaive', date, { player, itemId, note });
+  await syncDues(day.id);
+  return { ok: true };
+}
+
+/** 管理手动标「已交」（东西直接给了管理 / 箱子日志没贴到）：单件或整个人 */
+export async function markLootDoneByStaff(actor: Actor, date: string, input: { player: unknown; itemId?: unknown; on: unknown }) {
+  const day = await dayByDate(date);
+  const player = lower(String(input.player ?? ''));
+  if (!player) throw badRequest('缺少 玩家');
+  const on = input.on === true;
+  const itemId = input.itemId ? String(input.itemId) : null;
+  await serialBy(`loot-sync:${day.id}`, async () => {
+    const due = await prisma.lootDue.findUnique({ where: { dayId_player: { dayId: day.id, player } } });
+    const base = due ?? (await prisma.lootDue.create({ data: { dayId: day.id, player, displayName: String(input.player) } }));
+    if (itemId) {
+      const items = manualDoneOf(base).items;
+      if (on) items.add(itemId);
+      else items.delete(itemId);
+      await prisma.lootDue.update({ where: { id: base.id }, data: { doneItems: JSON.stringify([...items]) } });
+    } else {
+      // 取消整人已交时，单件的也一起清掉，回到按日志算
+      await prisma.lootDue.update({ where: { id: base.id }, data: on ? { doneAll: true } : { doneAll: false, doneItems: null } });
+    }
+  });
+  await audit(actor, on ? 'loot.markDone' : 'loot.unmarkDone', date, { player, itemId });
   await syncDues(day.id);
   return { ok: true };
 }
@@ -599,6 +651,7 @@ export async function myLoot(member: Member) {
       owed: Math.max(0, due.deductTarget - done),
       memberDoneAt: due.memberDoneAt,
       disputeNote: due.disputeNote,
+      disputeImages: imagesOf(due.disputeImages).map(uploadUrl),
     });
   }
   return { dues: out, labels: await itemLabels(itemIds) };
@@ -616,12 +669,28 @@ export async function markLootDone(member: Member, dueId: string) {
   return { ok: true };
 }
 
-export async function disputeLoot(member: Member, dueId: string, note: unknown) {
+export const LOOT_DISPUTE_IMAGES_MAX = 4;
+
+/**
+ * 申诉：原因 + 截图（可选，最多 4 张）。
+ * keep = 之前传过、这次保留的截图（不在里面的旧截图删掉）；imagePaths = 这次新传的。
+ * 返回被替换掉的旧截图路径，路由里删文件。
+ */
+export async function disputeLoot(member: Member, dueId: string, note: unknown, options: { keep?: unknown; imagePaths?: string[] } = {}) {
   const due = await ownDue(member, dueId);
   const text = String(note ?? '').trim();
   if (!text) throw badRequest('请写申诉原因');
-  await prisma.lootDue.update({ where: { id: due.id }, data: { disputeNote: text.slice(0, 500), disputedAt: new Date() } });
-  return { ok: true };
+  const old = imagesOf(due.disputeImages);
+  const keepRaw = Array.isArray(options.keep) ? options.keep : typeof options.keep === 'string' && options.keep ? [options.keep] : [];
+  // 前端回传的是 /api/uploads/<rel>：转回相对路径，只认本来就在这条申诉里的
+  const keep = old.filter(rel => keepRaw.some(k => String(k) === rel || String(k) === uploadUrl(rel)));
+  const images = [...keep, ...(options.imagePaths ?? [])];
+  if (images.length > LOOT_DISPUTE_IMAGES_MAX) throw badRequest(`申诉截图最多 ${LOOT_DISPUTE_IMAGES_MAX} 张`);
+  await prisma.lootDue.update({
+    where: { id: due.id },
+    data: { disputeNote: text.slice(0, 500), disputeImages: images.length ? JSON.stringify(images) : null, disputedAt: new Date() },
+  });
+  return { ok: true, removed: old.filter(rel => !keep.includes(rel)) };
 }
 
 /* ------------------------------ 补装联动 ------------------------------ */

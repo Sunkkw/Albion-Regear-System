@@ -116,7 +116,7 @@ export default function MealTicketsPage() {
                     {t.evidenceUrl && (
                       <button onClick={() => setViewing(t.evidenceUrl)}>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={t.evidenceUrl} alt={tr('截图')} className="h-12 rounded border border-white/[0.12] hover:border-boar-500" />
+                        <img loading="lazy" src={t.evidenceUrl} alt={tr('截图')} className="h-12 rounded border border-white/[0.12] hover:border-boar-500" />
                       </button>
                     )}
                   </td>

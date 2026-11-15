@@ -99,7 +99,7 @@ function GroupsPage() {
               shot.url ? (
                 <button key={shot.label} className="relative" onClick={() => setViewing(shot.url)} title={shot.label}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={shot.url} alt={shot.label} className="h-16 w-20 rounded-lg border border-white/[0.12] object-cover hover:border-boar-500" />
+                  <img loading="lazy" src={shot.url} alt={shot.label} className="h-16 w-20 rounded-lg border border-white/[0.12] object-cover hover:border-boar-500" />
                   <span className="absolute inset-x-0 bottom-0 rounded-b-lg bg-black/60 py-0.5 text-center text-[10px] text-slate-200">{shot.label}</span>
                 </button>
               ) : null

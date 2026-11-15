@@ -292,7 +292,7 @@ function TicketCard({
         {t.evidenceUrl && (
           <button onClick={() => onView(t.evidenceUrl!)} className="shrink-0" title={tr('点击放大')}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={t.evidenceUrl} alt={tr('截图')} className="max-h-36 max-w-[180px] rounded-lg border border-white/[0.12] hover:border-boar-500" />
+            <img loading="lazy" src={t.evidenceUrl} alt={tr('截图')} className="max-h-36 max-w-[180px] rounded-lg border border-white/[0.12] hover:border-boar-500" />
           </button>
         )}
       </div>

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import type { Member } from '@prisma/client';
 import prisma from '../db';
@@ -34,7 +35,7 @@ import { addSelfSlot, bsEvents, bsGroupByCode, ctaBus, resolveCode, getBoard, jo
 
 import { getRuleSets } from '../services/regearRules';
 import { ruleSetForTags } from '../lib/regearLevel';
-import { canUploadLoot, deleteLootUpload, disputeLoot, markLootDone, myLoot, myLootUploads, uploadLootLog } from '../services/loot';
+import { canUploadLoot, deleteLootUpload, disputeLoot, LOOT_DISPUTE_IMAGES_MAX, markLootDone, myLoot, myLootUploads, uploadLootLog } from '../services/loot';
 
 const router = Router();
 router.use(requireMember);
@@ -254,21 +255,36 @@ router.get(
   route(async req => {
     const range = parseRange(req.query as Record<string, unknown>);
     const characters = await prisma.character.findMany({ where: { memberId: req.member!.id }, select: { id: true } });
-    const [{ events, signups }, score] = await Promise.all([
+    const [{ events, signups }, approved] = await Promise.all([
       ctaAttendance(range, { memberId: req.member!.id }),
-      prisma.attendanceClaim.aggregate({
+      // 分数明细：已批准的出勤申请（含手动加 / 扣分），按时间倒序
+      prisma.attendanceClaim.findMany({
         where: { status: 'approved', characterId: { in: characters.map(c => c.id) }, ...(range.from || range.to ? { eventTime: { ...(range.from ? { gte: range.from } : {}), ...(range.to ? { lte: range.to } : {}) } } : {}) },
-        _sum: { score: true },
+        orderBy: { eventTime: 'desc' },
       }),
     ]);
     const mine = new Map(signups.map(s => [s.eventId, s.characterName]));
     return {
       total: events.length,
       attended: mine.size,
-      score: Math.round((score._sum.score ?? 0) * 100) / 100,
+      score: Math.round(approved.reduce((sum, c) => sum + c.score, 0) * 100) / 100,
+      // 只列出勤了的场次（没出勤的不列，免得和别处扣分混在一起）
       events: events
-        .map(e => ({ id: e.id, title: e.title, startTime: e.startTime, character: mine.get(e.id) ?? null }))
+        .filter(e => mine.has(e.id))
+        .map(e => ({ id: e.id, title: e.title, startTime: e.startTime, character: mine.get(e.id)! }))
         .sort((x, y) => y.startTime.getTime() - x.startTime.getTime()),
+      scores: approved.map(c => ({
+        id: c.id,
+        eventTime: c.eventTime,
+        characterName: c.characterName,
+        kind: c.kind,
+        role: c.role,
+        multiplier: c.multiplier,
+        count: c.count,
+        captainName: c.captainName,
+        score: c.score,
+        note: c.note,
+      })),
     };
   })
 );
@@ -688,6 +704,22 @@ router.post('/loot/uploads', route(req => uploadLootLog(req.member!, req.body ??
 router.delete('/loot/uploads/:id', route(req => deleteLootUpload(req.member!, req.params.id)));
 router.get('/loot/mine', route(req => myLoot(req.member!)));
 router.post('/loot/mine/:id/done', route(req => markLootDone(req.member!, req.params.id)));
-router.post('/loot/mine/:id/dispute', route(req => disputeLoot(req.member!, req.params.id, req.body?.note)));
+router.post(
+  '/loot/mine/:id/dispute',
+  uploadMany.array('images', LOOT_DISPUTE_IMAGES_MAX),
+  route(async req => {
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    const saved: Array<{ name: string; abs: string }> = [];
+    try {
+      for (const file of files) saved.push(await saveUpload(file, 'loot'));
+      const result = await disputeLoot(req.member!, req.params.id, req.body?.note, { keep: req.body?.keep, imagePaths: saved.map(s => s.name) });
+      for (const rel of result.removed) await fs.promises.unlink(path.join(config.uploadsDir, rel)).catch(() => undefined);
+      return { ok: true };
+    } catch (error) {
+      for (const s of saved) await fs.promises.unlink(s.abs).catch(() => undefined);
+      throw error;
+    }
+  })
+);
 
 export default router;

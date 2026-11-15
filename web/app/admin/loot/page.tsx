@@ -9,6 +9,8 @@ import { silver, silverShort, utc } from '@/lib/format';
 import { ItemIcon } from '@/components/items';
 import { LootRulesEditor, LootStatus, REASON_LABELS, type ExcludeReason, type LootDueStatus, type LootRules } from '@/components/loot';
 import { Confirm, Empty, ErrorBox, Loading, Modal, PageHeader, Spinner, Stat, useToast } from '@/components/ui';
+import { Lightbox } from '@/components/attendance';
+import { Select } from '@/components/select';
 
 interface DayRow {
   date: string;
@@ -29,6 +31,7 @@ interface ItemLine {
   unitValue: number;
   missingValue: number;
   waived: boolean;
+  manualDone: boolean;
 }
 
 interface Player {
@@ -45,11 +48,14 @@ interface Player {
   overWithdrawn: number;
   memberId: string | null;
   memberName: string | null;
+  isLooter: boolean;
   status: LootDueStatus;
   waivedAll: boolean;
   waiveNote: string | null;
   memberDoneAt: string | null;
   disputeNote: string | null;
+  disputeImages: string[];
+  doneAll: boolean;
   notifyCount: number;
   lastNotifiedAt: string | null;
   deducted: number;
@@ -106,7 +112,9 @@ export default function AdminLootPage() {
   const [missingDay, setMissingDay] = useState(false);
   const [loadingView, setLoadingView] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'missing' | 'all'>('missing');
+  const [filter, setFilter] = useState<'missing' | 'done' | 'all'>('missing');
+  const [guild, setGuild] = useState('');
+  const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState<null | 'paste' | 'rules' | 'settings' | 'deduct' | 'notify' | 'close' | 'waive'>(null);
 
@@ -157,7 +165,18 @@ export default function AdminLootPage() {
     }
   };
 
-  const players = useMemo(() => (view?.players ?? []).filter(p => filter === 'all' || p.status === 'missing' || p.disputeNote), [view, filter]);
+  // 已交 = 交齐（含手动标的）/ 豁免 / 扣完币
+  const isOpen = (p: Player) => p.status === 'missing' || Boolean(p.disputeNote);
+  const guilds = useMemo(() => [...new Set((view?.players ?? []).map(p => p.guild).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [view]);
+  const scoped = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (view?.players ?? []).filter(p => (!guild || p.guild === guild) && (!q || p.name.toLowerCase().includes(q) || (p.memberName ?? '').toLowerCase().includes(q)));
+  }, [view, guild, search]);
+  const players = useMemo(
+    () => scoped.filter(p => (filter === 'all' ? true : filter === 'missing' ? isOpen(p) : p.status !== 'missing')),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [scoped, filter]
+  );
   const current = view?.players.find(p => p.key === selected) ?? null;
   const closed = view?.day.status === 'closed';
   const label = (id: string) => view?.labels[id] ?? id;
@@ -271,16 +290,34 @@ export default function AdminLootPage() {
           ) : (
             <div className="grid gap-4 lg:grid-cols-[minmax(280px,380px)_1fr]">
               <div className="card overflow-hidden">
-                <div className="flex gap-2 border-b border-white/[0.07] p-3">
-                  <button className={clsx('seg', filter === 'missing' && 'seg-on')} onClick={() => setFilter('missing')}>
-                    {tr('未交 / 申诉')}
-                  </button>
-                  <button className={clsx('seg', filter === 'all' && 'seg-on')} onClick={() => setFilter('all')}>
-                    {tr('全部 {0}', view.players.length)}
-                  </button>
+                <div className="space-y-2 border-b border-white/[0.07] p-3">
+                  <div className="flex flex-wrap gap-2">
+                    <button className={clsx('seg', filter === 'missing' && 'seg-on')} onClick={() => setFilter('missing')}>
+                      {tr('未交 / 申诉 {0}', scoped.filter(isOpen).length)}
+                    </button>
+                    <button className={clsx('seg', filter === 'done' && 'seg-on')} onClick={() => setFilter('done')}>
+                      {tr('已交 {0}', scoped.filter(p => p.status !== 'missing').length)}
+                    </button>
+                    <button className={clsx('seg', filter === 'all' && 'seg-on')} onClick={() => setFilter('all')}>
+                      {tr('全部 {0}', scoped.length)}
+                    </button>
+                  </div>
+                  <div className="flex gap-2">
+                    <Select className="input w-auto min-w-0 flex-1" value={guild} onChange={e => setGuild(e.target.value)} aria-label={tr('公会')}>
+                      <option value="">{tr('全部公会')}</option>
+                      {guilds.map(g => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </Select>
+                    <input className="input min-w-0 flex-1" value={search} onChange={e => setSearch(e.target.value)} placeholder={tr('搜索游戏 ID')} />
+                  </div>
                 </div>
                 <div className="max-h-[70vh] divide-y divide-white/[0.06] overflow-y-auto">
-                  {players.length === 0 && <div className="p-4 text-sm text-slate-400">{tr('都交齐了')}</div>}
+                  {players.length === 0 && (
+                    <div className="p-4 text-sm text-slate-400">{search || guild ? tr('没有符合条件的人') : filter === 'missing' ? tr('都交齐了') : tr('还没有人交齐')}</div>
+                  )}
                   {players.map(p => (
                     <button
                       key={p.key}
@@ -295,6 +332,8 @@ export default function AdminLootPage() {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-sm font-medium text-slate-100">{p.name}</span>
+                          {p.isLooter && <span className="chip bg-boar-500/15 text-boar-300">Looter</span>}
+                          {p.doneAll && <span className="chip bg-emerald-500/15 text-emerald-300">{tr('手动已交')}</span>}
                           {p.disputeNote && <span className="chip bg-[#d6a85a]/15 text-[#d6a85a]">{tr('申诉')}</span>}
                           {p.memberDoneAt && p.status === 'missing' && <span className="chip bg-ink-700 text-slate-300">{tr('说已交')}</span>}
                         </div>
@@ -328,6 +367,8 @@ export default function AdminLootPage() {
                     onWaiveItem={(itemId, on) => act(() => post(`/admin/loot/days/${view.day.date}/waive`, { player: current.name, itemId, on }))}
                     onWaiveAll={() => setModal('waive')}
                     onUnwaiveAll={() => act(() => post(`/admin/loot/days/${view.day.date}/waive`, { player: current.name, on: false }), tr('已取消豁免'))}
+                    onDoneItem={(itemId, on) => act(() => post(`/admin/loot/days/${view.day.date}/done`, { player: current.name, itemId, on }))}
+                    onDoneAll={on => act(() => post(`/admin/loot/days/${view.day.date}/done`, { player: current.name, on }), on ? tr('已标记为已交') : tr('已取消'))}
                     onNotify={() => act(() => post(`/admin/loot/days/${view.day.date}/notify`, { players: [current.name] }), tr('已发送'))}
                   />
                 )}
@@ -387,6 +428,8 @@ function PlayerDetail({
   onWaiveItem,
   onWaiveAll,
   onUnwaiveAll,
+  onDoneItem,
+  onDoneAll,
   onNotify,
 }: {
   player: Player;
@@ -396,14 +439,19 @@ function PlayerDetail({
   onWaiveItem: (itemId: string, on: boolean) => void;
   onWaiveAll: () => void;
   onUnwaiveAll: () => void;
+  onDoneItem: (itemId: string, on: boolean) => void;
+  onDoneAll: (on: boolean) => void;
   onNotify: () => void;
 }) {
   const [showExcluded, setShowExcluded] = useState(false);
+  const [viewing, setViewing] = useState<string | null>(null);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-lg font-medium text-slate-100">{player.name}</span>
+        {player.isLooter && <span className="chip bg-boar-500/15 text-boar-300">Looter</span>}
         <LootStatus status={player.status} />
+        {player.doneAll && <span className="chip bg-emerald-500/15 text-emerald-300">{tr('手动已交')}</span>}
         <span className="text-sm text-slate-400">{player.memberName ?? tr('未绑定网站账号')}</span>
         <div className="ml-auto flex flex-wrap gap-2">
           {player.status === 'missing' && player.memberId && player.notifyCount < 3 && (
@@ -411,6 +459,18 @@ function PlayerDetail({
               <Bell className="h-4 w-4" />
               {tr('催交')}
             </button>
+          )}
+          {player.doneAll ? (
+            <button className="btn-ghost btn-sm" disabled={busy} onClick={() => onDoneAll(false)}>
+              {tr('取消已交')}
+            </button>
+          ) : (
+            player.missingCount > 0 &&
+            !player.waivedAll && (
+              <button className="btn-ghost btn-sm" disabled={busy} onClick={() => onDoneAll(true)} title={tr('东西直接给了管理 / 箱子日志没贴到：这个人整天算交齐')}>
+                {tr('这个人已交')}
+              </button>
+            )
           )}
           {player.waivedAll ? (
             <button className="btn-ghost btn-sm" disabled={busy} onClick={onUnwaiveAll}>
@@ -436,7 +496,22 @@ function PlayerDetail({
         {closed && player.status === 'missing' && <span className="text-slate-500">{tr('建议扣 {0}', player.suggestedDeduct.toLocaleString('en-US'))}</span>}
       </div>
       {player.waiveNote && <div className="text-xs text-slate-400">{tr('豁免原因：{0}', player.waiveNote)}</div>}
-      {player.disputeNote && <div className="rounded-lg bg-[#d6a85a]/10 p-2 text-sm text-slate-200">{tr('成员申诉：{0}', player.disputeNote)}</div>}
+      {player.disputeNote && (
+        <div className="rounded-lg bg-[#d6a85a]/10 p-2 text-sm text-slate-200">
+          {tr('成员申诉：{0}', player.disputeNote)}
+          {player.disputeImages.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {player.disputeImages.map(url => (
+                <button key={url} type="button" onClick={() => setViewing(url)}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={url} alt={tr('申诉截图')} loading="lazy" className="h-16 w-24 rounded border border-white/[0.12] object-cover hover:border-boar-500" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <Lightbox src={viewing} onClose={() => setViewing(null)} />
       {player.overWithdrawn > 0 && <div className="text-xs text-[#e07a6e]">{tr('取出了 {0} 件自己没存过的东西', player.overWithdrawn)}</div>}
 
       <div className="overflow-x-auto">
@@ -453,7 +528,7 @@ function PlayerDetail({
           </thead>
           <tbody className="divide-y divide-white/[0.05]">
             {player.items.map(i => (
-              <tr key={i.itemId} className={clsx(i.waived && 'opacity-50')}>
+              <tr key={i.itemId} className={clsx((i.waived || i.manualDone) && 'opacity-50')}>
                 <td className="py-1.5 pr-2">
                   <div className="flex items-center gap-2">
                     <ItemIcon itemId={i.itemId} size={32} title={i.itemId} />
@@ -461,10 +536,18 @@ function PlayerDetail({
                   </div>
                 </td>
                 <td className="px-2 text-right font-mono">{i.due}</td>
-                <td className="px-2 text-right font-mono">{i.deposited}</td>
+                <td className="px-2 text-right font-mono">
+                  {i.deposited}
+                  {i.manualDone && <span className="ml-1 font-sans text-[11px] text-emerald-300">{tr('手动')}</span>}
+                </td>
                 <td className={clsx('px-2 text-right font-mono', i.missing > 0 && 'text-[#e07a6e]')}>{i.missing}</td>
                 <td className="px-2 text-right font-mono text-slate-300">{i.missingValue ? silverShort(i.missingValue) : '—'}</td>
-                <td className="whitespace-nowrap pl-2 text-right">
+                <td className="space-x-3 whitespace-nowrap pl-2 text-right">
+                  {(i.missing > 0 || i.manualDone) && !player.doneAll && !i.waived && (
+                    <button className="text-xs text-emerald-400/80 hover:text-emerald-300" disabled={busy} onClick={() => onDoneItem(i.itemId, !i.manualDone)}>
+                      {i.manualDone ? tr('取消已交') : tr('已交')}
+                    </button>
+                  )}
                   {(i.missing > 0 || i.waived) && !player.waivedAll && (
                     <button className="text-xs text-slate-400 hover:text-slate-100" disabled={busy} onClick={() => onWaiveItem(i.itemId, !i.waived)}>
                       {i.waived ? tr('取消豁免') : tr('豁免')}

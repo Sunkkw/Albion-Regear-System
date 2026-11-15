@@ -13,7 +13,15 @@ export interface ObjectStore {
   size(key: string): Promise<number | null>;
   /** 临时下载链接（几分钟有效） */
   signedUrl(key: string, expiresSec?: number): Promise<string>;
+  /**
+   * 同一天里签出来的链接一模一样（签名时间取当天 0 点 UTC，48 小时有效），
+   * 这样浏览器能缓存跳转和图片，不会每打开一次页面就从存储桶重新下载一次（COS 下行流量按量计费）。
+   */
+  stableUrl(key: string, now?: number): Promise<{ url: string; validUntil: number }>;
 }
+
+const STABLE_BUCKET_MS = 24 * 3600_000;
+const STABLE_EXPIRES_SEC = 48 * 3600;
 
 function cosStore(): ObjectStore | null {
   const { bucket, region, secretId, secretKey } = config.cos;
@@ -41,6 +49,15 @@ function cosStore(): ObjectStore | null {
     },
     signedUrl(key, expiresSec = 300) {
       return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: expiresSec });
+    },
+    stableUrl(key, now = Date.now()) {
+      const start = Math.floor(now / STABLE_BUCKET_MS) * STABLE_BUCKET_MS;
+      return getSignedUrl(
+        client,
+        // 让浏览器把图片本身长期缓存（文件名是随机的，内容不会变）
+        new GetObjectCommand({ Bucket: bucket, Key: key, ResponseCacheControl: 'private, max-age=2592000, immutable' }),
+        { expiresIn: STABLE_EXPIRES_SEC, signingDate: new Date(start) }
+      ).then(url => ({ url, validUntil: start + STABLE_EXPIRES_SEC * 1000 }));
     },
   };
 }

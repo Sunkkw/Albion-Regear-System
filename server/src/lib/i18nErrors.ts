@@ -628,6 +628,7 @@ const ERRORS: ErrorTable = {
   "物品名不对": "Invalid item name",
   "玩家": "Player",
   "请写申诉原因": "Please write a reason for the dispute",
+  "申诉截图最多 {0} 张": "At most {0} dispute screenshots",
   "请粘贴箱子日志": "Please paste the chest log",
   "请选择拾取日志文件": "Please choose a loot log file",
   "请选择要扣的人": "Choose who to deduct from",

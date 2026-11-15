@@ -3,7 +3,7 @@
 import { tr, trText } from '@/lib/i18n';
 import clsx from 'clsx';
 import Link from 'next/link';
-import { CalendarPlus, Clock, ImagePlus, Map as MapIcon, Plus, Trash2, Users, X } from 'lucide-react';
+import { CalendarPlus, Clock, Image as ImageIcon, ImagePlus, Map as MapIcon, Plus, Trash2, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { del, useApi } from '@/lib/api';
 import { getLang } from '@/lib/i18n';
@@ -93,9 +93,10 @@ export default function AttendanceApplyPage() {
                   </td>
                   <td>
                     {c.evidenceUrl ? (
-                      <button onClick={() => setViewing(c.evidenceUrl)}>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={c.evidenceUrl} alt={tr('截图')} className="h-10 w-16 rounded border border-white/[0.12] object-cover hover:border-boar-500" />
+                      // 不直接显示缩略图：一打开页面就会把几百张截图全下载一遍（旧截图在 COS，按流量计费），点了才加载
+                      <button className="inline-flex items-center gap-1 text-xs text-boar-400 hover:underline" onClick={() => setViewing(c.evidenceUrl)}>
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        {tr('查看')}
                       </button>
                     ) : (
                       <span className="text-xs text-slate-500">{tr('无截图')}</span>

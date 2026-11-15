@@ -235,7 +235,7 @@ function AuctionCard({ auction: a, labels, now, meId, onOpen }: { auction: Aucti
       {a.images.length > 0 && (
         <div className="relative w-fit">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={a.images[0]} alt={tr('截图')} className="h-20 max-w-full rounded border border-white/[0.12] object-cover" />
+          <img loading="lazy" src={a.images[0]} alt={tr('截图')} className="h-20 max-w-full rounded border border-white/[0.12] object-cover" />
           {a.images.length > 1 && <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 font-mono text-[11px] text-slate-100">+{a.images.length - 1}</span>}
         </div>
       )}
@@ -349,7 +349,7 @@ function DetailModal({ id, balance, antiSnipeMinutes, onClose, onChanged }: { id
               {a.images.map(url => (
                 <button key={url} onClick={() => setViewing(url)}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={url} alt={tr('截图')} className={clsx('rounded border border-white/[0.12] hover:border-boar-500', a.images.length === 1 ? 'max-h-48' : 'h-28')} />
+                  <img loading="lazy" src={url} alt={tr('截图')} className={clsx('rounded border border-white/[0.12] hover:border-boar-500', a.images.length === 1 ? 'max-h-48' : 'h-28')} />
                 </button>
               ))}
             </div>

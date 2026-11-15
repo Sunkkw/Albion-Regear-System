@@ -1133,7 +1133,10 @@ model LootDue {
   waiveNote      String?
   memberDoneAt   DateTime? // 成员点了「我已交」
   disputeNote    String? // 成员申诉
+  disputeImages  String? // JSON：申诉截图（uploads 相对路径）
   disputedAt     DateTime?
+  doneAll        Boolean   @default(false) // 管理手动标「这个人已交」
+  doneItems      String? // JSON：管理手动标「已交」的 item_id 列表
   notifyCount    Int       @default(0)
   lastNotifiedAt DateTime?
   deductTarget   Int       @default(0) // 要扣的 BA币（可以手动改）；已扣 = 流水里 lootDueId 的合计

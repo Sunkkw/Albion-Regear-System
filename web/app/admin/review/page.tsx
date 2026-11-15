@@ -426,7 +426,7 @@ function ReviewCard({
           {claim.evidenceUrl && (
             <a href={claim.evidenceUrl} target="_blank" rel="noreferrer" className="ml-auto block">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={claim.evidenceUrl} alt={tr('OCB 截图')} className="max-h-36 rounded-lg border border-white/[0.12] hover:border-boar-500" />
+              <img loading="lazy" src={claim.evidenceUrl} alt={tr('OCB 截图')} className="max-h-36 rounded-lg border border-white/[0.12] hover:border-boar-500" />
               <span className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
                 <ImageIcon className="h-3 w-3" />{' '}{tr('截图（点开看大图）')}</span>
             </a>

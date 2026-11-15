@@ -18,7 +18,9 @@ export async function canViewUpload(member: Viewer, rel: string): Promise<boolea
     (await prisma.pointsLedger.findFirst({ where: { evidencePath: rel, memberId: member.id }, select: { id: true } })) ??
     (await prisma.mealTicket.findFirst({ where: { evidencePath: rel, memberId: member.id }, select: { id: true } })) ??
     // 反馈的图片存在 imagesJson（JSON 数组）里
-    (await prisma.feedback.findFirst({ where: { memberId: member.id, imagesJson: { contains: json } }, select: { id: true } }));
+    (await prisma.feedback.findFirst({ where: { memberId: member.id, imagesJson: { contains: json } }, select: { id: true } })) ??
+    // 查 loot 申诉截图
+    (await prisma.lootDue.findFirst({ where: { memberId: member.id, disputeImages: { contains: json } }, select: { id: true } }));
   if (owns) return true;
   // 组队出勤（球 / 风）：球 / 风截图、队伍截图所有成员都能看（找自己的队）；队友的截图同组的人能看
   if (await prisma.attendanceGroup.findFirst({ where: { OR: [{ evidencePath: rel }, { teamEvidencePath: rel }] }, select: { id: true } })) return true;

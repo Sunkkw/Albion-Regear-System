@@ -210,6 +210,23 @@ test('对账：管理取出不算、本人取出抵扣自己、记录外存入�
   const alice2 = waived.players.find(p => p.name === 'Alice')!;
   assert.equal(alice2.items.find(i => i.itemId === 'T6_2H_LONGBOW@2')!.missing, 1, '截止后存的不算');
   assert.equal(alice2.items.find(i => i.itemId === 'T8_ARMOR_PLATE_SET3@1')!.missing, 0);
+
+  // 管理手动标已交：单件算交齐；整个人标了全部交齐
+  const one = reconcileLoot({
+    pickups, deposits, rules: DEFAULT_LOOT_RULES, ourGuilds: GUILDS, staff: new Set(), exempt: new Set(), closedAt: null,
+    waived: new Map(),
+    manualDone: new Map([['alice', { all: false, items: new Set(['T6_2H_LONGBOW@2']) }]]),
+  });
+  const bow = one.players.find(p => p.name === 'Alice')!.items.find(i => i.itemId === 'T6_2H_LONGBOW@2')!;
+  assert.equal(bow.missing, 0);
+  assert.equal(bow.manualDone, true);
+  assert.equal(bow.deposited, bow.due);
+  const all = reconcileLoot({
+    pickups, deposits, rules: DEFAULT_LOOT_RULES, ourGuilds: GUILDS, staff: new Set(), exempt: new Set(), closedAt: null,
+    waived: new Map(),
+    manualDone: new Map([['alice', { all: true, items: new Set() }]]),
+  });
+  assert.equal(all.players.find(p => p.name === 'Alice')!.missingCount, 0);
 });
 
 test('流程：上传（Looter 标签）→ 贴箱子日志 → 截止 → 扣币（余额不够扣到 0）→ 冲正 → 补装联动', async () => {
@@ -276,7 +293,25 @@ test('流程：上传（Looter 标签）→ 贴箱子日志 → 截止 → 扣�
   const mine = await loot.myLoot(alice);
   assert.equal(mine.dues.length, 1);
   assert.equal(mine.dues[0].owed, 200000);
-  await loot.disputeLoot(alice, mine.dues[0].id, '那件给队友了');
+  await loot.disputeLoot(alice, mine.dues[0].id, '那件给队友了', { imagePaths: ['loot/2026-11/a.webp', 'loot/2026-11/b.webp'] });
+  const { canViewUpload } = await import('../src/services/uploadAccess');
+  assert.equal(await canViewUpload(alice, 'loot/2026-11/a.webp'), true, '本人能看自己的申诉截图');
+  assert.equal(await canViewUpload(nobody, 'loot/2026-11/a.webp'), false, '别人看不了');
+  // 再次申诉：保留 a（前端回传的是 /api/uploads/ 链接），去掉 b
+  const again = await loot.disputeLoot(alice, mine.dues[0].id, '那件给队友了', { keep: ['/api/uploads/loot/2026-11/a.webp', 'loot/other.webp'] });
+  assert.deepEqual(again.removed, ['loot/2026-11/b.webp']);
+  assert.deepEqual((await loot.myLoot(alice)).dues[0].disputeImages, ['/api/uploads/loot/2026-11/a.webp']);
+  await assert.rejects(loot.disputeLoot(alice, mine.dues[0].id, 'x', { imagePaths: ['1', '2', '3', '4', '5'].map(n => `loot/${n}.webp`) }), /最多 4 张/);
+
+  // 管理手动标「这个人已交」→ 交齐、不挡补装；取消后回到未交
+  await loot.markLootDoneByStaff(actor, '2026-11-13', { player: 'Alice', on: true });
+  const doneView = (await loot.lootDayView('2026-11-13')).players.find(p => p.name === 'Alice')!;
+  assert.equal(doneView.status, 'done');
+  assert.equal(doneView.doneAll, true);
+  await loot.assertLootClear(alice.id);
+  await loot.markLootDoneByStaff(actor, '2026-11-13', { player: 'Alice', on: false });
+  assert.equal((await loot.lootDayView('2026-11-13')).players.find(p => p.name === 'Alice')!.status, 'missing');
+
   await loot.waiveLoot(actor, '2026-11-13', { player: 'Alice', on: true, note: '确认给了队友' });
   await loot.assertLootClear(alice.id);
   const after = (await loot.lootDayView('2026-11-13')).players.find(p => p.name === 'Alice')!;

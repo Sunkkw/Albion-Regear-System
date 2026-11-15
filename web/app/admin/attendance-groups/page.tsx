@@ -140,7 +140,7 @@ function GroupCard({ group: g, onView, onChanged }: { group: AttendanceGroup; on
                     {e.evidenceUrl ? (
                       <button onClick={() => onView(e.evidenceUrl!)}>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={e.evidenceUrl} alt={tr('截图')} className="h-8 w-12 rounded border border-white/[0.12] object-cover hover:border-boar-500" />
+                        <img loading="lazy" src={e.evidenceUrl} alt={tr('截图')} className="h-8 w-12 rounded border border-white/[0.12] object-cover hover:border-boar-500" />
                       </button>
                     ) : (
                       <span className="text-xs text-slate-600">—</span>
@@ -192,7 +192,7 @@ function GroupCard({ group: g, onView, onChanged }: { group: AttendanceGroup; on
             {shot.url ? (
               <button className="block w-full" onClick={() => onView(shot.url!)}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={shot.url} alt={shot.label} className="max-h-72 w-full rounded-lg border border-white/[0.12] object-contain hover:border-boar-500" />
+                <img loading="lazy" src={shot.url} alt={shot.label} className="max-h-72 w-full rounded-lg border border-white/[0.12] object-contain hover:border-boar-500" />
               </button>
             ) : (
               <div className="flex h-24 items-center justify-center gap-1.5 rounded-lg border border-dashed border-amber-500/40 px-3 text-center text-xs text-amber-300">
