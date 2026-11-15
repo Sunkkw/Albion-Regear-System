@@ -777,6 +777,7 @@ model MealMenuItem {
   group         String   @default("") // 分组（食物 / 药水 …），成员页按分组显示
   stock         Int? // 上限（还剩几个能申请）；null = 没上限。成员申请就扣，撤回退回，管理员手动补货
   maxPerRequest Int? // 单次上限：一张饭票里最多要几个；null = 不限。只在管理页显示，成员提交超了才提示
+  paused        Boolean  @default(false) // 暂停兑换：成员页显示但选不了，提交 / 现场兑换都会拒绝；已提交的申请不受影响
   sortOrder     Int      @default(0)
   createdAt     DateTime @default(now())
 }

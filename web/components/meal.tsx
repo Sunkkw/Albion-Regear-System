@@ -326,6 +326,8 @@ export interface MealMenuItem {
   group: string;
   /** 还剩几个能申请；null = 没上限 */
   stock: number | null;
+  /** 暂停兑换：显示但选不了 */
+  paused?: boolean;
   /** 自定义物品图片版本 */
   image: string | null;
   name: string;
@@ -357,13 +359,15 @@ export function MenuPicker({ items, onPick }: { items: MealMenuItem[]; onPick: (
                   <button
                     key={item.id}
                     className="flex items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-                    disabled={item.stock === 0}
+                    disabled={item.stock === 0 || item.paused}
                     onClick={() => onPick(item)}
                     title={item.itemId.startsWith('CUSTOM_') ? item.name : item.itemId}
                   >
                     <ItemIcon itemId={item.itemId} version={item.image} size={32} title={item.name} />
                     <span className="min-w-0 flex-1 truncate text-sm text-slate-100">{item.name}</span>
-                    {item.stock !== null && (
+                    {item.paused ? (
+                      <span className="shrink-0 text-[11px] text-amber-300">{tr('暂停兑换')}</span>
+                    ) : item.stock !== null && (
                       <span className={clsx('shrink-0 text-[11px]', item.stock === 0 ? 'text-rose-300' : 'text-slate-400')}>
                         {item.stock === 0 ? tr('已申请完') : tr('剩 {0}', item.stock)}
                       </span>

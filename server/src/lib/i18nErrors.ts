@@ -396,6 +396,7 @@ const ERRORS: ErrorTable = {
   "游戏物品不能改名字": "Game items can't be renamed",
   "上限必须是 0-{0}": "Limit must be 0-{0}",
   "「{0}」只剩 {1} 个了": "Only {1} of \"{0}\" left",
+  "「{0}」暂停兑换了": "\"{0}\" is paused for now",
   "「{0}」已经被申请完了，等管理员补货": "\"{0}\" is all taken — wait for an admin to restock",
   "饭票菜单里没有：{0}（找不到的写在备注里）": "Not on the meal menu: {0} (write anything not listed in the note)",
   "分组名最多 {0} 字": "Group name: max {0} characters",

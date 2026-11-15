@@ -37,7 +37,7 @@ import {
   recentOnSiteExchanges,
   voidOnSiteExchange,
 } from '../services/mealTickets';
-import { addCustomMealItem, addMealMenuItems, getMealMenu, MEAL_MENU_UPLOAD_DIR, removeMealMenuItems, reorderMealMenu, setCustomMealItemImage, setMealMenuOnly, updateMealMenuItem } from '../services/mealMenu';
+import { addCustomMealItem, addMealMenuItems, getMealMenu, MEAL_MENU_UPLOAD_DIR, removeMealMenuItems, reorderMealMenu, setCustomMealItemImage, setMealMenuOnly, setMealMenuPaused, updateMealMenuItem } from '../services/mealMenu';
 import {
   adminFeedbackCategories,
   createFeedbackCategory,
@@ -582,6 +582,7 @@ router.get('/meal-menu', route(() => getMealMenu({ admin: true })));
 router.post('/meal-menu', route(req => addMealMenuItems(actorOf(req), { itemIds: req.body?.itemIds, group: req.body?.group })));
 router.put('/meal-menu/mode', route(async req => (await setMealMenuOnly(actorOf(req), req.body?.only !== false), { ok: true })));
 router.put('/meal-menu/order', route(async req => (await reorderMealMenu(actorOf(req), strArray(req.body?.ids, 'ids', 500)), { ok: true })));
+router.put('/meal-menu/:id/paused', route(async req => (await setMealMenuPaused(actorOf(req), req.params.id, req.body?.paused === true), { ok: true })));
 router.post('/meal-menu/remove', route(req => removeMealMenuItems(actorOf(req), strArray(req.body?.ids, 'ids', 500))));
 router.patch(
   '/meal-menu/:id',

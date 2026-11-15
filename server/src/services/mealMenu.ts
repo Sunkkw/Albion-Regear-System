@@ -24,6 +24,8 @@ import { getSettings, updateSettings } from './settings';
  *   删掉只是藏起来（旧饭票还要显示名字和图片）。
  * 手动价格（price）：任何菜单物品都可以填，填了就不用价格库。
  * 单次上限（maxPerRequest）：一张饭票里这样东西最多要几个，默认不限。成员页不显示，提交超了才报错；管理员批准时改数量不受它限制。
+ * 暂停兑换（paused）：临时关掉某样东西，成员页灰掉选不了，提交饭票 / 现场兑换都拒绝（不开「只能选菜单」时从目录搜到也拒绝）。
+ *   已经提交的申请不受影响（管理员自己决定批不批）；恢复就是再点一下。
  */
 
 export const MEAL_MENU_MAX = 300;
@@ -110,6 +112,7 @@ export async function getMealMenu(options: { admin?: boolean } = {}) {
       custom: isCustomItem(r.itemId),
       group: r.group,
       stock: r.stock,
+      paused: r.paused,
       ...(options.admin ? { maxPerRequest: r.maxPerRequest } : {}),
       price: r.price,
       /** 自定义物品的图片版本（换图后图标地址跟着变，浏览器不会用旧图） */
@@ -210,6 +213,22 @@ export async function checkMealPerRequest(items: Array<{ itemId: string; count: 
     const name = (await mealItemLabels([row.itemId]))[row.itemId] ?? row.itemId;
     throw badRequest(`「${name}」一次最多申请 ${row.maxPerRequest} 个`);
   }
+}
+
+/** 提交申请 / 现场兑换时：有暂停兑换的东西就报错 */
+export async function checkMealPaused(itemIds: string[]) {
+  const row = await prisma.mealMenuItem.findFirst({ where: { itemId: { in: [...new Set(itemIds)] }, paused: true, hidden: false }, select: { itemId: true } });
+  if (!row) return;
+  const name = (await mealItemLabels([row.itemId]))[row.itemId] ?? row.itemId;
+  throw badRequest(`「${name}」暂停兑换了`);
+}
+
+/** 暂停 / 恢复兑换 */
+export async function setMealMenuPaused(actor: Actor, id: string, paused: boolean) {
+  const row = await prisma.mealMenuItem.findUnique({ where: { id } });
+  if (!row || row.hidden) throw notFound('菜单里没有这样东西');
+  await prisma.mealMenuItem.update({ where: { id }, data: { paused } });
+  await audit(actor, paused ? 'mealmenu.pause' : 'mealmenu.resume', null, { itemId: row.itemId, name: row.name ?? undefined });
 }
 
 /** 提交申请时扣上限（在申请的事务里调用）；不够就报错，整张申请不提交 */

@@ -99,6 +99,8 @@ const ACTIONS: Record<string, string> = {
   'mealmenu.reorder': tr('饭票菜单排序'),
   'mealmenu.mode': tr('改饭票菜单限制'),
   'mealmenu.stock': tr('改饭票菜单上限 / 补货'),
+  'mealmenu.pause': tr('饭票菜单暂停兑换'),
+  'mealmenu.resume': tr('饭票菜单恢复兑换'),
   'mealmenu.price': tr('改饭票菜单单价'),
   'mealmenu.custom': tr('饭票菜单加自定义物品'),
   'mealmenu.image': tr('换自定义物品图片'),

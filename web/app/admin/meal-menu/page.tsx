@@ -19,6 +19,8 @@ export interface MealMenuItem {
   group: string;
   /** 还剩几个能申请；null = 没上限 */
   stock: number | null;
+  /** 暂停兑换：成员页灰掉选不了 */
+  paused: boolean;
   /** 单次上限：一张饭票里最多要几个；null = 不限（只在管理页有，成员页不显示） */
   maxPerRequest?: number | null;
   /** 手动单价；null = 用价格库（自定义物品 = 无报价） */
@@ -133,12 +135,13 @@ export default function MealMenuPage() {
                     <th title={tr('手动填的单价（BA币）。空着 = 按价格库估价；自定义物品空着 = 无报价')}>{tr('单价')}</th>
                     <th title={tr('还剩几个能申请。空着 = 没上限。成员申请就扣，扣到 0 别人就申请不了；补货 = 改这个数字')}>{tr('上限（剩余）')}</th>
                     <th title={tr('一张饭票里这样东西最多要几个。空着 = 不限。成员页不显示，提交超了才提示')}>{tr('单次上限')}</th>
+                    <th title={tr('临时关掉这样东西的兑换：成员页灰掉选不了，现场兑换也不行；已经提交的申请不受影响')}>{tr('兑换')}</th>
                     <th className="text-right">{tr('{0} 样', items.length)}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {items.map((item, i) => (
-                    <tr key={item.id}>
+                    <tr key={item.id} className={clsx(item.paused && 'bg-amber-500/[0.04]')}>
                       <td>
                         {item.custom ? (
                           <CustomItemCell item={item} onSaved={reload} />
@@ -166,6 +169,9 @@ export default function MealMenuPage() {
                       </td>
                       <td>
                         <NumberCell item={item} field="maxPerRequest" placeholder={tr('不限')} onSaved={reload} />
+                      </td>
+                      <td>
+                        <PauseToggle item={item} onSaved={reload} />
                       </td>
                       <td className="whitespace-nowrap text-right">
                         <button className="rounded p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label={tr('上移')}>
@@ -237,6 +243,33 @@ function GroupInput({ item, groups, onSaved }: { item: MealMenuItem; groups: str
       onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
       title={groups.length ? groups.filter(Boolean).join(' / ') : undefined}
     />
+  );
+}
+
+function PauseToggle({ item, onSaved }: { item: MealMenuItem; onSaved: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      await put(`/admin/meal-menu/${item.id}/paused`, { paused: !item.paused });
+      toast.ok(item.paused ? tr('已恢复兑换') : tr('已暂停兑换'));
+      onSaved();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button
+      className={clsx('chip whitespace-nowrap disabled:opacity-50', item.paused ? 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30' : 'bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25')}
+      disabled={busy}
+      onClick={toggle}
+      title={item.paused ? tr('点一下恢复兑换') : tr('点一下暂停兑换')}
+    >
+      {item.paused ? tr('已暂停') : tr('可兑换')}
+    </button>
   );
 }
 

@@ -13,7 +13,7 @@ import { getSettings, ourGuilds } from './settings';
 import { gameName, MEMBER_WITH_CHARACTERS } from './members';
 import { guildIdsByMember } from './points';
 import { walletSerial } from '../lib/serial';
-import { checkMealPerRequest, isCustomItem, isCustomOnMenu, mealItemLabels, mealManualPrices, mealMenuRestriction, returnMealStock, takeMealStock } from './mealMenu';
+import { checkMealPaused, checkMealPerRequest, isCustomItem, isCustomOnMenu, mealItemLabels, mealManualPrices, mealMenuRestriction, returnMealStock, takeMealStock } from './mealMenu';
 
 /**
  * 饭票：成员用 BA币 换东西。
@@ -196,6 +196,7 @@ async function validateItems(raw: unknown) {
     if (same) same.count = Math.min(same.count + count, MEAL_COUNT_MAX);
     else out.push({ itemId, quality, count });
   }
+  await checkMealPaused(out.map(i => i.itemId));
   return out;
 }
 

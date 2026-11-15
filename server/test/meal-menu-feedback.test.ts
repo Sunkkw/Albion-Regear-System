@@ -164,6 +164,30 @@ test('饭票单次上限：一张饭票最多要几个（分几行写也合起�
   await apply([50]);
 });
 
+test('饭票暂停兑换：成员页显示但标暂停；提交和现场兑换都拒绝（不限菜单时从目录选也拒绝）；已提交的照常批准；恢复后能申请', async () => {
+  const { default: prisma } = await import('../src/db');
+  const menu = await import('../src/services/mealMenu');
+  const meal = await import('../src/services/mealTickets');
+  const admin = { id: 'admin-1', name: 'Boss' };
+  await menu.setMealMenuOnly(admin, false);
+  const m = await prisma.member.create({ data: { displayName: 'Paused' } });
+  await menu.addMealMenuItems(admin, { itemIds: ['T6_POTION_HEAL'], group: '' });
+  const row = (await menu.getMealMenu()).items.find(i => i.itemId === 'T6_POTION_HEAL')!;
+  assert.equal(row.paused, false);
+  const apply = () => meal.createMealTicket(m, { items: [{ itemId: 'T6_POTION_HEAL', count: 1 }], request: '', evidencePath: null });
+  const before = await apply();
+
+  await menu.setMealMenuPaused(admin, row.id, true);
+  assert.equal((await menu.getMealMenu()).items.find(i => i.id === row.id)!.paused, true);
+  await assert.rejects(apply(), /暂停兑换/);
+  await assert.rejects(meal.createOnSiteExchange(admin, { memberId: m.id, items: [{ itemId: 'T6_POTION_HEAL', count: 1 }], amount: 0, note: '' }), /暂停兑换/);
+  // 暂停前提交的照常批准
+  await meal.approveMealTicket(admin, before.id, { note: '' });
+
+  await menu.setMealMenuPaused(admin, row.id, false);
+  await apply();
+});
+
 test('需求反馈：默认分类 → 提交 → 管理员回复改状态；用过的分类不能删只能关', async () => {
   const { default: prisma } = await import('../src/db');
   const fb = await import('../src/services/feedback');
