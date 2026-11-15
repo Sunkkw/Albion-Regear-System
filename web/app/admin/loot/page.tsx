@@ -55,12 +55,20 @@ interface Player {
   memberDoneAt: string | null;
   disputeNote: string | null;
   disputeImages: string[];
+  proof: LootProof | null;
   doneAll: boolean;
   notifyCount: number;
   lastNotifiedAt: string | null;
   deducted: number;
   deductTarget: number;
   suggestedDeduct: number;
+}
+
+interface LootProof {
+  id: string;
+  note: string | null;
+  images: string[];
+  updatedAt: string;
 }
 
 interface DayView {
@@ -83,6 +91,7 @@ interface DayView {
   staffWithdrawals: Array<{ player: string; itemId: string | null; rawName: string; enchant: number; amount: number; at: string }>;
   unrecognized: Array<{ rawName: string; count: number }>;
   depositOnly: Array<{ player: string; quantity: number }>;
+  looseProofs: Array<LootProof & { memberName: string }>;
   uploads: Array<{ id: string; fileName: string; totalRows: number; keptRows: number; createdAt: string; uploader: string }>;
   pastes: Array<{ id: string; rows: number; createdAt: string; by: string }>;
   labels: Record<string, string>;
@@ -335,6 +344,7 @@ export default function AdminLootPage() {
                           {p.isLooter && <span className="chip bg-boar-500/15 text-boar-300">Looter</span>}
                           {p.doneAll && <span className="chip bg-emerald-500/15 text-emerald-300">{tr('手动已交')}</span>}
                           {p.disputeNote && <span className="chip bg-[#d6a85a]/15 text-[#d6a85a]">{tr('申诉')}</span>}
+                          {p.proof && <span className="chip bg-sky-500/15 text-sky-300">{tr('截图')}</span>}
                           {p.memberDoneAt && p.status === 'missing' && <span className="chip bg-ink-700 text-slate-300">{tr('说已交')}</span>}
                         </div>
                         <div className="truncate text-xs text-slate-500">
@@ -511,6 +521,13 @@ function PlayerDetail({
           )}
         </div>
       )}
+      {player.proof && (
+        <div className="rounded-lg bg-sky-500/10 p-2 text-sm text-slate-200">
+          {tr('成员主动交的截图（{0}）', utc(player.proof.updatedAt))}
+          {player.proof.note && <div className="mt-1 text-slate-300">{player.proof.note}</div>}
+          <ProofThumbs images={player.proof.images} onView={setViewing} />
+        </div>
+      )}
       <Lightbox src={viewing} onClose={() => setViewing(null)} />
       {player.overWithdrawn > 0 && <div className="text-xs text-[#e07a6e]">{tr('取出了 {0} 件自己没存过的东西', player.overWithdrawn)}</div>}
 
@@ -594,6 +611,7 @@ function PlayerDetail({
 
 function DaySources({ view, label, busy, act }: { view: DayView; label: (id: string) => string; busy: boolean; act: (fn: () => Promise<unknown>, ok?: string) => Promise<boolean> }) {
   const [alias, setAlias] = useState<Record<string, string>>({});
+  const [looseViewing, setLooseViewing] = useState<string | null>(null);
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <div className="card p-4">
@@ -658,6 +676,22 @@ function DaySources({ view, label, busy, act }: { view: DayView; label: (id: str
                 </div>
               ))}
             </div>
+          </div>
+        )}
+        {view.looseProofs.length > 0 && (
+          <div>
+            <div className="label">{tr('主动交了截图、但这天没有他拾取记录的成员')}</div>
+            <div className="space-y-2">
+              {view.looseProofs.map(p => (
+                <div key={p.id} className="rounded-lg bg-sky-500/10 p-2 text-sm text-slate-200">
+                  <span className="font-medium">{p.memberName}</span>
+                  <span className="text-xs text-slate-500"> · {utc(p.updatedAt)}</span>
+                  {p.note && <div className="mt-1 text-slate-300">{p.note}</div>}
+                  <ProofThumbs images={p.images} onView={setLooseViewing} />
+                </div>
+              ))}
+            </div>
+            <Lightbox src={looseViewing} onClose={() => setLooseViewing(null)} />
           </div>
         )}
         {view.depositOnly.length > 0 && (
@@ -919,5 +953,18 @@ function WaiveModal({ player, onClose, onSubmit }: { player: string; onClose: ()
     >
       <textarea className="input min-h-[90px]" value={note} maxLength={200} onChange={e => setNote(e.target.value)} placeholder={tr('原因（会留痕），比如：给了队友 / 捡回自己的装备')} />
     </Modal>
+  );
+}
+
+function ProofThumbs({ images, onView }: { images: string[]; onView: (url: string) => void }) {
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      {images.map(url => (
+        <button key={url} type="button" onClick={() => onView(url)}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={url} alt={tr('截图')} loading="lazy" className="h-16 w-24 rounded border border-white/[0.12] object-cover hover:border-boar-500" />
+        </button>
+      ))}
+    </div>
   );
 }

@@ -1125,6 +1125,20 @@ model LootDeposit {
 }
 
 // 每天每个玩家一条：人工操作 + 最近一次对账的摘要
+// 成员主动交的截图（比如 loot trade 给了 looter，自己的拾取记录里不会有）：不用等催交，按日期挂在查 loot 那一天
+model LootProof {
+  id        String   @id @default(cuid())
+  memberId  String
+  date      String // YYYY-MM-DD（UTC），对应 LootDay.date；那一天可能还没建
+  note      String?
+  images    String // JSON：uploads 相对路径
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([memberId, date])
+  @@index([date])
+}
+
 model LootDue {
   id             String    @id @default(cuid())
   dayId          String

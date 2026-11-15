@@ -218,7 +218,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
     { href: '/attendance', label: tr('我的出勤'), icon: CalendarCheck },
     { href: '/cta', label: tr('CTA 报名'), icon: Users },
     { href: '/meal-tickets', label: tr('饭票申请'), icon: Utensils },
-    ...(me.loot?.hasDues ? [{ href: '/loot', label: tr('我的 loot'), icon: PackageSearch }] : []),
+    { href: '/loot', label: tr('我的 loot'), icon: PackageSearch },
     ...(me.loot?.canUpload ? [{ href: '/loot-upload', label: tr('上传 loot 日志'), icon: FileUp }] : []),
     ...(me.settings.auctionsEnabled || me.member.isAdmin ? [{ href: '/auctions', label: tr('拍卖'), icon: Gavel }] : []),
     ...(me.attendanceCharacterIds.length

@@ -35,7 +35,7 @@ import { addSelfSlot, bsEvents, bsGroupByCode, ctaBus, resolveCode, getBoard, jo
 
 import { getRuleSets } from '../services/regearRules';
 import { ruleSetForTags } from '../lib/regearLevel';
-import { canUploadLoot, deleteLootUpload, disputeLoot, LOOT_DISPUTE_IMAGES_MAX, markLootDone, myLoot, myLootUploads, uploadLootLog } from '../services/loot';
+import { canUploadLoot, deleteLootProof, deleteLootUpload, disputeLoot, LOOT_DISPUTE_IMAGES_MAX, LOOT_MEMBER_VISIBLE, LOOT_PROOF_IMAGES_MAX, saveLootProof, markLootDone, myLoot, myLootUploads, uploadLootLog } from '../services/loot';
 
 const router = Router();
 router.use(requireMember);
@@ -72,7 +72,7 @@ router.get(
       },
       loot: {
         canUpload: await canUploadLoot(member, settings),
-        hasDues: (await prisma.lootDue.count({ where: { memberId: member.id, OR: [{ missingCount: { gt: 0 } }, { deductTarget: { gt: 0 } }] } })) > 0,
+        hasDues: (await prisma.lootDue.count({ where: { memberId: member.id, ...LOOT_MEMBER_VISIBLE } })) > 0,
       },
     };
   })
@@ -719,6 +719,32 @@ router.post(
       for (const s of saved) await fs.promises.unlink(s.abs).catch(() => undefined);
       throw error;
     }
+  })
+);
+
+router.post(
+  '/loot/proofs',
+  uploadMany.array('images', LOOT_PROOF_IMAGES_MAX),
+  route(async req => {
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    const saved: Array<{ name: string; abs: string }> = [];
+    try {
+      for (const file of files) saved.push(await saveUpload(file, 'loot'));
+      const result = await saveLootProof(req.member!, req.body ?? {}, saved.map(s => s.name));
+      for (const rel of result.removed) await fs.promises.unlink(path.join(config.uploadsDir, rel)).catch(() => undefined);
+      return { ok: true };
+    } catch (error) {
+      for (const s of saved) await fs.promises.unlink(s.abs).catch(() => undefined);
+      throw error;
+    }
+  })
+);
+router.delete(
+  '/loot/proofs/:id',
+  route(async req => {
+    const result = await deleteLootProof(req.member!, req.params.id);
+    for (const rel of result.removed) await fs.promises.unlink(path.join(config.uploadsDir, rel)).catch(() => undefined);
+    return { ok: true };
   })
 );
 

@@ -263,11 +263,29 @@ test('流程：上传（Looter 标签）→ 贴箱子日志 → 截止 → 扣�
   assert.equal(a.suggestedDeduct, 800000);
   assert.equal(view.stats.duplicates, 5);
 
+  // 主动交截图：不用等催交；管理在他那一条能看到；别人交的（这天没他的记录）单独列
+  await loot.saveLootProof(alice, { date: '2026-11-13', note: '给了 looter' }, ['loot/2026-11/p1.webp']);
+  await loot.saveLootProof(nobody, { date: '2026-11-13' }, ['loot/2026-11/p2.webp']);
+  await assert.rejects(loot.saveLootProof(alice, { date: '2026-11-13' }), /至少上传一张/);
+  const withProof = await loot.lootDayView('2026-11-13');
+  assert.deepEqual(withProof.players.find(p => p.name === 'Alice')!.proof?.images, ['/api/uploads/loot/2026-11/p1.webp']);
+  assert.deepEqual(withProof.looseProofs.map(p => p.memberName), ['Nobody']);
+  assert.equal((await loot.myLoot(alice)).proofs.length, 1);
+  assert.equal(await (await import('../src/services/uploadAccess')).canViewUpload(alice, 'loot/2026-11/p1.webp'), true);
+
   await assert.rejects(loot.deductLoot(actor, '2026-11-13', [{ player: 'Alice', amount: 800000 }]), /先截止/);
   await loot.closeLootDay(actor, '2026-11-13', true);
   await assert.rejects(loot.uploadLootLog(looter, { date: '2026-11-13', fileName: 'c.csv', text: csvA }), /已经截止/);
+  await assert.rejects(loot.saveLootProof(alice, { date: '2026-11-13', keep: ['loot/2026-11/p1.webp'] }), /已经截止/);
 
-  // 补装联动：截止后还没交 → 不能提交
+  // 还没催交：成员端看不到、也不挡补装
+  assert.equal((await loot.myLoot(alice)).dues.length, 0, '没催交前成员看不到');
+  await loot.assertLootClear(alice.id);
+  const sent = await loot.notifyLootDue(actor, '2026-11-13');
+  assert.equal(sent.sent, 1);
+  assert.equal((await loot.myLoot(alice)).dues.length, 1, '催交后能看到');
+
+  // 补装联动：截止后、催交过还没交 → 不能提交
   await assert.rejects(loot.assertLootClear(alice.id), /还没交的 loot/);
 
   // 手动改成 500000，余额只有 300000 → 扣到 0，欠 200000

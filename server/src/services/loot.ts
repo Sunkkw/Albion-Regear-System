@@ -377,11 +377,18 @@ export async function lootDayView(date: string) {
   const dueOf = new Map(dues.map(d => [d.player, d]));
   const deducted = await deductedByDue(dues.map(d => d.id));
   const memberIds = [...new Set(dues.map(d => d.memberId).filter((id): id is string => Boolean(id)))];
-  const [uploads, pastes, members] = await Promise.all([
+  const [uploads, pastes, members, proofRows] = await Promise.all([
     prisma.lootUpload.findMany({ where: { dayId: day.id }, orderBy: { createdAt: 'asc' } }),
     prisma.lootChestPaste.findMany({ where: { dayId: day.id }, orderBy: { createdAt: 'asc' } }),
     prisma.member.findMany({ where: { id: { in: memberIds } }, select: { id: true, displayName: true } }),
+    prisma.lootProof.findMany({ where: { date: day.date }, orderBy: { updatedAt: 'asc' } }),
   ]);
+  // 成员主动交的截图：挂到他那一条上；对不上任何一条的（没绑定 / 这天没他的拾取记录）单独列出来
+  const proofView = (r: (typeof proofRows)[number]) => ({ id: r.id, note: r.note, images: imagesOf(r.images).map(uploadUrl), updatedAt: r.updatedAt });
+  const proofOf = new Map(proofRows.map(r => [r.memberId, proofView(r)]));
+  const matchedMembers = new Set(memberIds);
+  const looseProofRows = proofRows.filter(r => !matchedMembers.has(r.memberId));
+  const looseNames = new Map((await prisma.member.findMany({ where: { id: { in: looseProofRows.map(r => r.memberId) } }, select: { id: true, displayName: true } })).map(m => [m.id, m.displayName]));
   // 带 Looter 身份组的人：列表里标出来
   const looterTags = memberIds.length ? await prisma.memberTag.findMany({ where: { memberId: { in: memberIds }, tag: bsTag(settings.loot.uploaderGroup) }, select: { memberId: true } }) : [];
   const looters = new Set(looterTags.map(t => t.memberId));
@@ -418,6 +425,7 @@ export async function lootDayView(date: string) {
         disputeNote: due?.disputeNote ?? null,
         disputeImages: imagesOf(due?.disputeImages ?? null).map(uploadUrl),
         disputedAt: due?.disputedAt ?? null,
+        proof: due?.memberId ? proofOf.get(due.memberId) ?? null : null,
         doneAll: due?.doneAll ?? false,
         notifyCount: due?.notifyCount ?? 0,
         lastNotifiedAt: due?.lastNotifiedAt ?? null,
@@ -429,6 +437,7 @@ export async function lootDayView(date: string) {
     staffWithdrawals: result.staffWithdrawals,
     unrecognized: result.unrecognized,
     depositOnly: result.depositOnly,
+    looseProofs: looseProofRows.map(r => ({ ...proofView(r), memberName: looseNames.get(r.memberId) ?? '?' })),
     uploads: uploads.map(u => ({ id: u.id, fileName: u.fileName, totalRows: u.totalRows, keptRows: u.keptRows, createdAt: u.createdAt, uploader: people.get(u.uploaderId) ?? '?' })),
     pastes: pastes.map(p => ({ id: p.id, rows: p.rows, createdAt: p.createdAt, by: people.get(p.createdBy) ?? '?' })),
     labels: await itemLabels(itemIds),
@@ -521,6 +530,9 @@ export async function markLootDoneByStaff(actor: Actor, date: string, input: { p
 function itemLineText(itemId: string, qty: number, names: Map<string, LocalizedNames | null>, lang: 'zh' | 'en' | 'ko') {
   return `· ${formatItemLabel(itemId, names.get(itemId) ?? null, lang)} ×${qty}`;
 }
+
+/** 成员端能看到的 loot 记录：被催交推送过，或被扣过币 */
+export const LOOT_MEMBER_VISIBLE = { OR: [{ notifyCount: { gt: 0 } }, { deductTarget: { gt: 0 } }] };
 
 export async function notifyLootDue(actor: Actor, date: string, players?: unknown) {
   const day = await dayByDate(date);
@@ -622,7 +634,8 @@ export async function deductLoot(actor: Actor, date: string, entries: unknown) {
 
 export async function myLoot(member: Member) {
   const dues = await prisma.lootDue.findMany({
-    where: { memberId: member.id, OR: [{ missingCount: { gt: 0 } }, { deductTarget: { gt: 0 } }, { memberDoneAt: { not: null } }, { disputedAt: { not: null } }] },
+    // 管理查完 loot 点「催交」推送过（或已经扣过币）才给成员看；之前的对账结果不展示
+    where: { memberId: member.id, ...LOOT_MEMBER_VISIBLE },
     include: { day: true },
     orderBy: { day: { date: 'desc' } },
     take: 20,
@@ -654,7 +667,7 @@ export async function myLoot(member: Member) {
       disputeImages: imagesOf(due.disputeImages).map(uploadUrl),
     });
   }
-  return { dues: out, labels: await itemLabels(itemIds) };
+  return { dues: out, proofs: await myProofs(member), labels: await itemLabels(itemIds) };
 }
 
 async function ownDue(member: Member, dueId: string) {
@@ -670,6 +683,50 @@ export async function markLootDone(member: Member, dueId: string) {
 }
 
 export const LOOT_DISPUTE_IMAGES_MAX = 4;
+export const LOOT_PROOF_IMAGES_MAX = 6;
+
+/** 我主动交过的截图（最近 20 天） */
+async function myProofs(member: Member) {
+  const rows = await prisma.lootProof.findMany({ where: { memberId: member.id }, orderBy: { date: 'desc' }, take: 20 });
+  const days = new Map((await prisma.lootDay.findMany({ where: { date: { in: rows.map(r => r.date) } }, select: { date: true, status: true } })).map(d => [d.date, d.status]));
+  return rows.map(r => ({ id: r.id, date: r.date, note: r.note, images: imagesOf(r.images).map(uploadUrl), closed: days.get(r.date) === 'closed', updatedAt: r.updatedAt }));
+}
+
+/**
+ * 成员主动交截图：不用等催交。一人一天一条，再交就是改（keep = 保留的旧图，imagePaths = 新图）。
+ * 那一天截止了就不能再交（截止后有问题走申诉）。返回被去掉的旧截图路径，路由里删文件。
+ */
+export async function saveLootProof(member: Member, body: { date?: unknown; note?: unknown; keep?: unknown }, imagePaths: string[] = []) {
+  const date = assertLootDate(body.date);
+  const today = new Date().toISOString().slice(0, 10);
+  if (date > today) throw badRequest('不能选以后的日期');
+  const day = await prisma.lootDay.findUnique({ where: { date } });
+  if (day?.status === 'closed') throw badRequest('这一天已经截止了，有问题请在下面的记录里申诉');
+  const existing = await prisma.lootProof.findUnique({ where: { memberId_date: { memberId: member.id, date } } });
+  const old = imagesOf(existing?.images ?? null);
+  const keepRaw = Array.isArray(body.keep) ? body.keep : typeof body.keep === 'string' && body.keep ? [body.keep] : [];
+  const keep = old.filter(rel => keepRaw.some(k => String(k) === rel || String(k) === uploadUrl(rel)));
+  const images = [...keep, ...imagePaths];
+  if (!images.length) throw badRequest('请至少上传一张截图');
+  if (images.length > LOOT_PROOF_IMAGES_MAX) throw badRequest(`截图最多 ${LOOT_PROOF_IMAGES_MAX} 张`);
+  const note = String(body.note ?? '').trim().slice(0, 500) || null;
+  await prisma.lootProof.upsert({
+    where: { memberId_date: { memberId: member.id, date } },
+    create: { memberId: member.id, date, note, images: JSON.stringify(images) },
+    update: { note, images: JSON.stringify(images) },
+  });
+  return { ok: true, removed: old.filter(rel => !keep.includes(rel)) };
+}
+
+/** 删掉自己主动交的截图（截止后不能删） */
+export async function deleteLootProof(member: Member, id: string) {
+  const row = await prisma.lootProof.findUnique({ where: { id } });
+  if (!row || row.memberId !== member.id) throw notFound('没有这条记录');
+  const day = await prisma.lootDay.findUnique({ where: { date: row.date } });
+  if (day?.status === 'closed') throw badRequest('这一天已经截止了，不能删');
+  await prisma.lootProof.delete({ where: { id } });
+  return { ok: true, removed: imagesOf(row.images) };
+}
 
 /**
  * 申诉：原因 + 截图（可选，最多 4 张）。
@@ -700,7 +757,7 @@ export async function assertLootClear(memberId: string) {
   const settings = await getSettings();
   if (!settings.loot.blocksRegear) return;
   const dues = await prisma.lootDue.findMany({
-    where: { memberId, missingCount: { gt: 0 }, waivedAll: false, day: { status: 'closed' } },
+    where: { memberId, missingCount: { gt: 0 }, waivedAll: false, day: { status: 'closed' }, ...LOOT_MEMBER_VISIBLE },
     include: { day: { select: { date: true } } },
   });
   const exempt = lootExemptSet();
