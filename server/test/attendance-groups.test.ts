@@ -77,6 +77,12 @@ test('组队出勤：发起 → 队友加入 → 提交锁表 → 整组批准�
   const claims = await prisma.attendanceClaim.findMany({ where: { groupId: group.id } });
   assert.equal(claims.length, 3);
   assert.ok(claims.every(cl => cl.status === 'approved' && cl.count === 3 && cl.captainName === 'Lead'));
+  // 搜索框只搜角色 / 成员，不搜队长名（按队长看用单独的「只看这个队长」）
+  const { attendanceClaimWhere } = await import('../src/services/attendanceClaims');
+  const found = await prisma.attendanceClaim.findMany({ where: { groupId: group.id, ...attendanceClaimWhere({ q: 'Alpha' }) } });
+  assert.deepEqual(found.map(cl => cl.characterName), ['Alpha']);
+  assert.equal(await prisma.attendanceClaim.count({ where: { groupId: group.id, ...attendanceClaimWhere({ captain: 'Lead' }) } }), 3);
+  assert.equal(await prisma.attendanceClaim.count({ where: { groupId: group.id, characterName: { not: 'Lead' }, ...attendanceClaimWhere({ q: 'Lead' }) } }), 0, '队长名不进搜索');
   // 没传截图的记录用球 / 风截图
   assert.equal(claims.find(cl => cl.characterName === 'Alpha')?.evidencePath, 'attendance/t/orb.png');
   assert.equal(claims.find(cl => cl.characterName === 'Bravo')?.evidencePath, 'attendance/t/b.png');

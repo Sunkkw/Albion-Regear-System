@@ -80,7 +80,7 @@ function AwardModal({ board, check, onClose, onDone }: { board: AdminBoard; chec
     rows.reduce((sum, row) => {
       const type = types.find(t => t.name === row.name);
       if (!type) return sum;
-      const mult = type.fixedMultiplier ? 1 : fixedRate ?? (role ? settings.roleMultipliers[role] ?? 1 : 1);
+      const mult = type.fixedMultiplier ? 1 : (type.fixedRateAllowed ? fixedRate : null) ?? (role ? settings.roleMultipliers[role] ?? 1 : 1);
       return sum + Math.round(type.score * row.count * mult * 100) / 100;
     }, 0);
   const roleOf = (p: AwardPerson) => p.slotRole ?? roles[p.memberId] ?? null;

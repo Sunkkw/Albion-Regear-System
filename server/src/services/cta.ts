@@ -1489,8 +1489,8 @@ function awardRow(
   now: Date,
   fixedRate?: number
 ) {
-  // 固定倍率身份组的人不按位置倍率；类型勾了「固定 1 倍」仍是 1
-  const multiplier = fixedRate !== undefined && !type.fixedMultiplier ? fixedRate : multiplierFor(type, role, settings);
+  // 固定倍率身份组的人只在勾了「固定倍率可用」的类型里不按位置倍率；类型勾了「固定 1 倍」仍是 1
+  const multiplier = fixedRate !== undefined && type.fixedRateAllowed && !type.fixedMultiplier ? fixedRate : multiplierFor(type, role, settings);
   const score = claimScore(type.score, multiplier, count);
   return {
     memberId: signup.memberId,

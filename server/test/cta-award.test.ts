@@ -327,6 +327,10 @@ test('CTA：固定倍率身份组发分不按位置倍率，身份组同步打�
 
   await assert.rejects(settings.updateSettings({ rateGroups: [{ platform: 'discord', guildId: '1', roleId: '2', multiplier: 0 }] }, 'admin-1'), /固定倍率必须/);
   await settings.updateSettings({ rateGroups: [{ platform: 'discord', guildId: '1', roleId: '2', multiplier: 1.5 }, { platform: 'kook', guildId: '3', roleId: '4', multiplier: 2 }] }, 'admin-1');
+  // 只有勾了「固定倍率可用」的类型才按固定倍率；另加一个没勾的类型
+  const before = (await settings.getSettings()).attendanceTypes;
+  await settings.updateSettings({ attendanceTypes: [...before.map(t => (t.name === 'ZVZ' ? { ...t, fixedRateAllowed: true } : t)), { name: '没勾', score: 10 }] }, 'admin-1');
+  assert.equal((await settings.getSettings()).attendanceTypes.find(t => t.name === 'ZVZ')?.fixedRateAllowed, true);
 
   const vip = await prisma.member.create({ data: { displayName: 'VIP' } });
   await prisma.character.create({ data: { id: 'vip-1', name: 'Vip', memberId: vip.id } });
@@ -348,10 +352,13 @@ test('CTA：固定倍率身份组发分不按位置倍率，身份组同步打�
   assert.equal(adminBoard.slots[0].taken?.fixedRate, 1.5, '管理视图带固定倍率');
   assert.equal(adminBoard.slots[1].taken?.fixedRate, null);
   await cta.setEventStatus(admin, id, 'end');
-  await cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ' }], people: [{ memberId: vip.id }, { memberId: normal.id }] });
+  await cta.awardAttendance(admin, id, { types: [{ name: 'ZVZ' }, { name: '没勾' }], people: [{ memberId: vip.id }, { memberId: normal.id }] });
   const { claims } = await cta.awardClaims(id);
-  assert.equal(claims.find(c => c.characterName === 'Vip')!.score, 15, '固定 1.5 倍（不按恶魔 1.4）');
-  assert.equal(claims.find(c => c.characterName === 'Normal')!.score, 14);
+  const score = (name: string, kind: string) => claims.find(c => c.characterName === name && c.kind === kind)!.score;
+  assert.equal(score('Vip', 'ZVZ'), 15, '固定 1.5 倍（不按恶魔 1.4）');
+  assert.equal(score('Vip', '没勾'), 14, '没勾「固定倍率可用」的类型照常按位置倍率');
+  assert.equal(score('Normal', 'ZVZ'), 14);
+  await settings.updateSettings({ attendanceTypes: before }, 'admin-1');
 
   // 身份组没了 → 标签去掉；查询出错先保留
   await syncRoleTags(vip.id, { uncertain: false, roleTags: [], rateTags: [], rateUnknown: ['倍率:1.5'] });

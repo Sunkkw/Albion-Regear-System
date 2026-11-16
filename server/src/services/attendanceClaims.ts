@@ -316,7 +316,7 @@ export function attendanceClaimWhere(filters: AttendanceClaimFilters): Prisma.At
     ...(filters.captain ? { captainName: { contains: filters.captain } } : {}),
     ...(filters.character ? { characterId: filters.character } : {}),
     ...(filters.q
-      ? { OR: [{ characterName: { contains: filters.q } }, { member: { displayName: { contains: filters.q } } }, { captainName: { contains: filters.q } }] }
+      ? { OR: [{ characterName: { contains: filters.q } }, { member: { displayName: { contains: filters.q } } }] }
       : {}),
   };
 }

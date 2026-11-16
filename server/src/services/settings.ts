@@ -57,7 +57,7 @@ export const BS_TAG_PREFIX = 'BS:';
 export const BS_NAME_MAX = 16;
 export const bsTag = (name: string) => `${BS_TAG_PREFIX}${name}`;
 
-/** 固定倍率身份组：有这个身份组的人在 CTA 一键发分里不按位置倍率，固定按这个倍率（标签「倍率:1.5」） */
+/** 固定倍率身份组：有这个身份组的人在 CTA 一键发分里、勾了「固定倍率可用」的类型不按位置倍率，固定按这个倍率（标签「倍率:1.5」） */
 export interface RateGroup {
   platform: 'discord' | 'kook';
   guildId: string;
@@ -75,6 +75,8 @@ export interface AttendanceType {
   countable?: boolean;
   /** 不乘位置倍率（固定 1 倍），只影响这一个类型 */
   fixedMultiplier?: boolean;
+  /** 固定倍率可用：固定倍率身份组的人只有在勾了这个的类型里按固定倍率算，其他类型照常按位置倍率 */
+  fixedRateAllowed?: boolean;
   /** 报了 CTA 的人在 CTA 期间交这个类型会被「CTA 拦截」；没设过 = 名字里有 CTA / 约架 / 城堡 / 金风 / 84 */
   ctaHold?: boolean;
 }
@@ -542,7 +544,7 @@ export async function updateSettings(patch: Record<string, unknown>, actorId: st
       if (seen.has(name)) throw badRequest(`出勤类型重复：${name}`);
       if (!Number.isFinite(score) || score < 0 || score > 1000) throw badRequest(`${name} 的分数必须在 0-1000 之间`);
       seen.add(name);
-      types.push({ name, score: Math.round(score * 100) / 100, countable: raw?.countable === true, ctaHold: raw?.ctaHold === true, ...(raw?.fixedMultiplier === true ? { fixedMultiplier: true } : {}) });
+      types.push({ name, score: Math.round(score * 100) / 100, countable: raw?.countable === true, ctaHold: raw?.ctaHold === true, ...(raw?.fixedMultiplier === true ? { fixedMultiplier: true } : {}), ...(raw?.fixedRateAllowed === true ? { fixedRateAllowed: true } : {}) });
     }
     if (types.length === 0 || types.length > 30) throw badRequest('出勤类型数量必须是 1-30 个');
     next.attendanceTypes = types;

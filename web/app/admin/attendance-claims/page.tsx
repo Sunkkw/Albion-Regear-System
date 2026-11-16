@@ -171,7 +171,7 @@ export default function AttendanceClaimsPage() {
         <Field label={tr('搜索')}>
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-slate-500" />
-            <input className="input w-48 pl-8" placeholder={tr('角色 / 成员 / 队长')} value={search} onChange={e => setSearch(e.target.value)} />
+            <input className="input w-48 pl-8" placeholder={tr('搜角色 / 成员')} value={search} onChange={e => setSearch(e.target.value)} />
           </div>
         </Field>
         <Field label={tr('队长 ID')}>

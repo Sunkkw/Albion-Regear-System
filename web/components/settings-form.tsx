@@ -138,7 +138,7 @@ interface Settings {
   roles: string[];
   roleMultipliers: Record<string, number>;
   roleNamesZh?: Record<string, string>;
-  attendanceTypes: Array<{ name: string; score: number; countable?: boolean; fixedMultiplier?: boolean; ctaHold?: boolean }>;
+  attendanceTypes: Array<{ name: string; score: number; countable?: boolean; fixedMultiplier?: boolean; fixedRateAllowed?: boolean; ctaHold?: boolean }>;
   attendance: { minGuildPlayers: number; minTotalPlayers: number };
   seasons?: Array<{ name: string; start: string }>;
 }
@@ -449,7 +449,7 @@ export function SettingsForm({ part }: { part: 'servers' | 'general' }) {
         </div>
 
         <div className="xl:col-span-2">
-          <Section title={tr('固定倍率身份组')} desc={tr('有这个身份组的人在 CTA 一键发分时不按位置倍率，固定按这里填的倍率算（出勤类型勾了「固定 1 倍」的仍是 1 倍）。一个人有好几个取最高。只影响之后发的分。Bot 要在对应的服务器里；登录时同步，之后每 6 小时用网站时再核对一次。')}>
+          <Section title={tr('固定倍率身份组')} desc={tr('有这个身份组的人在 CTA 一键发分时，只在勾了「固定倍率可用」的出勤类型里不按位置倍率，固定按这里填的倍率算；其他类型照常按位置倍率（勾了「固定 1 倍」的仍是 1 倍）。一个人有好几个取最高。只影响之后发的分。Bot 要在对应的服务器里；登录时同步，之后每 6 小时用网站时再核对一次。')}>
             <div className="space-y-2">
               {(s.rateGroups ?? []).map((g, i) => {
                 const set = (patch: Partial<RateGroup>) => setS({ ...s, rateGroups: (s.rateGroups ?? []).map((x, j) => (j === i ? { ...x, ...patch } : x)) });
@@ -593,7 +593,7 @@ export function SettingsForm({ part }: { part: 'servers' | 'general' }) {
         </Section>
 
         <Section title={tr('出勤类型与分数')} desc={tr('成员「出勤申请」和管理员确认场次时的下拉选单。改分数只影响之后的申请；已提交的按当时的分数（批准时改类型会按新分数）。')}>
-          <p className="mb-2 text-xs text-slate-500">{tr('用左边的箭头调顺序，成员的下拉选单按这个顺序显示，改完记得保存。')} {tr('「可填数量」：成员可以填拿了几个（球 / 风），分数 × 数量。「固定 1 倍」：这个类型不乘位置倍率，不影响其他类型。「CTA 拦截」：报了 CTA 的人在 CTA 期间交这个类型，放进审批页的「CTA 拦截」由管理员处理。')}</p>
+          <p className="mb-2 text-xs text-slate-500">{tr('用左边的箭头调顺序，成员的下拉选单按这个顺序显示，改完记得保存。')} {tr('「可填数量」：成员可以填拿了几个（球 / 风），分数 × 数量。「固定 1 倍」：这个类型不乘位置倍率，不影响其他类型。「固定倍率可用」：固定倍率身份组的人只在这些类型里按固定倍率（如 1.5 倍）算。「CTA 拦截」：报了 CTA 的人在 CTA 期间交这个类型，放进审批页的「CTA 拦截」由管理员处理。')}</p>
           <div className="space-y-2">
             {s.attendanceTypes.map((type, i) => (
               <div key={i} className="flex flex-wrap items-center gap-2 border-b border-white/[0.05] pb-2 sm:flex-nowrap sm:border-0 sm:pb-0">
@@ -640,6 +640,10 @@ export function SettingsForm({ part }: { part: 'servers' | 'general' }) {
                 <label className="flex items-center gap-1 whitespace-nowrap text-xs text-slate-400">
                   <input type="checkbox" checked={Boolean(type.fixedMultiplier)} onChange={e => setS({ ...s, attendanceTypes: s.attendanceTypes.map((x, j) => (j === i ? { ...x, fixedMultiplier: e.target.checked || undefined } : x)) })} />
                   {tr('固定 1 倍')}
+                </label>
+                <label className="flex items-center gap-1 whitespace-nowrap text-xs text-slate-400">
+                  <input type="checkbox" checked={Boolean(type.fixedRateAllowed)} onChange={e => setS({ ...s, attendanceTypes: s.attendanceTypes.map((x, j) => (j === i ? { ...x, fixedRateAllowed: e.target.checked || undefined } : x)) })} />
+                  {tr('固定倍率可用')}
                 </label>
                 <label className="flex items-center gap-1 whitespace-nowrap text-xs text-slate-400">
                   <input type="checkbox" checked={Boolean(type.ctaHold)} onChange={e => setS({ ...s, attendanceTypes: s.attendanceTypes.map((x, j) => (j === i ? { ...x, ctaHold: e.target.checked } : x)) })} />
