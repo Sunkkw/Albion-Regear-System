@@ -32,6 +32,8 @@ interface ItemLine {
   missingValue: number;
   waived: boolean;
   manualDone: boolean;
+  /** 带着死了、已从未交里扣掉的 */
+  lost: number;
 }
 
 interface Player {
@@ -46,6 +48,11 @@ interface Player {
   missingCount: number;
   missingValue: number;
   overWithdrawn: number;
+  deaths: Array<{ eventId: number; at: string; killer: string; killerGuild: string | null; killArea: string | null; items: Array<{ itemId: string; quantity: number }> }>;
+  corpseLooted: Array<{ at: string; looter: string; looterGuild: string; itemId: string; quantity: number }>;
+  lostCount: number;
+  lostValue: number;
+  deathOffsetOff: boolean;
   memberId: string | null;
   memberName: string | null;
   isLooter: boolean;
@@ -86,6 +93,8 @@ interface DayView {
     dueCount: number;
     missingCount: number;
     missingValue: number;
+    lostCount: number;
+    lostValue: number;
   };
   players: Player[];
   staffWithdrawals: Array<{ player: string; itemId: string | null; rawName: string; enchant: number; amount: number; at: string }>;
@@ -276,12 +285,13 @@ export default function AdminLootPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
             <Stat label={tr('我们公会的拾取')} value={view.stats.pickupRows} hint={tr('其中 {0} 条是重复记录', view.stats.duplicates)} />
             <Stat label={tr('要交')} value={view.stats.dueCount} hint={tr('件')} />
             <Stat label={tr('未交')} value={view.stats.missingCount} hint={tr('件')} />
             <Stat label={tr('未交估值')} value={silverShort(view.stats.missingValue)} />
             <Stat label={tr('箱子日志')} value={view.stats.depositRows} hint={tr('{0} 条不在时间范围内', view.stats.outOfWindow)} />
+            <Stat label={tr('死亡掉落')} value={view.stats.lostCount} hint={tr('件 · {0}（已从未交里扣掉）', silverShort(view.stats.lostValue))} />
           </div>
           <div className="flex flex-wrap gap-2 text-xs text-slate-400">
             <span>{tr('规则排除：')}</span>
@@ -345,6 +355,7 @@ export default function AdminLootPage() {
                           {p.doneAll && <span className="chip bg-emerald-500/15 text-emerald-300">{tr('手动已交')}</span>}
                           {p.disputeNote && <span className="chip bg-[#d6a85a]/15 text-[#d6a85a]">{tr('申诉')}</span>}
                           {p.proof && <span className="chip bg-sky-500/15 text-sky-300">{tr('截图')}</span>}
+                          {(p.deaths.length > 0 || p.corpseLooted.length > 0) && <span className="chip bg-ink-700 text-slate-300">{tr('带着死了')}</span>}
                           {p.memberDoneAt && p.status === 'missing' && <span className="chip bg-ink-700 text-slate-300">{tr('说已交')}</span>}
                         </div>
                         <div className="truncate text-xs text-slate-500">
@@ -380,6 +391,7 @@ export default function AdminLootPage() {
                     onDoneItem={(itemId, on) => act(() => post(`/admin/loot/days/${view.day.date}/done`, { player: current.name, itemId, on }))}
                     onDoneAll={on => act(() => post(`/admin/loot/days/${view.day.date}/done`, { player: current.name, on }), on ? tr('已标记为已交') : tr('已取消'))}
                     onNotify={() => act(() => post(`/admin/loot/days/${view.day.date}/notify`, { players: [current.name] }), tr('已发送'))}
+                    onDeathOffset={off => act(() => post(`/admin/loot/days/${view.day.date}/death-offset`, { player: current.name, off }))}
                   />
                 )}
               </div>
@@ -441,6 +453,7 @@ function PlayerDetail({
   onDoneItem,
   onDoneAll,
   onNotify,
+  onDeathOffset,
 }: {
   player: Player;
   label: (id: string) => string;
@@ -452,6 +465,7 @@ function PlayerDetail({
   onDoneItem: (itemId: string, on: boolean) => void;
   onDoneAll: (on: boolean) => void;
   onNotify: () => void;
+  onDeathOffset: (off: boolean) => void;
 }) {
   const [showExcluded, setShowExcluded] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
@@ -499,6 +513,7 @@ function PlayerDetail({
         <span>{tr('要交 {0}', player.dueCount)}</span>
         <span>{tr('已交 {0}', player.depositedCount)}</span>
         <span className={player.missingCount ? 'text-[#e07a6e]' : ''}>{tr('未交 {0}（{1}）', player.missingCount, silver(player.missingValue))}</span>
+        {player.lostCount > 0 && <span>{tr('死亡掉落 {0}（{1}）', player.lostCount, silver(player.lostValue))}</span>}
         {player.deducted > 0 && <span>{tr('已扣 {0} BA币', player.deducted.toLocaleString('en-US'))}</span>}
         {player.deductTarget > player.deducted && player.deducted >= 0 && player.deductTarget > 0 && (
           <span className="text-[#e07a6e]">{tr('欠扣 {0}', (player.deductTarget - player.deducted).toLocaleString('en-US'))}</span>
@@ -538,6 +553,7 @@ function PlayerDetail({
               <th className="py-2 pr-2 font-normal">{tr('物品')}</th>
               <th className="whitespace-nowrap px-2 py-2 text-right font-normal">{tr('应交')}</th>
               <th className="whitespace-nowrap px-2 py-2 text-right font-normal">{tr('已交')}</th>
+              <th className="whitespace-nowrap px-2 py-2 text-right font-normal">{tr('死亡掉落')}</th>
               <th className="whitespace-nowrap px-2 py-2 text-right font-normal">{tr('未交')}</th>
               <th className="whitespace-nowrap px-2 py-2 text-right font-normal">{tr('未交估值')}</th>
               <th className="py-2 pl-2 font-normal" />
@@ -557,6 +573,7 @@ function PlayerDetail({
                   {i.deposited}
                   {i.manualDone && <span className="ml-1 font-sans text-[11px] text-emerald-300">{tr('手动')}</span>}
                 </td>
+                <td className="px-2 text-right font-mono text-slate-400">{i.lost || '—'}</td>
                 <td className={clsx('px-2 text-right font-mono', i.missing > 0 && 'text-[#e07a6e]')}>{i.missing}</td>
                 <td className="px-2 text-right font-mono text-slate-300">{i.missingValue ? silverShort(i.missingValue) : '—'}</td>
                 <td className="space-x-3 whitespace-nowrap pl-2 text-right">
@@ -576,6 +593,47 @@ function PlayerDetail({
           </tbody>
         </table>
       </div>
+
+      {(player.deaths.length > 0 || player.corpseLooted.length > 0) && (
+        <div className="space-y-2 rounded-lg bg-ink-800/60 p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="label mb-0">{tr('带着 loot 死了')}</div>
+            <span className="text-xs text-slate-500">{tr('官方死亡记录的背包和拾取日志里被舔走的取大的，从未交里扣掉')}</span>
+            <button className="btn-ghost btn-sm ml-auto" disabled={busy} onClick={() => onDeathOffset(!player.deathOffsetOff)}>
+              {player.deathOffsetOff ? tr('恢复死亡抵扣') : tr('不按死亡抵扣')}
+            </button>
+          </div>
+          {player.deathOffsetOff && <div className="text-xs text-[#e07a6e]">{tr('已关闭：死亡掉落不从未交里扣')}</div>}
+          {player.deaths.map(d => (
+            <div key={d.eventId} className="text-sm">
+              <div className="text-xs text-slate-400">
+                {tr('{0} 被 {1} 击杀', utc(d.at), d.killerGuild ? `${d.killer} [${d.killerGuild}]` : d.killer)}
+                {d.killArea ? ` · ${d.killArea}` : ''} · {tr('官方死亡记录')}
+              </div>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {d.items.map(i => (
+                  <span key={i.itemId} className="chip bg-ink-700 text-slate-300" title={i.itemId}>
+                    {label(i.itemId)} ×{i.quantity}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+          {player.corpseLooted.length > 0 && (
+            <div className="text-sm">
+              <div className="text-xs text-slate-400">{tr('拾取日志：别人从他尸体上舔走的')}</div>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {player.corpseLooted.map((c, n) => (
+                  <span key={n} className="chip bg-ink-700 text-slate-300" title={`${c.itemId} · ${utc(c.at)}`}>
+                    {label(c.itemId)} ×{c.quantity} ← {c.looter}
+                    {c.looterGuild ? ` [${c.looterGuild}]` : ''}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {player.extra.length > 0 && (
         <div>

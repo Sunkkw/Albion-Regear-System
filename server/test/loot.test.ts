@@ -229,6 +229,55 @@ test('对账：管理取出不算、本人取出抵扣自己、记录外存入�
   assert.equal(all.players.find(p => p.name === 'Alice')!.missingCount, 0);
 });
 
+test('死亡掉落：拾取之后死了，背包里的和尸体上被舔走的取大的，从未交里扣掉', () => {
+  const row = (at: string, looter: string, itemId: string, qty: number, from: [string, string, string], guild = 'Boar Army') => ({
+    at: new Date(at), looter, looterGuild: guild, looterAlliance: guild === 'Boar Army' ? 'WSND' : 'XX', itemId, itemName: itemId, quantity: qty,
+    fromName: from[2], fromGuild: from[1], fromAlliance: from[0], value: 1_000_000 * qty, uploadId: 'a',
+  });
+  const DAN: [string, string, string] = ['WSND', 'Boar Army', 'Dan'];
+  const pickups = [
+    row('2026-11-13T14:00:00Z', 'Dan', 'T8_MAIN_SWORD', 3, ENEMY),
+    row('2026-11-13T14:00:01Z', 'Dan', 'T8_HEAD_PLATE_SET1', 2, ENEMY),
+    row('2026-11-13T14:00:02Z', 'Dan', 'T8_SHOES_PLATE_SET1', 1, ENEMY),
+    row('2026-11-13T15:00:00Z', 'Dan', 'T8_CAPE', 1, ENEMY),
+    // 敌人从 Dan 尸体上舔走 2 个头（死亡记录里只看到 1 个 → 取大的 2）
+    row('2026-11-13T14:20:05Z', 'Enemy1', 'T8_HEAD_PLATE_SET1', 2, DAN, 'Enemy Guild'),
+    // 拾取之前就被舔的：不算
+    row('2026-11-13T13:00:00Z', 'Enemy1', 'T8_SHOES_PLATE_SET1', 1, DAN, 'Enemy Guild'),
+  ];
+  const deaths = [
+    // 拾取之后死的：背包里 5 把剑（只要交 3，存了 1 → 最多抵 2）、1 个头、披风（死在披风拾取之前，不算）
+    { eventId: 1, at: new Date('2026-11-13T14:20:00Z'), victim: 'dan', killer: 'K', killerGuild: 'Enemy Guild', killArea: 'OPEN_WORLD',
+      items: [{ itemId: 'T8_MAIN_SWORD', quantity: 5 }, { itemId: 'T8_HEAD_PLATE_SET1', quantity: 1 }, { itemId: 'T8_CAPE', quantity: 1 }, { itemId: 'T4_BAG', quantity: 1 }] },
+    // 拾取之前的死亡：不算
+    { eventId: 2, at: new Date('2026-11-13T13:00:00Z'), victim: 'Dan', killer: 'K', killerGuild: null, killArea: null, items: [{ itemId: 'T8_SHOES_PLATE_SET1', quantity: 1 }] },
+    // 拾取结束 6 小时以后：不算
+    { eventId: 3, at: new Date('2026-11-13T22:00:00Z'), victim: 'Dan', killer: 'K', killerGuild: null, killArea: null, items: [{ itemId: 'T8_CAPE', quantity: 1 }] },
+  ];
+  const deposits = [{ at: new Date('2026-11-13T14:10:00Z'), player: 'Dan', rawName: 'x', enchant: 0, quality: 1, amount: 1, pasteId: 'p', itemId: 'T8_MAIN_SWORD' }];
+  const input = { pickups, deposits, rules: DEFAULT_LOOT_RULES, ourGuilds: GUILDS, staff: new Set<string>(), exempt: new Set<string>(), closedAt: null, waived: new Map(), deaths };
+  const dan = reconcileLoot(input).players.find(p => p.name === 'Dan')!;
+  const byItem = Object.fromEntries(dan.items.map(i => [i.itemId, [i.lost, i.missing]]));
+  assert.deepEqual(byItem, {
+    T8_MAIN_SWORD: [2, 0],
+    T8_HEAD_PLATE_SET1: [2, 0],
+    T8_SHOES_PLATE_SET1: [0, 1],
+    T8_CAPE: [0, 1],
+  });
+  assert.deepEqual(dan.deaths.map(d => d.eventId), [1]);
+  assert.deepEqual(dan.deaths[0].items.map(i => i.itemId), ['T8_MAIN_SWORD', 'T8_HEAD_PLATE_SET1']);
+  assert.equal(dan.corpseLooted.length, 1);
+  assert.equal(dan.lostCount, 4);
+  // 敌人的拾取不出现在结果里
+  assert.ok(!reconcileLoot(input).players.some(p => p.name === 'Enemy1'));
+
+  // 管理关掉死亡抵扣
+  const off = reconcileLoot({ ...input, noDeathOffset: new Set(['dan']) }).players.find(p => p.name === 'Dan')!;
+  assert.equal(off.lostCount, 0);
+  assert.equal(off.missingCount, 6);
+  assert.equal(off.deathOffsetOff, true);
+});
+
 test('流程：上传（Looter 标签）→ 贴箱子日志 → 截止 → 扣币（余额不够扣到 0）→ 冲正 → 补装联动', async () => {
   const { default: prisma } = await import('../src/db');
   const loot = await import('../src/services/loot');

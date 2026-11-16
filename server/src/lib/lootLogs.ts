@@ -5,6 +5,7 @@
  * - 箱子日志：游戏里公会箱子「日志」复制出来的文本（制表符分隔、每格带引号，表头中 / 英 / 韩都可能，
  *   多页粘贴时中间会夹表头）。日期是「月/日/年 时:分:秒」，按 UTC。
  * - 对账：按 玩家 + item_id（含附魔）比「应交」和「净存入」，见 reconcileLoot()。
+ * - 带着 loot 死了：官方死亡记录的背包 + 拾取日志里别人从他尸体上舔走的，取大的从未交里扣掉。
  */
 
 /* ------------------------------ 排除规则 ------------------------------ */
@@ -377,7 +378,25 @@ export interface ReconcileInput {
   waived: Map<string, { all: boolean; items: Set<string> }>;
   /** 管理手动标「已交」：小写角色名 → 整个人 / 某些 item_id（算作交齐） */
   manualDone?: Map<string, { all: boolean; items: Set<string> }>;
+  /** 官方死亡记录（带背包）：带着 loot 死了，背包里的不算没交 */
+  deaths?: DeathInput[];
+  /** 小写角色名：管理关掉了死亡抵扣 */
+  noDeathOffset?: Set<string>;
 }
+
+export interface DeathInput {
+  eventId: number;
+  at: Date;
+  victim: string;
+  killer: string;
+  killerGuild: string | null;
+  killArea: string | null;
+  /** 背包（item_id 含附魔） */
+  items: Array<{ itemId: string; quantity: number }>;
+}
+
+/** 死亡记录：拾取结束后这么久以内死的还算这一天 */
+const DEATH_AFTER_MS = 6 * 3600_000;
 
 export interface ItemLine {
   itemId: string;
@@ -390,6 +409,8 @@ export interface ItemLine {
   waived: boolean;
   /** 管理手动标了已交 */
   manualDone: boolean;
+  /** 带着死了（官方死亡背包 / 拾取日志里被别人舔走），已从未交里扣掉的数量 */
+  lost: number;
 }
 
 export interface ExcludedLine {
@@ -413,6 +434,14 @@ export interface PlayerResult {
   missingValue: number;
   /** 取出了自己没存过的东西（数量） */
   overWithdrawn: number;
+  /** 拾取之后的死亡（官方记录），只列背包里有他要交的东西的 */
+  deaths: Array<{ eventId: number; at: Date; killer: string; killerGuild: string | null; killArea: string | null; items: Array<{ itemId: string; quantity: number }> }>;
+  /** 拾取日志里：别人（敌人或队友）从他尸体上舔走的、他要交的东西 */
+  corpseLooted: Array<{ at: Date; looter: string; looterGuild: string; itemId: string; quantity: number }>;
+  lostCount: number;
+  lostValue: number;
+  /** 管理关掉了死亡抵扣 */
+  deathOffsetOff: boolean;
 }
 
 export interface ReconcileResult {
@@ -432,6 +461,8 @@ export interface ReconcileResult {
     dueCount: number;
     missingCount: number;
     missingValue: number;
+    lostCount: number;
+    lostValue: number;
   };
 }
 
@@ -440,8 +471,14 @@ const WINDOW_LEAD_MS = 30 * 60_000;
 
 export function reconcileLoot(input: ReconcileInput): ReconcileResult {
   const isOurs = (guild: string) => input.ourGuilds.has(guild.toLowerCase());
-  const pickupsAll = input.pickups.filter(p => isOurs(p.looterGuild) && !input.exempt.has(p.looter.toLowerCase()));
-  const { kept, duplicates } = dedupePickups(pickupsAll);
+  const isOurLoot = (p: PickupRow) => isOurs(p.looterGuild) && !input.exempt.has(p.looter.toLowerCase());
+  /** 别人从我们的人尸体上舔的（死亡掉落的证据） */
+  const isCorpse = (p: PickupRow) => isOurs(p.fromGuild) && !input.exempt.has(p.fromName.toLowerCase()) && p.fromName.toLowerCase() !== p.looter.toLowerCase();
+  const pickupsAll = input.pickups.filter(isOurLoot);
+  // 两种一起去重（时钟差一起估），再分开
+  const keptAll = dedupePickups(input.pickups.filter(p => isOurLoot(p) || isCorpse(p))).kept;
+  const kept = keptAll.filter(isOurLoot);
+  const duplicates = pickupsAll.length - kept.length;
   const ourAlliances = new Set(kept.map(p => p.looterAlliance.toLowerCase()).filter(Boolean));
 
   // 单价：同一件物品在这一天里的平均（有估值的行；用去重前的，重复记录里可能只有一份带估值）
@@ -470,6 +507,9 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
     name: string;
     guild: string;
     due: Map<string, number>;
+    /** 每种要交的物品第一次拾取的时间（之后死的才可能带着它） */
+    firstAt: Map<string, number>;
+    lastAt: number;
     excluded: Map<string, ExcludedLine>;
   }
   const players = new Map<string, Acc>();
@@ -477,7 +517,7 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
     const key = name.toLowerCase();
     let acc = players.get(key);
     if (!acc) {
-      acc = { name, guild, due: new Map(), excluded: new Map() };
+      acc = { name, guild, due: new Map(), firstAt: new Map(), lastAt: 0, excluded: new Map() };
       players.set(key, acc);
     }
     return acc;
@@ -500,6 +540,9 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
     }
     dueRows++;
     acc.due.set(p.itemId, (acc.due.get(p.itemId) ?? 0) + p.quantity);
+    const t = p.at.getTime();
+    if (!acc.firstAt.has(p.itemId) || t < acc.firstAt.get(p.itemId)!) acc.firstAt.set(p.itemId, t);
+    acc.lastAt = Math.max(acc.lastAt, t);
   }
 
   // 存入
@@ -534,8 +577,23 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
     net.set(key, byItem);
   }
 
+  // 死亡：按死者归类
+  const deathsOf = new Map<string, DeathInput[]>();
+  for (const d of input.deaths ?? []) {
+    const key = d.victim.toLowerCase();
+    deathsOf.set(key, [...(deathsOf.get(key) ?? []), d]);
+  }
+  const corpseOf = new Map<string, PickupRow[]>();
+  for (const p of keptAll) {
+    if (!isCorpse(p)) continue;
+    const key = p.fromName.toLowerCase();
+    corpseOf.set(key, [...(corpseOf.get(key) ?? []), p]);
+  }
+
   const results: PlayerResult[] = [];
   let totalDue = 0;
+  let totalLost = 0;
+  let totalLostValue = 0;
   let totalMissing = 0;
   let totalMissingValue = 0;
   for (const [key, acc] of players) {
@@ -544,14 +602,41 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
     const done = input.manualDone?.get(key);
     const items: ItemLine[] = [];
     let overWithdrawn = 0;
+
+    // 带着死了：拾取之后、这一天拾取结束 6 小时以内（并且截止前）的死亡
+    const deathEnd = Math.min(acc.lastAt + DEATH_AFTER_MS, input.closedAt?.getTime() ?? Infinity);
+    const startOf = (itemId: string) => acc.firstAt.get(itemId) ?? Infinity;
+    const myDeaths: PlayerResult['deaths'] = [];
+    const deathLost = new Map<string, number>();
+    for (const d of (deathsOf.get(key) ?? []).sort((a, b) => a.at.getTime() - b.at.getTime())) {
+      const t = d.at.getTime();
+      if (t > deathEnd) continue;
+      const carried = d.items.filter(i => acc.due.has(i.itemId) && t >= startOf(i.itemId));
+      if (!carried.length) continue;
+      for (const i of carried) deathLost.set(i.itemId, (deathLost.get(i.itemId) ?? 0) + i.quantity);
+      myDeaths.push({ eventId: d.eventId, at: d.at, killer: d.killer, killerGuild: d.killerGuild, killArea: d.killArea, items: carried });
+    }
+    const corpseLooted: PlayerResult['corpseLooted'] = [];
+    const corpseLost = new Map<string, number>();
+    for (const p of corpseOf.get(key) ?? []) {
+      if (!acc.due.has(p.itemId) || p.at.getTime() < startOf(p.itemId)) continue;
+      corpseLost.set(p.itemId, (corpseLost.get(p.itemId) ?? 0) + p.quantity);
+      corpseLooted.push({ at: p.at, looter: p.looter, looterGuild: p.looterGuild, itemId: p.itemId, quantity: p.quantity });
+    }
+    corpseLooted.sort((a, b) => a.at.getTime() - b.at.getTime());
+    const deathOffsetOff = Boolean(input.noDeathOffset?.has(key));
+
     for (const [itemId, due] of acc.due) {
       const cell = deposits.get(itemId) ?? { dep: 0, wd: 0 };
       const netDep = Math.max(0, cell.dep - cell.wd);
       const isWaived = Boolean(waived?.all || waived?.items.has(itemId));
       const isDone = !isWaived && Boolean(done?.all || done?.items.has(itemId));
-      const missing = isWaived || isDone ? 0 : Math.max(0, due - netDep);
+      const short = Math.max(0, due - netDep);
+      // 两个来源记的是同一次死亡，取大的，不相加
+      const lost = isWaived || isDone || deathOffsetOff ? 0 : Math.min(short, Math.max(deathLost.get(itemId) ?? 0, corpseLost.get(itemId) ?? 0));
+      const missing = isWaived || isDone ? 0 : short - lost;
       const unitValue = unitOf(itemId);
-      items.push({ itemId, due, deposited: isDone ? due : Math.min(netDep, due), withdrawn: cell.wd, missing, unitValue, missingValue: missing * unitValue, waived: isWaived, manualDone: isDone });
+      items.push({ itemId, due, deposited: isDone ? due : Math.min(netDep, due), withdrawn: cell.wd, missing, unitValue, missingValue: missing * unitValue, waived: isWaived, manualDone: isDone, lost });
     }
     const extra: PlayerResult['extra'] = [];
     for (const [itemId, cell] of deposits) {
@@ -564,6 +649,10 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
     const dueCount = items.reduce((s, i) => s + i.due, 0);
     const missingCount = items.reduce((s, i) => s + i.missing, 0);
     const missingValue = items.reduce((s, i) => s + i.missingValue, 0);
+    const lostCount = items.reduce((s, i) => s + i.lost, 0);
+    const lostValue = items.reduce((s, i) => s + i.lost * i.unitValue, 0);
+    totalLost += lostCount;
+    totalLostValue += lostValue;
     totalDue += dueCount;
     totalMissing += missingCount;
     totalMissingValue += missingValue;
@@ -579,6 +668,11 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
       missingCount,
       missingValue,
       overWithdrawn,
+      deaths: myDeaths,
+      corpseLooted,
+      lostCount,
+      lostValue,
+      deathOffsetOff,
     });
   }
   results.sort((a, b) => b.missingValue - a.missingValue || b.missingCount - a.missingCount || a.name.localeCompare(b.name));
@@ -605,6 +699,8 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
       dueCount: totalDue,
       missingCount: totalMissing,
       missingValue: totalMissingValue,
+      lostCount: totalLost,
+      lostValue: totalLostValue,
     },
   };
 }

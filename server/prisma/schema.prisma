@@ -157,6 +157,7 @@ model Death {
   participants    Int      @default(0)
   victimEquipJson String
   killerEquipJson String
+  victimInventoryJson String? // 死的时候背包里的东西 [{Type,Count}]；null = 这条存的时候还没存背包（2026-11-16 前）
   archived        Boolean  @default(false) // 成员自己归档（不想申请）
   syncedAt        DateTime @default(now())
 
@@ -1157,6 +1158,7 @@ model LootDue {
   disputedAt     DateTime?
   doneAll        Boolean   @default(false) // 管理手动标「这个人已交」
   doneItems      String? // JSON：管理手动标「已交」的 item_id 列表
+  noDeathOffset  Boolean   @default(false) // 管理关掉「死亡掉落」抵扣（背包里的是他自己的东西）
   notifyCount    Int       @default(0)
   lastNotifiedAt DateTime?
   deductTarget   Int       @default(0) // 要扣的 BA币（可以手动改）；已扣 = 流水里 lootDueId 的合计

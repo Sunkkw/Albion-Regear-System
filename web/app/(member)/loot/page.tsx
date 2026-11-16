@@ -20,6 +20,8 @@ interface MyDue {
   status: LootDueStatus;
   missingCount: number;
   missingValue: number;
+  /** 带着死了、已经不算没交的件数 */
+  lostCount: number;
   items: Array<{ itemId: string; missing: number; missingValue: number }>;
   deducted: number;
   owed: number;
@@ -230,6 +232,7 @@ export default function MyLootPage() {
                 {tr('{0} 件，估值 {1}', d.missingCount, silver(d.missingValue))}
               </span>
             </div>
+            {d.lostCount > 0 && <div className="mb-2 text-xs text-slate-400">{tr('有 {0} 件是带着死了掉的，已经不算没交', d.lostCount)}</div>}
             {d.items.length > 0 && (
               <div className="grid gap-2 sm:grid-cols-2">
                 {d.items.map(i => (

@@ -17,6 +17,7 @@ import {
   parseLootCsv,
   reconcileLoot,
   resolveChestItemId,
+  type DeathInput,
   type LootRules,
   type ReconcileResult,
 } from '../lib/lootLogs';
@@ -91,6 +92,8 @@ export async function uploadLootLog(member: Member, input: { date: unknown; file
     const seen = [...new Set(rows.map(r => r.looterGuild).filter(Boolean))].slice(0, 6).join(' / ');
     throw badRequest(`文件里没有我们公会的拾取（文件里的公会：${seen || '无'}）`);
   }
+  // 别人（包括敌人）舔我们的人的尸体：也存下来，对账时当「死亡掉落」的证据
+  const stored = rows.filter(r => guilds.has(lower(r.looterGuild)) || guilds.has(lower(r.fromGuild)));
 
   // 大部分记录不在所选那天（前后各放宽 6 小时）：先问一下是不是选错日期了
   const start = new Date(`${date}T00:00:00Z`).getTime() - 6 * 3600_000;
@@ -105,9 +108,9 @@ export async function uploadLootLog(member: Member, input: { date: unknown; file
     const day = await dayOrCreate(date);
     if (day.status === 'closed') throw badRequest('这一天已经截止，不能再传');
     const created = await prisma.lootUpload.create({ data: { dayId: day.id, uploaderId: member.id, fileName, totalRows: rows.length, keptRows: ours.length } });
-    for (let i = 0; i < ours.length; i += 1000) {
+    for (let i = 0; i < stored.length; i += 1000) {
       await prisma.lootPickup.createMany({
-        data: ours.slice(i, i + 1000).map(r => ({
+        data: stored.slice(i, i + 1000).map(r => ({
           dayId: day.id,
           uploadId: created.id,
           at: r.at,
@@ -290,6 +293,7 @@ async function computeDay(day: LootDay): Promise<Computed> {
   for (const p of pickups) if (p.itemName && p.itemName !== p.itemId) fromPickups.set(p.itemName, baseItemId(p.itemId));
   const lookups = { alias: new Map(aliases.map(a => [a.name, a.itemId])), fromPickups, library, pickupBases: new Set(pickups.map(p => baseItemId(p.itemId))) };
   const rules = rulesOf(day, settings);
+  const deaths = await deathsAround(pickups);
   const result = reconcileLoot({
     pickups,
     deposits: deposits.map(d => ({ ...d, itemId: resolveChestItemId(d.rawName, d.enchant, lookups) })),
@@ -300,8 +304,36 @@ async function computeDay(day: LootDay): Promise<Computed> {
     closedAt: day.status === 'closed' ? day.closedAt : null,
     waived: new Map(dues.map(d => [d.player, waivedOf(d)])),
     manualDone: new Map(dues.map(d => [d.player, manualDoneOf(d)])),
+    deaths,
+    noDeathOffset: new Set(dues.filter(d => d.noDeathOffset).map(d => d.player)),
   });
   return { day, rules, result, dues };
+}
+
+/** 这一天拾取期间（到最后一条拾取后 6 小时）我们的人的死亡，带背包的 */
+async function deathsAround(pickups: Array<{ at: Date }>): Promise<DeathInput[]> {
+  if (!pickups.length) return [];
+  let min = Infinity;
+  let max = -Infinity;
+  for (const p of pickups) {
+    const t = p.at.getTime();
+    if (t < min) min = t;
+    if (t > max) max = t;
+  }
+  // 拾取日志的时钟可能差几分钟，两头放宽一点
+  const rows = await prisma.death.findMany({
+    where: { timestamp: { gte: new Date(min - 15 * 60_000), lte: new Date(max + 6 * 3600_000 + 15 * 60_000) }, victimInventoryJson: { not: null } },
+    select: { eventId: true, timestamp: true, victimName: true, killerName: true, killerGuild: true, killArea: true, victimInventoryJson: true },
+  });
+  return rows.map(d => {
+    let items: Array<{ itemId: string; quantity: number }> = [];
+    try {
+      items = (JSON.parse(d.victimInventoryJson!) as Array<{ Type: string; Count: number }>).map(i => ({ itemId: i.Type, quantity: i.Count }));
+    } catch {
+      /* 坏数据当空背包 */
+    }
+    return { eventId: d.eventId, at: d.timestamp, victim: d.victimName, killer: d.killerName, killerGuild: d.killerGuild, killArea: d.killArea, items };
+  });
 }
 
 /** 重新对账，把每个人的未交摘要写回 LootDue（补装联动、我的 loot 用） */
@@ -449,7 +481,7 @@ export async function lootDayRows(date: string) {
   const view = await lootDayView(date);
   const rows: Array<Array<string | number>> = [];
   for (const p of view.players) {
-    for (const i of p.items) rows.push([p.name, p.memberName ?? '', p.status, i.itemId, view.labels[i.itemId] ?? i.itemId, i.due, i.deposited, i.missing, i.unitValue, i.missingValue, i.waived ? 'Y' : '', i.manualDone ? 'Y' : '']);
+    for (const i of p.items) rows.push([p.name, p.memberName ?? '', p.status, i.itemId, view.labels[i.itemId] ?? i.itemId, i.due, i.deposited, i.missing, i.unitValue, i.missingValue, i.waived ? 'Y' : '', i.manualDone ? 'Y' : '', i.lost]);
   }
   return rows;
 }
@@ -521,6 +553,22 @@ export async function markLootDoneByStaff(actor: Actor, date: string, input: { p
     }
   });
   await audit(actor, on ? 'loot.markDone' : 'loot.unmarkDone', date, { player, itemId });
+  await syncDues(day.id);
+  return { ok: true };
+}
+
+/** 关掉 / 打开某个人的「死亡掉落」抵扣（背包里那件是他自己的，不是 loot） */
+export async function setLootDeathOffset(actor: Actor, date: string, input: { player: unknown; off: unknown }) {
+  const day = await dayByDate(date);
+  const player = lower(String(input.player ?? ''));
+  if (!player) throw badRequest('缺少 玩家');
+  const off = input.off === true;
+  await serialBy(`loot-sync:${day.id}`, async () => {
+    const due = await prisma.lootDue.findUnique({ where: { dayId_player: { dayId: day.id, player } } });
+    if (due) await prisma.lootDue.update({ where: { id: due.id }, data: { noDeathOffset: off } });
+    else await prisma.lootDue.create({ data: { dayId: day.id, player, displayName: String(input.player), noDeathOffset: off } });
+  });
+  await audit(actor, off ? 'loot.deathOffsetOff' : 'loot.deathOffsetOn', date, { player });
   await syncDues(day.id);
   return { ok: true };
 }
@@ -659,6 +707,7 @@ export async function myLoot(member: Member) {
       status: statusOf(p?.missingCount ?? 0, due, done),
       missingCount: p?.missingCount ?? 0,
       missingValue: p?.missingValue ?? 0,
+      lostCount: p?.lostCount ?? 0,
       items,
       deducted: done,
       owed: Math.max(0, due.deductTarget - done),

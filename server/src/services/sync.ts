@@ -28,6 +28,14 @@ export function slimEquipment(equipment: AlbionEquipment | undefined | null): Re
   return out;
 }
 
+/** 背包：只留有东西的格子，同一物品合并数量 */
+export function slimInventory(inventory: AlbionKillEvent['Victim']['Inventory']): Array<{ Type: string; Count: number }> | null {
+  if (!Array.isArray(inventory)) return null;
+  const counts = new Map<string, number>();
+  for (const item of inventory) if (item?.Type) counts.set(item.Type, (counts.get(item.Type) ?? 0) + (item.Count ?? 1));
+  return [...counts].map(([Type, Count]) => ({ Type, Count }));
+}
+
 export function deathFromEvent(event: AlbionKillEvent) {
   return {
     eventId: event.EventId,
@@ -47,7 +55,13 @@ export function deathFromEvent(event: AlbionKillEvent) {
     participants: event.numberOfParticipants ?? event.Participants?.length ?? 0,
     victimEquipJson: JSON.stringify(slimEquipment(event.Victim.Equipment)),
     killerEquipJson: JSON.stringify(slimEquipment(event.Killer.Equipment)),
+    victimInventoryJson: inventoryJson(event),
   };
+}
+
+function inventoryJson(event: AlbionKillEvent): string | null {
+  const inventory = slimInventory(event.Victim.Inventory);
+  return inventory ? JSON.stringify(inventory) : null;
 }
 
 async function markJob(name: string, ok: boolean, error?: unknown, cursor?: string) {
@@ -109,12 +123,18 @@ export async function syncDeaths(options: { characterIds?: string[] } = {}): Pro
 export async function storeDeaths(events: AlbionKillEvent[], guildIds: Set<string>): Promise<number> {
   const deaths = events.filter(event => event.Victim?.GuildId && guildIds.has(event.Victim.GuildId));
   if (deaths.length === 0) return 0;
-  const existing = new Set(
-    (await prisma.death.findMany({ where: { eventId: { in: deaths.map(d => d.EventId) } }, select: { eventId: true } })).map(d => d.eventId)
+  const existing = new Map(
+    (await prisma.death.findMany({ where: { eventId: { in: deaths.map(d => d.EventId) } }, select: { eventId: true, victimInventoryJson: true } })).map(d => [d.eventId, d])
   );
   let inserted = 0;
   for (const event of deaths) {
-    if (existing.has(event.EventId)) continue;
+    const old = existing.get(event.EventId);
+    if (old) {
+      // 以前存的没有背包：补上（查 loot 的「死亡掉落」要用）
+      const inventory = old.victimInventoryJson === null ? inventoryJson(event) : null;
+      if (inventory !== null) await prisma.death.update({ where: { eventId: event.EventId }, data: { victimInventoryJson: inventory } });
+      continue;
+    }
     try {
       await prisma.death.create({ data: deathFromEvent(event) });
       inserted += 1;
