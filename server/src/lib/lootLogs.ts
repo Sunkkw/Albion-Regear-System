@@ -269,8 +269,62 @@ export function uploadClockOffsets(rows: DedupeRow[]): Map<string, number> {
   return offsets;
 }
 
-export function dedupePickups<T extends DedupeRow>(rows: T[]): { kept: T[]; duplicates: number } {
-  const offsets = uploadClockOffsets(rows);
+/**
+ * 拾取人记错：同一具尸体、同一件物品（数量一样）、（校正时钟后）同一时刻，不同文件记的拾取人不一样。
+ * 实测：记录人自己的文件会把同一具尸体上别人同时拿走的东西记成他拿的（或者反过来），别的文件都记的是另一个人。
+ * 一具尸体上可能真有好几件一样的、好几个人各拿一件，所以按「每份文件里每个人记了几件」比：
+ * 这份文件记 A 拿的件数比任何别的文件都多，而另一个人 B 在这份文件里比别的文件少、并且至少 2 份别的文件
+ * 记了 B → 多出来的那件 A 不算，以 B 为准。一比一对不上的不动（分不出谁对）。
+ */
+export function resolveLooterConflicts<T extends DedupeRow>(
+  rows: T[],
+  offsets: Map<string, number> = uploadClockOffsets(rows)
+): { kept: T[]; misattributed: Array<{ row: T; trustedLooter: string; trustedUploads: number }> } {
+  const time = (row: T) => row.at.getTime() - (offsets.get(row.uploadId) ?? 0);
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = `${row.itemId}|${row.quantity}|${row.fromName.toLowerCase()}`;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  const dropped = new Map<T, { trustedLooter: string; trustedUploads: number }>();
+  for (const group of groups.values()) {
+    if (group.length < 3 || new Set(group.map(r => r.looter.toLowerCase())).size < 2) continue;
+    group.sort((x, y) => time(x) - time(y));
+    for (const row of group) {
+      const t = time(row);
+      // 附近（没被去掉的）行：文件 → 拾取人 → 件数
+      const counts = new Map<string, Map<string, number>>();
+      const names = new Map<string, string>();
+      for (const other of group) {
+        if (dropped.has(other) || Math.abs(time(other) - t) > DEDUPE_TOLERANCE_MS) continue;
+        const key = other.looter.toLowerCase();
+        names.set(key, other.looter);
+        const byLooter = counts.get(other.uploadId) ?? new Map<string, number>();
+        byLooter.set(key, (byLooter.get(key) ?? 0) + 1);
+        counts.set(other.uploadId, byLooter);
+      }
+      const mine = counts.get(row.uploadId)!;
+      const others = [...counts.entries()].filter(([uploadId]) => uploadId !== row.uploadId).map(([, byLooter]) => byLooter);
+      const a = row.looter.toLowerCase();
+      if (mine.get(a)! <= Math.max(0, ...others.map(c => c.get(a) ?? 0))) continue;
+      let best: { key: string; uploads: number } | null = null;
+      for (const key of names.keys()) {
+        if (key === a) continue;
+        const seen = others.filter(c => (c.get(key) ?? 0) > 0).length;
+        const most = Math.max(0, ...others.map(c => c.get(key) ?? 0));
+        if (seen >= 2 && most > (mine.get(key) ?? 0) && (!best || seen > best.uploads)) best = { key, uploads: seen };
+      }
+      if (best) dropped.set(row, { trustedLooter: names.get(best.key)!, trustedUploads: best.uploads });
+    }
+  }
+  return {
+    kept: rows.filter(r => !dropped.has(r)),
+    misattributed: [...dropped].map(([row, info]) => ({ row, ...info })).sort((x, y) => x.row.at.getTime() - y.row.at.getTime()),
+  };
+}
+
+export function dedupePickups<T extends DedupeRow>(rows: T[], precomputedOffsets?: Map<string, number>): { kept: T[]; duplicates: number } {
+  const offsets = precomputedOffsets ?? uploadClockOffsets(rows);
   const time = (row: T) => row.at.getTime() - (offsets.get(row.uploadId) ?? 0);
   const sorted = [...rows].sort((a, b) => time(a) - time(b));
   const byKey = new Map<string, Array<{ row: T; absorbed: Set<string> }>>();
@@ -450,6 +504,8 @@ export interface ReconcileResult {
   unrecognized: Array<{ rawName: string; count: number }>;
   /** 没在任何拾取里的存入人（只作参考）：玩家 → 件数 */
   depositOnly: Array<{ player: string; quantity: number }>;
+  /** 拾取人记错、按多数文件纠正掉的行（looter 是记错的人，trustedLooter 是多数文件记的人） */
+  misattributed: Array<{ at: Date; looter: string; itemId: string; quantity: number; fromName: string; uploadId: string; trustedLooter: string; trustedUploads: number }>;
   stats: {
     pickupRows: number;
     duplicates: number;
@@ -474,9 +530,15 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
   const isOurLoot = (p: PickupRow) => isOurs(p.looterGuild) && !input.exempt.has(p.looter.toLowerCase());
   /** 别人从我们的人尸体上舔的（死亡掉落的证据） */
   const isCorpse = (p: PickupRow) => isOurs(p.fromGuild) && !input.exempt.has(p.fromName.toLowerCase()) && p.fromName.toLowerCase() !== p.looter.toLowerCase();
-  const pickupsAll = input.pickups.filter(isOurLoot);
-  // 两种一起去重（时钟差一起估），再分开
-  const keptAll = dedupePickups(input.pickups.filter(p => isOurLoot(p) || isCorpse(p))).kept;
+  // 时钟差用所有行估一次；先按多数文件纠正记错的拾取人（真正的拾取人可能是别的公会的，所以在过滤前做）
+  const offsets = uploadClockOffsets(input.pickups);
+  const resolved = resolveLooterConflicts(input.pickups, offsets);
+  const misattributed = resolved.misattributed
+    .filter(m => isOurLoot(m.row))
+    .map(m => ({ at: m.row.at, looter: m.row.looter, itemId: m.row.itemId, quantity: m.row.quantity, fromName: m.row.fromName, uploadId: m.row.uploadId, trustedLooter: m.trustedLooter, trustedUploads: m.trustedUploads }));
+  const pickupsAll = resolved.kept.filter(isOurLoot);
+  // 两种一起去重，再分开
+  const keptAll = dedupePickups(resolved.kept.filter(p => isOurLoot(p) || isCorpse(p)), offsets).kept;
   const kept = keptAll.filter(isOurLoot);
   const duplicates = pickupsAll.length - kept.length;
   const ourAlliances = new Set(kept.map(p => p.looterAlliance.toLowerCase()).filter(Boolean));
@@ -688,6 +750,7 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
     staffWithdrawals,
     unrecognized: [...unrecognized.entries()].map(([rawName, count]) => ({ rawName, count })).sort((a, b) => b.count - a.count),
     depositOnly,
+    misattributed,
     stats: {
       pickupRows: pickupsAll.length,
       duplicates,

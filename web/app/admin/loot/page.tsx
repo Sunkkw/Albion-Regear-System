@@ -100,6 +100,7 @@ interface DayView {
   staffWithdrawals: Array<{ player: string; itemId: string | null; rawName: string; enchant: number; amount: number; at: string }>;
   unrecognized: Array<{ rawName: string; count: number }>;
   depositOnly: Array<{ player: string; quantity: number }>;
+  misattributed: Array<{ at: string; looter: string; itemId: string; quantity: number; fromName: string; trustedLooter: string; trustedUploads: number; fileName: string; uploader: string }>;
   looseProofs: Array<LootProof & { memberName: string }>;
   uploads: Array<{ id: string; fileName: string; totalRows: number; keptRows: number; createdAt: string; uploader: string }>;
   pastes: Array<{ id: string; rows: number; createdAt: string; by: string }>;
@@ -750,6 +751,20 @@ function DaySources({ view, label, busy, act }: { view: DayView; label: (id: str
               ))}
             </div>
             <Lightbox src={looseViewing} onClose={() => setLooseViewing(null)} />
+          </div>
+        )}
+        {view.misattributed.length > 0 && (
+          <div>
+            <div className="label">{tr('拾取人记错、已按多数日志纠正（这些不算在记错的人头上）')}</div>
+            <div className="space-y-1 text-sm">
+              {view.misattributed.map((m, i) => (
+                <div key={i} className="text-slate-300">
+                  <span className="text-xs text-slate-500">{utc(m.at)}</span> {label(m.itemId)} ×{m.quantity} · {tr('从 {0} 身上', m.fromName)} ·{' '}
+                  <span className="line-through text-slate-500">{m.looter}</span> → <span className="font-medium text-slate-100">{m.trustedLooter}</span>
+                  <span className="text-xs text-slate-500"> · {tr('{0} 份日志这么记；记错的是 {1} 传的 {2}', m.trustedUploads, m.uploader, m.fileName)}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
         {view.depositOnly.length > 0 && (

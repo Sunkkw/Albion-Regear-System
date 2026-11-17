@@ -6,6 +6,7 @@ import { execSync } from 'node:child_process';
 import {
   DEFAULT_LOOT_RULES,
   dedupePickups,
+  resolveLooterConflicts,
   uploadClockOffsets,
   excludeReason,
   mergeChestPastes,
@@ -126,6 +127,40 @@ test('去重：时钟差几分钟、以及和最大那份文件不重叠的另�
   const { kept, duplicates } = dedupePickups(rows);
   assert.equal(duplicates, 18);
   assert.equal(kept.length, 10 + 1 + 8);
+});
+
+test('拾取人记错：多数文件记的是别人，那一份文件里多出来的那件不算；一具尸体上好几件一样的、各人各拿的不动', () => {
+  type R = { at: Date; looter: string; itemId: string; quantity: number; fromName: string; uploadId: string; looterGuild: string; looterAlliance: string; itemName: string; fromGuild: string; fromAlliance: string; value: number };
+  const row = (ms: number, looter: string, itemId: string, uploadId: string, fromName = 'Victim'): R => ({
+    at: new Date(ms), looter, itemId, quantity: 1, fromName, uploadId, looterGuild: 'Boar Army', looterAlliance: 'WSND', itemName: itemId, fromGuild: 'Enemy Guild', fromAlliance: 'XX', value: 2_800_000,
+  });
+  const rows: R[] = [];
+  // 同一具尸体：Yx 拿了锤子（4 份文件都记了），Sz 拿了甲（a/b/c 记的是 Sz，Yx 自己那份 y 记成了 Yx）
+  for (const [u, skew] of [['a', 0], ['b', 1200], ['c', -800], ['y', 400]] as const) {
+    rows.push(row(10_000 + skew, 'Yx', 'T4_MAIN_MACE@4', u));
+    rows.push(row(10_500 + skew, u === 'y' ? 'Yx' : 'Sz', 'T8_ARMOR_PLATE_SET3@2', u));
+  }
+  // 另一具尸体有两件一样的甲：P、Q 各拿一件，有的文件只看到其中一件
+  rows.push(row(50_000, 'P', 'T8_ARMOR_PLATE_SET3@1', 'a', 'Corpse'), row(50_300, 'Q', 'T8_ARMOR_PLATE_SET3@1', 'a', 'Corpse'));
+  rows.push(row(50_100, 'P', 'T8_ARMOR_PLATE_SET3@1', 'b', 'Corpse'), row(50_200, 'Q', 'T8_ARMOR_PLATE_SET3@1', 'c', 'Corpse'));
+  rows.push(row(50_400, 'Q', 'T8_ARMOR_PLATE_SET3@1', 'y', 'Corpse'));
+  // 一比一对不上：分不出谁对，不动
+  rows.push(row(90_000, 'M', 'T6_2H_LONGBOW@2', 'a', 'Lone'), row(90_200, 'N', 'T6_2H_LONGBOW@2', 'b', 'Lone'));
+
+  const { kept, misattributed } = resolveLooterConflicts(rows, new Map());
+  assert.equal(misattributed.length, 1);
+  assert.equal(misattributed[0].row.uploadId, 'y');
+  assert.equal(misattributed[0].row.looter, 'Yx');
+  assert.equal(misattributed[0].trustedLooter, 'Sz');
+  assert.equal(kept.length, rows.length - 1);
+
+  const result = reconcileLoot({ pickups: rows, deposits: [], rules: DEFAULT_LOOT_RULES, ourGuilds: GUILDS, staff: new Set(), exempt: new Set(), closedAt: null, waived: new Map() });
+  const yx = result.players.find(p => p.name === 'Yx')!;
+  assert.deepEqual(yx.items.map(i => i.itemId), ['T4_MAIN_MACE@4'], 'Yx 只要交锤子');
+  assert.equal(result.players.find(p => p.name === 'Sz')!.dueCount, 1);
+  assert.equal(result.players.find(p => p.name === 'P')!.dueCount, 1);
+  assert.equal(result.players.find(p => p.name === 'Q')!.dueCount, 1);
+  assert.equal(result.misattributed.length, 1);
 });
 
 test('对账：去重后留下的那条没估值，用别的文件里的估值判断是否够价', () => {

@@ -435,6 +435,8 @@ export async function lootDayView(date: string) {
     p.extra.forEach(i => itemIds.add(i.itemId));
   }
   result.staffWithdrawals.forEach(w => w.itemId && itemIds.add(w.itemId));
+  result.misattributed.forEach(m => itemIds.add(m.itemId));
+  const uploadById = new Map(uploads.map(u => [u.id, u]));
   const coinRate = settings.loot.coinRate;
 
   return {
@@ -469,6 +471,10 @@ export async function lootDayView(date: string) {
     staffWithdrawals: result.staffWithdrawals,
     unrecognized: result.unrecognized,
     depositOnly: result.depositOnly,
+    misattributed: result.misattributed.map(m => {
+      const upload = uploadById.get(m.uploadId);
+      return { ...m, fileName: upload?.fileName ?? '?', uploader: upload ? people.get(upload.uploaderId) ?? '?' : '?' };
+    }),
     looseProofs: looseProofRows.map(r => ({ ...proofView(r), memberName: looseNames.get(r.memberId) ?? '?' })),
     uploads: uploads.map(u => ({ id: u.id, fileName: u.fileName, totalRows: u.totalRows, keptRows: u.keptRows, createdAt: u.createdAt, uploader: people.get(u.uploaderId) ?? '?' })),
     pastes: pastes.map(p => ({ id: p.id, rows: p.rows, createdAt: p.createdAt, by: people.get(p.createdBy) ?? '?' })),
