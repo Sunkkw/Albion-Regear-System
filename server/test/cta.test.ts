@@ -63,7 +63,7 @@ test('CTA：模板 → 场次 → 报名 / 抢位 / 换位 / 取消 / 锁定 / �
   const template = await cta.getTemplate(templateId);
   assert.equal(template.teams[0].slots[0].weaponId, 'MAIN_HAMMER', 'T8_ 前缀去掉');
 
-  const { id, code } = await cta.createEvent(admin, { templateId, title: '周六 Mass', startTime: '2026-11-01T12:00:00Z' });
+  const { id, code } = await cta.createEvent(admin, { templateId, title: '周六 Mass', startTime: '2099-11-01T12:00:00Z' });
   assert.match(code, /^[A-Za-z0-9]{8}$/);
   await assert.rejects(cta.eventByCode(code), /不存在/, '草稿不能用链接打开');
   await assert.rejects(cta.joinSlot({ eventId: id, memberId: members[0].id, slotId: 'x', via: 'web' }), /现在不能报名/);
@@ -99,6 +99,12 @@ test('CTA：模板 → 场次 → 报名 / 抢位 / 换位 / 取消 / 锁定 / �
   await cta.leaveEvent(id, others[0].id, 'web');
   await cta.joinSlot({ eventId: id, memberId: others[0].id, slotId: s2.id, via: 'web' });
   await assert.rejects(cta.leaveEvent(id, others[5].id, 'web'), /还没报名/);
+
+  // 开打前 1 小时内不能取消 / 改待定，换位置可以
+  await prisma.ctaEvent.update({ where: { id }, data: { startTime: new Date(Date.now() + 30 * 60_000) } });
+  await assert.rejects(cta.leaveEvent(id, others[0].id, 'web'), /1 小时/);
+  await assert.rejects(cta.joinTentative({ eventId: id, memberId: others[0].id, via: 'web' }), /1 小时/);
+  await prisma.ctaEvent.update({ where: { id }, data: { startTime: new Date('2099-11-01T12:00:00Z') } });
 
   // 推荐空位：同职责、同武器优先
   const alts = await cta.openAlternatives(id, s2);
@@ -329,7 +335,7 @@ test('CTA 接口：整张表、报名、SSE 推送、被抢 409', async () => {
     };
     const a = await mk('alice');
     const b = await mk('bob');
-    const { id, code } = await cta.createEvent(admin, { title: 'HTTP', startTime: new Date().toISOString(), teams: [{ slots: [{ role: 'DPS', weaponId: '2H_LONGBOW' }, { role: 'DPS' }] }] });
+    const { id, code } = await cta.createEvent(admin, { title: 'HTTP', startTime: new Date(Date.now() + 3 * 3600_000).toISOString(), teams: [{ slots: [{ role: 'DPS', weaponId: '2H_LONGBOW' }, { role: 'DPS' }] }] });
     await cta.setEventStatus(admin, id, 'publish');
     const api = (path: string, user: { cookie: string }, init: RequestInit = {}) =>
       fetch(`http://127.0.0.1:${port}/api${path}`, { ...init, headers: { cookie: user.cookie, 'content-type': 'application/json', 'x-lang': 'en', ...(init.headers ?? {}) } });
@@ -405,7 +411,7 @@ test('卡片报名：报名 → 选职责 → 选武器 → 自动报到编号�
   await prisma.character.create({ data: { id: 'c-kim', name: '김돼지', memberId: m.id } });
   const { id } = await cta.createEvent(admin, {
     title: '카드',
-    startTime: new Date().toISOString(),
+    startTime: new Date(Date.now() + 3 * 3600_000).toISOString(),
     teams: [{ slots: [{ role: 'DPS', weaponId: '2H_LONGBOW' }, { role: 'DPS', weaponId: '2H_LONGBOW' }, { role: 'DPS', weaponId: '2H_AXE_AVALON' }, { role: 'Healer', weaponId: '2H_HOLYSTAFF_CRYSTAL' }] }],
   });
   await cta.setEventStatus(admin, id, 'publish');

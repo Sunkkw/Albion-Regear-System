@@ -74,6 +74,13 @@ function signupClosedReason(event: Pick<CtaEvent, 'status' | 'closeAt'>, leaving
   return null;
 }
 
+/** 开打前多久起，成员不能自己取消（让出大团位置 / 退出报名），要调整找管理 */
+export const CTA_CANCEL_CUTOFF_MS = 60 * 60_000;
+export const CANCEL_CUTOFF_REASON = '开打前 1 小时内不能取消，要调整请找管理';
+function cancelCutoffReason(event: Pick<CtaEvent, 'startTime'>, now = Date.now()): string | null {
+  return event.startTime.getTime() - now <= CTA_CANCEL_CUTOFF_MS ? CANCEL_CUTOFF_REASON : null;
+}
+
 /** BS 的位置（只从 BS 链接报）：大团锁定、打完都还能报 / 改，到发出勤分为止（BS 通常开打后才填） */
 function bsClosedReason(event: Pick<CtaEvent, 'status' | 'awardedAt'>, leaving = false): string | null {
   if (event.status !== 'open' && event.status !== 'locked' && event.status !== 'ended') return leaving ? '现在不能取消' : '现在不能报名';
@@ -1240,6 +1247,11 @@ export async function leaveEvent(eventId: string, memberId: string, via: CtaVia,
   const closed = writeClosedReason(event, opts);
   if (closed) throw new HttpError(409, closed);
   if (!current) throw badRequest('你还没报名');
+  // 开打前 1 小时内不能取消大团的报名；BS 的位置（开打后才填）不受影响
+  if (!current.slot?.bsGroup) {
+    const cutoff = cancelCutoffReason(event);
+    if (cutoff) throw new HttpError(409, cutoff);
+  }
   const version = await serial(() => prisma.$transaction(async tx => {
     await assertSignupOpen(tx, eventId, opts);
     await tx.ctaSignup.delete({ where: { id: current.id } });
@@ -1263,6 +1275,11 @@ export async function joinTentative(input: { eventId: string; memberId: string; 
     await assertSignupOpen(tx, event.id);
     const current = await tx.ctaSignup.findUnique({ where: { eventId_memberId: { eventId: event.id, memberId: input.memberId } }, include: { slot: true } });
     if (current && !current.slotId && current.tentative) return { version: null, fromPos: null };
+    // 改报待定 = 让出大团位置，开打前 1 小时内同样不行
+    if (current?.slot && !current.slot.bsGroup) {
+      const cutoff = cancelCutoffReason(event);
+      if (cutoff) throw new HttpError(409, cutoff);
+    }
     const fromPos = current?.slot?.position ?? null;
     const data = { slotId: null, tentative: true, characterId: character.id, characterName: character.name };
     if (current) await tx.ctaSignup.update({ where: { id: current.id }, data });

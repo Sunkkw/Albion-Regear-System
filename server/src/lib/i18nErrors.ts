@@ -448,6 +448,7 @@ const ERRORS: ErrorTable = {
   '现在不能报名': 'Sign-ups are not open',
   '位置不存在': 'Slot not found',
   '报名已锁定，要调整请找管理': 'Sign-ups are locked. Ask an admin to change it.',
+  '开打前 1 小时内不能取消，要调整请找管理': 'Cancelling is closed within 1 hour of start. Ask an admin to change it.',
   '这场已经发了出勤分，BS 的位置不能再改，要调整请找管理': 'Attendance points have been awarded for this event, so BS slots can no longer be changed. Ask an admin to change it.',
   '现在不能取消': 'You cannot leave right now',
   '你还没报名': 'You haven\'t signed up',

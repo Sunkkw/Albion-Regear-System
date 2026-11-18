@@ -32,7 +32,7 @@ test('成员自填：没有阵容，成员自己选 pt1 ~ pt7 加位置，普通
   await updateSettings({ bsGroups: [{ name: 'Lesaro', platform: 'discord', guildId: '111', roleId: '222' }] }, admin.id);
   invalidateSettingsCache();
 
-  const startTime = new Date(Date.now() + 3600_000).toISOString();
+  const startTime = new Date(Date.now() + 3 * 3600_000).toISOString();
   const created = await cta.createEvent(admin, { title: 'Self', startTime, selfFill: true });
   const eventId = created.id;
   const people = [];

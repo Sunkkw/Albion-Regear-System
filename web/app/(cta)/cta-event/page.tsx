@@ -8,7 +8,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { ApiError, del, post, put } from '@/lib/api';
 import { getLang, switchLang, tr, type Lang } from '@/lib/i18n';
 import { roleLabel } from '@/lib/roles';
-import { activityText, BS_FILL, bsLabel, buildOf, shareUrl, slotWeapons, statusLabel, teamLabel, useCtaBoard, type CtaActivityPush, type CtaBoard, type CtaSlotView } from '@/lib/cta';
+import { activityText, BS_FILL, pastCancelCutoff, bsLabel, buildOf, shareUrl, slotWeapons, statusLabel, teamLabel, useCtaBoard, type CtaActivityPush, type CtaBoard, type CtaSlotView } from '@/lib/cta';
 import { BuildGrid, CtaBoardView, CtaFilters, EventInfo, LayoutControls, PersonChip, RoleCounts, SlotIcon, SlotRow, slotTitle, UnslottedBlock, useCtaLayout, useCtaView, useWide } from '@/components/cta';
 import { WeaponLibrary } from '@/components/cta-admin';
 import { useMe, useOpenMenu } from '@/components/shell';
@@ -211,7 +211,9 @@ function SlotSheet({
               {busy && <Spinner />} {tr('改成带 {0}', weapons.find(w => w.id === weaponId)?.name ?? '')}
             </button>
           )}
-          {open ? (
+          {open && !slot.bsGroup && pastCancelCutoff(board.event.startTime) ? (
+            <p className="text-sm text-amber-300">{tr('开打前 1 小时内不能取消，要调整请找管理')}</p>
+          ) : open ? (
             <button className="btn-danger w-full min-h-[44px]" disabled={busy} onClick={leave}>
               {busy && <Spinner />} {tr('取消报名')}
             </button>
@@ -476,7 +478,7 @@ function CtaEventInner() {
       </div>
       {mineSlot ? (
         <button className="btn-ghost btn-sm" onClick={() => setOpen({ slotId: mineSlot.id, free: false })}>{tr('换 / 取消')}</button>
-      ) : board.event.status === 'open' && tentativeMine ? (
+      ) : board.event.status === 'open' && tentativeMine && !pastCancelCutoff(board.event.startTime) ? (
         <button className="btn-ghost btn-sm" onClick={leaveTentative}>{tr('取消报名')}</button>
       ) : editable && (board.characters?.length ?? 0) > 0 ? (
         <span className="flex shrink-0 gap-1.5">

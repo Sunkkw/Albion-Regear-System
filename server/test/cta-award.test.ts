@@ -81,7 +81,10 @@ test('CTA：待定、配装（武器默认 / 指定模板 / 不显示）、一�
   const [s1, s2, s3] = board.slots;
   await cta.joinSlot({ eventId: id, memberId: members[0].id, slotId: s1.id, via: 'web' });
   await cta.joinSlot({ eventId: id, memberId: members[1].id, slotId: s2.id, via: 'web' });
+  // 改待定会让出位置：开打前 1 小时内不行
   await cta.joinSlot({ eventId: id, memberId: members[2].id, slotId: s3.id, via: 'web' });
+  await assert.rejects(cta.joinTentative({ eventId: id, memberId: members[2].id, via: 'web' }), /1 小时/);
+  await prisma.ctaEvent.update({ where: { id }, data: { startTime: new Date(Date.now() + 3 * 3600_000) } });
   await cta.joinTentative({ eventId: id, memberId: members[2].id, via: 'web' });
   await cta.joinTentative({ eventId: id, memberId: members[3].id, via: 'web' });
   board = await cta.getBoard(event, { viewerId: members[2].id });
@@ -98,6 +101,7 @@ test('CTA：待定、配装（武器默认 / 指定模板 / 不显示）、一�
   assert.equal(board.tentative.length, 0);
   await cta.adminAssign(admin, id, { memberId: members[3].id, slotId: null, tentative: true });
   assert.deepEqual((await cta.getBoard(event)).tentative.map(p => p.name), ['Player3']);
+  await prisma.ctaEvent.update({ where: { id }, data: { startTime: start } });
   // 待定的人拖到有人的位置 = 交换，对方进待定
   await cta.adminAssign(admin, id, { memberId: members[3].id, slotId: s3.id });
   board = await cta.getBoard(event);

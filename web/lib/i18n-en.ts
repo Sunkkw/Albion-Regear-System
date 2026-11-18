@@ -1731,6 +1731,7 @@ export const EN: Record<string, string> = {
   "报名中": "Open",
   "报名中的 Mass / CTA。点进去选位置；管理员发的分享链接打开也是同一张表。": "Mass / CTA events open for sign-up. Tap one to pick a slot; the share link from admins opens the same sheet.",
   "报名已锁定，要调整请找管理": "Sign-ups are locked. Ask an admin to change it.",
+  "开打前 1 小时内不能取消，要调整请找管理": "Cancelling is closed within 1 hour of start. Ask an admin to change it.",
   "这场已经发了出勤分，BS 的位置不能再改，要调整请找管理": "Attendance points have been awarded for this event, so BS slots can no longer be changed. Ask an admin to change it.",
   "报名截止（UTC，可空）": "Sign-up deadline (UTC, optional)",
   "报名流水": "Sign-up log",

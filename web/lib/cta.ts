@@ -268,3 +268,9 @@ export function useCtaBoard(path: string | null, streamPath: string | null, onAc
 
   return { board, error, reload: load, flash, setBoard };
 }
+
+/** 开打前 1 小时内成员不能自己取消大团报名（和后端 CTA_CANCEL_CUTOFF_MS 一致） */
+export const CANCEL_CUTOFF_MS = 60 * 60_000;
+export function pastCancelCutoff(startTime: string, now = Date.now()) {
+  return new Date(startTime).getTime() - now <= CANCEL_CUTOFF_MS;
+}
