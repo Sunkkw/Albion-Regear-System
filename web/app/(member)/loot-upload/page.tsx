@@ -17,7 +17,7 @@ interface UploadRow {
   createdAt: string;
 }
 
-type UploadResult = { upload: { id: string; keptRows: number; totalRows: number } } | { needConfirm: true; fileDate: string; inRange: number; total: number };
+type UploadResult = { upload: { id: string; keptRows: number; totalRows: number; skipped?: number; skippedDates?: string[] } } | { needConfirm: true; fileDate: string; inRange: number; total: number };
 
 const todayUtc = () => new Date().toISOString().slice(0, 10);
 
@@ -37,7 +37,12 @@ export default function LootUploadPage() {
       setPending(list => [...list.filter(p => p.name !== name), { name, text, fileDate: result.fileDate, inRange: result.inRange, total: result.total }]);
       return;
     }
-    toast.ok(tr('{0}：存下 {1} 条我们公会的拾取', name, result.upload.keptRows));
+    const { keptRows, skipped, skippedDates } = result.upload;
+    toast.ok(
+      skipped
+        ? tr('{0}：存下 {1} 条我们公会的拾取，另外 {2} 条已经传在 {3}，没有重复记', name, keptRows, skipped, (skippedDates ?? []).join(' / '))
+        : tr('{0}：存下 {1} 条我们公会的拾取', name, keptRows)
+    );
   };
 
   const onFiles = async (files: FileList | null) => {
@@ -90,7 +95,7 @@ export default function LootUploadPage() {
         </div>
         {pending.map(p => (
           <div key={p.name} className="rounded-lg border border-[#d6a85a]/40 bg-[#d6a85a]/10 p-3 text-sm text-slate-200">
-            <div>{tr('{0}：只有 {1} / {2} 条记录在 {3} 前后，文件里最早是 {4}。是不是选错日期了？', p.name, p.inRange, p.total, date, p.fileDate)}</div>
+            <div>{tr('{0}：只有 {1} / {2} 条记录在 {3} 前后，文件里大部分是 {4}。是不是选错日期了？', p.name, p.inRange, p.total, date, p.fileDate)}</div>
             <div className="mt-2 flex gap-2">
               <button
                 className="btn-primary btn-sm"

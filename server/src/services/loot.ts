@@ -20,6 +20,7 @@ import {
   type DeathInput,
   type LootRules,
   type ReconcileResult,
+  storedElsewhere,
 } from '../lib/lootLogs';
 
 /**
@@ -92,22 +93,45 @@ export async function uploadLootLog(member: Member, input: { date: unknown; file
     const seen = [...new Set(rows.map(r => r.looterGuild).filter(Boolean))].slice(0, 6).join(' / ');
     throw badRequest(`文件里没有我们公会的拾取（文件里的公会：${seen || '无'}）`);
   }
-  // 别人（包括敌人）舔我们的人的尸体：也存下来，对账时当「死亡掉落」的证据
-  const stored = rows.filter(r => guilds.has(lower(r.looterGuild)) || guilds.has(lower(r.fromGuild)));
-
-  // 大部分记录不在所选那天（前后各放宽 6 小时）：先问一下是不是选错日期了
+  // 大部分记录不在所选那天（前后各放宽 6 小时）：先问一下是不是选错日期了；一条都不在 → 不让传
   const start = new Date(`${date}T00:00:00Z`).getTime() - 6 * 3600_000;
   const end = start + 36 * 3600_000;
   const inRange = ours.filter(r => r.at.getTime() >= start && r.at.getTime() < end).length;
-  if (inRange < ours.length / 2 && input.confirm !== true) {
-    const first = ours.reduce((a, b) => (a.at < b.at ? a : b)).at.toISOString().slice(0, 10);
-    return { needConfirm: true, fileDate: first, inRange, total: ours.length };
+  const sortedAt = ours.map(r => r.at.getTime()).sort((a, b) => a - b);
+  const fileDate = new Date(sortedAt[Math.floor(sortedAt.length / 2)]).toISOString().slice(0, 10);
+  if (inRange === 0) {
+    const fmt = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
+    throw badRequest(`这份文件的记录都不在 ${date} 前后（${fmt(sortedAt[0])} ~ ${fmt(sortedAt.at(-1)!)} UTC），请把日期改成 ${fileDate} 再传`);
   }
+  if (inRange < ours.length / 2 && input.confirm !== true) return { needConfirm: true, fileDate, inRange, total: ours.length };
+
+  // 别人（包括敌人）舔我们的人的尸体：也存下来，对账时当「死亡掉落」的证据
+  let stored = rows.filter(r => guilds.has(lower(r.looterGuild)) || guilds.has(lower(r.fromGuild)));
+  // 前后一天已经存过的同一条拾取（同一份日志传到了两天）不再记
+  const prevNext = [-1, 1].map(n => new Date(new Date(`${date}T00:00:00Z`).getTime() + n * 86400_000).toISOString().slice(0, 10));
+  const neighbours = await prisma.lootDay.findMany({ where: { date: { in: prevNext } }, select: { id: true, date: true } });
+  let skipped = 0;
+  let skippedDates: string[] = [];
+  if (neighbours.length) {
+    const existing = await prisma.lootPickup.findMany({
+      where: { dayId: { in: neighbours.map(d => d.id) }, at: { gte: new Date(sortedAt[0] - 15 * 60_000), lte: new Date(sortedAt.at(-1)! + 15 * 60_000) } },
+      select: { at: true, looter: true, itemId: true, quantity: true, fromName: true, uploadId: true, dayId: true },
+    });
+    const dup = storedElsewhere(stored, existing);
+    if (dup.size) {
+      const dayIds = new Set(existing.map(e => e.dayId));
+      skippedDates = neighbours.filter(d => dayIds.has(d.id)).map(d => d.date);
+      stored = stored.filter(r => !dup.has(r));
+      skipped = ours.filter(r => dup.has(r)).length;
+    }
+  }
+  const keptRows = ours.length - skipped;
+  if (keptRows === 0) throw badRequest(`这份文件的拾取已经传在 ${skippedDates.join(' / ')} 了，不用再传`);
 
   const upload = await serialBy(`loot:${date}`, async () => {
     const day = await dayOrCreate(date);
     if (day.status === 'closed') throw badRequest('这一天已经截止，不能再传');
-    const created = await prisma.lootUpload.create({ data: { dayId: day.id, uploaderId: member.id, fileName, totalRows: rows.length, keptRows: ours.length } });
+    const created = await prisma.lootUpload.create({ data: { dayId: day.id, uploaderId: member.id, fileName, totalRows: rows.length, keptRows } });
     for (let i = 0; i < stored.length; i += 1000) {
       await prisma.lootPickup.createMany({
         data: stored.slice(i, i + 1000).map(r => ({
@@ -130,9 +154,9 @@ export async function uploadLootLog(member: Member, input: { date: unknown; file
     return created;
   });
   void scheduleItemNameFetch([...new Set(ours.map(r => r.itemId))]).catch(() => undefined);
-  await audit({ id: member.id, name: member.displayName }, 'loot.upload', date, { fileName, rows: rows.length, kept: ours.length });
+  await audit({ id: member.id, name: member.displayName }, 'loot.upload', date, { fileName, rows: rows.length, kept: keptRows, skipped });
   if (upload) await syncDues(upload.dayId).catch(error => console.warn('[loot] 对账失败:', (error as Error).message));
-  return { upload: { id: upload.id, date, totalRows: rows.length, keptRows: ours.length } };
+  return { upload: { id: upload.id, date, totalRows: rows.length, keptRows, skipped, skippedDates } };
 }
 
 export async function myLootUploads(member: Member) {

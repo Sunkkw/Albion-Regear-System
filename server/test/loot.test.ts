@@ -330,8 +330,11 @@ test('流程：上传（Looter 标签）→ 贴箱子日志 → 截止 → 扣�
   const actor = { id: admin.id, name: 'Admin', isAdmin: true };
 
   await assert.rejects(loot.uploadLootLog(nobody, { date: '2026-11-13', fileName: 'a.csv', text: csvA }), /只有 Looter/);
-  // 选错日期：先问
-  const ask = await loot.uploadLootLog(looter, { date: '2026-11-20', fileName: 'a.csv', text: csvA });
+  // 选错日期：一条都不在那天前后 → 不让传，提示文件实际的日期
+  await assert.rejects(loot.uploadLootLog(looter, { date: '2026-11-20', fileName: 'a.csv', text: csvA }), /请把日期改成 2026-11-13/);
+  // 只有少数在：先问
+  const mostlyOff = [csvA, line('2026-11-20T10:00:00.000Z', 'Alice', 'T4_BAG', 'T4_BAG', 1, ENEMY, 1)].join('\n');
+  const ask = await loot.uploadLootLog(looter, { date: '2026-11-20', fileName: 'a2.csv', text: mostlyOff });
   assert.equal((ask as { needConfirm?: boolean }).needConfirm, true);
   const up = await loot.uploadLootLog(looter, { date: '2026-11-13', fileName: 'a.csv', text: csvA });
   assert.equal((up as { upload: { keptRows: number } }).upload.keptRows, 6, '敌对公会的那行不存');
@@ -424,6 +427,28 @@ test('流程：上传（Looter 标签）→ 贴箱子日志 → 截止 → 扣�
   await loot.waiveLoot(actor, '2026-11-13', { player: 'Alice', on: false });
   await updateSettings({ loot: { blocksRegear: false } }, 'admin');
   await loot.assertLootClear(alice.id);
+});
+
+test('同一份日志传到相邻两天：前一天已经存过的拾取不再记；全都存过 → 不让传', async () => {
+  const { default: prisma } = await import('../src/db');
+  const loot = await import('../src/services/loot');
+  const looter = await prisma.member.create({ data: { displayName: 'Looter2' } });
+  await prisma.memberTag.create({ data: { memberId: looter.id, tag: 'BS:Looter' } });
+  const items = ['T8_MAIN_SWORD', 'T8_HEAD_PLATE_SET1', 'T8_ARMOR_PLATE_SET1', 'T8_SHOES_PLATE_SET1', 'T8_CAPE', 'T8_OFF_SHIELD'];
+  const at = (sec: number) => new Date(Date.parse('2026-11-21T23:00:00Z') + sec * 1000).toISOString();
+  // 前一天（11-21）的文件：5 条
+  const first = [HEADER, ...items.slice(0, 5).map((id, i) => line(at(i * 10), 'Carol', id, id, 1, ENEMY, 1000))].join('\n');
+  await loot.uploadLootLog(looter, { date: '2026-11-21', fileName: 'x.csv', text: first });
+  // 另一个人的电脑时钟快 20 秒，传到了 11-22：同样 5 条 + 1 条新的
+  const second = [HEADER, ...items.map((id, i) => line(at(i * 10 + 20), 'Carol', id, id, 1, ENEMY, 1000))].join('\n');
+  const up = (await loot.uploadLootLog(looter, { date: '2026-11-22', fileName: 'y.csv', text: second })) as { upload: { keptRows: number; skipped: number; skippedDates: string[] } };
+  assert.equal(up.upload.keptRows, 1);
+  assert.equal(up.upload.skipped, 5);
+  assert.deepEqual(up.upload.skippedDates, ['2026-11-21']);
+  const day22 = await prisma.lootDay.findUniqueOrThrow({ where: { date: '2026-11-22' } });
+  assert.deepEqual((await prisma.lootPickup.findMany({ where: { dayId: day22.id } })).map(p => p.itemId), ['T8_OFF_SHIELD']);
+  // 全都存过
+  await assert.rejects(loot.uploadLootLog(looter, { date: '2026-11-22', fileName: 'z.csv', text: first }), /已经传在 2026-11-21/);
 });
 
 test('隐藏豁免名单从环境变量读（逗号 / 空格分隔，不区分大小写）', async () => {

@@ -645,6 +645,8 @@ const ERRORS: ErrorTable = {
   "{0} 没有未交的 loot": "{0} has no undeposited loot",
   "{0} 没有绑定网站账号，不能扣币": "{0} has no linked site account; can't deduct coins",
   "{0} 的扣币数量不对": "Invalid deduction amount for {0}",
+  "这份文件的记录都不在 {0} 前后（{1} ~ {2} UTC），请把日期改成 {3} 再传": "None of this file's rows are around {0} ({1} ~ {2} UTC). Change the date to {3} and upload again",
+  "这份文件的拾取已经传在 {0} 了，不用再传": "This file's pickups were already uploaded on {0}; no need to upload again",
   "一份文件最多 {0} 行": "At most {0} rows per file",
   "你有已截止但还没交的 loot（{0}），处理之前不能提交补装": "You have undeposited loot from a closed day ({0}); you can't submit regear claims until it's resolved",
   "文件里没有我们公会的拾取（文件里的公会：{0}）": "No pickups from our guild in this file (guilds in file: {0})",

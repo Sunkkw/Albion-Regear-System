@@ -346,6 +346,28 @@ export function dedupePickups<T extends DedupeRow>(rows: T[], precomputedOffsets
   return { kept, duplicates };
 }
 
+/**
+ * 新传的一份文件里，哪些拾取已经存在**别的日子**里了（同一份日志被传到两天）：
+ * 和 dedupePickups 一样先估时钟差，同 key、校正后相差 ≤ 3 秒算同一次；已有的每条最多抵掉一条新的。
+ */
+export function storedElsewhere<T extends Omit<DedupeRow, 'uploadId'>>(fresh: T[], existing: DedupeRow[]): Set<T> {
+  const NEW = '\u0000new';
+  const tagged = fresh.map(row => ({ ...row, uploadId: NEW, source: row }));
+  const offsets = uploadClockOffsets([...tagged, ...existing]);
+  const time = (row: DedupeRow) => row.at.getTime() - (offsets.get(row.uploadId) ?? 0);
+  const byKey = new Map<string, DedupeRow[]>();
+  for (const row of existing) byKey.set(dedupeKey(row), [...(byKey.get(dedupeKey(row)) ?? []), row]);
+  const used = new Set<DedupeRow>();
+  const out = new Set<T>();
+  for (const row of tagged.sort((a, b) => a.at.getTime() - b.at.getTime())) {
+    const match = (byKey.get(dedupeKey(row)) ?? []).find(e => !used.has(e) && Math.abs(time(e) - time(row)) <= DEDUPE_TOLERANCE_MS);
+    if (!match) continue;
+    used.add(match);
+    out.add(row.source);
+  }
+  return out;
+}
+
 /* ------------------------------ 箱子日志 ------------------------------ */
 
 export interface ChestRow {
