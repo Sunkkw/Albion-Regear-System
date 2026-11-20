@@ -444,9 +444,10 @@ export async function approveMealTicket(actor: Actor, id: string, input: { count
     return updated;
   });
   await audit(actor, 'meal.approve', id, { items: items.length, note });
-  // 东西放成员自己的箱子：还没箱子的自动分下一个空箱子（以前在分包时分）
-  await assignMissingLockers(actor, [ticket.memberId]);
+  // 东西放成员自己的箱子：还没箱子的自动分下一个空箱子（以前在分包时分）。
+  // 批准并发放 = 手上有货当面给，不放箱子，不占箱子
   if (deliverNow) await deliverMeal(actor, ticket.memberId, [id], input.deliverAmount);
+  else await assignMissingLockers(actor, [ticket.memberId]);
   return result;
 }
 

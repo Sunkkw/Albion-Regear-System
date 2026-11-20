@@ -97,6 +97,10 @@ export interface Claim {
   cutoff: { id: string; name: string; status: string } | null;
   deliveredAt: string | null;
   templateMismatch?: string[] | null;
+  /** 审核页：死亡所在战报绑定的 CTA */
+  ctas?: Array<{ id: string; title: string; startTime: string }>;
+  /** 审核页：7.3 这一场（绑了 CTA）/ 今天（UTC）的第几套 */
+  setNo?: { scope: 'cta' | 'day'; n: number; total: number } | null;
   death: {
     eventId: number;
     timestamp: string;

@@ -606,7 +606,74 @@ type ClaimWithRelations = Claim & {
   cutoff?: { id: string; name: string; status: string } | null;
 };
 
-export async function serializeClaims(claims: ClaimWithRelations[], options: { withDeath?: boolean } = {}) {
+/** 一天按 UTC（游戏时间）算 */
+const utcDay = (d: Date) => d.toISOString().slice(0, 10);
+
+interface ClaimContext {
+  /** 死亡所在的战报绑定了哪几场 CTA（没绑 → 空） */
+  ctas: Array<{ id: string; title: string; startTime: Date }>;
+  /** 7.3：这一场（绑了 CTA）/ 今天（UTC）的第几套；不是 7.3 → null。被驳回的申请不算套数 */
+  setNo: { scope: 'cta' | 'day'; n: number; total: number } | null;
+}
+
+/**
+ * 审核页用：每条申请死在哪场 CTA（CTA 报名那里绑定了战报、死亡在那个战报里），
+ * 7.3 的申请再算这是这一场 / 今天的第几套。
+ */
+export async function claimContexts(claims: Array<Pick<Claim, 'id' | 'memberId' | 'deathEventId' | 'eventTime' | 'createdAt'> & { tierKey: string }>): Promise<Map<string, ClaimContext>> {
+  const out = new Map<string, ClaimContext>();
+  if (claims.length === 0) return out;
+  const tracked = claims.filter(c => c.tierKey === '7.3');
+
+  // 7.3 的人前后一天的申请（同一场 CTA 可能跨 UTC 零点）
+  const times = tracked.map(c => c.eventTime.getTime());
+  const peers = tracked.length
+    ? await prisma.claim.findMany({
+        where: {
+          memberId: { in: [...new Set(tracked.map(c => c.memberId))] },
+          eventTime: { gte: new Date(Math.min(...times) - 86400_000), lte: new Date(Math.max(...times) + 86400_000) },
+        },
+        select: { id: true, memberId: true, deathEventId: true, eventTime: true, createdAt: true, status: true },
+      })
+    : [];
+
+  const eventIds = [...new Set([...claims, ...peers].map(c => c.deathEventId).filter((id): id is number => id !== null))];
+  const deaths = eventIds.length ? await prisma.death.findMany({ where: { eventId: { in: eventIds } }, select: { eventId: true, battleId: true } }) : [];
+  const battleOf = new Map(deaths.map(d => [d.eventId, d.battleId]));
+  const battleIds = [...new Set(deaths.map(d => d.battleId).filter((id): id is number => id !== null))];
+  const links = battleIds.length
+    ? await prisma.ctaEventBattle.findMany({
+        where: { battleId: { in: battleIds }, event: { status: { not: 'cancelled' } } },
+        select: { battleId: true, event: { select: { id: true, title: true, startTime: true } } },
+      })
+    : [];
+  const ctasOfBattle = new Map<number, ClaimContext['ctas']>();
+  for (const link of links) ctasOfBattle.set(link.battleId, [...(ctasOfBattle.get(link.battleId) ?? []), link.event]);
+  for (const list of ctasOfBattle.values()) list.sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+  const ctasOf = (deathEventId: number | null) => {
+    const battleId = deathEventId !== null ? battleOf.get(deathEventId) : null;
+    return (battleId != null && ctasOfBattle.get(battleId)) || [];
+  };
+
+  const order = (a: { eventTime: Date; createdAt: Date }, b: { eventTime: Date; createdAt: Date }) => a.eventTime.getTime() - b.eventTime.getTime() || a.createdAt.getTime() - b.createdAt.getTime();
+  for (const claim of claims) {
+    const ctas = ctasOf(claim.deathEventId);
+    let setNo: ClaimContext['setNo'] = null;
+    if (claim.tierKey === '7.3') {
+      const cta = ctas[0];
+      const same = peers
+        .filter(p => p.memberId === claim.memberId && (p.status !== 'rejected' || p.id === claim.id))
+        .filter(p => (cta ? ctasOf(p.deathEventId).some(e => e.id === cta.id) : utcDay(p.eventTime) === utcDay(claim.eventTime)))
+        .sort(order);
+      const n = same.findIndex(p => p.id === claim.id) + 1;
+      if (n > 0) setNo = { scope: cta ? 'cta' : 'day', n, total: same.length };
+    }
+    out.set(claim.id, { ctas, setNo });
+  }
+  return out;
+}
+
+export async function serializeClaims(claims: ClaimWithRelations[], options: { withDeath?: boolean; withContext?: boolean } = {}) {
   const eventIds = claims.map(c => c.deathEventId).filter((id): id is number => id !== null);
   const deaths = options.withDeath && eventIds.length
     ? new Map((await prisma.death.findMany({ where: { eventId: { in: eventIds } } })).map(d => [d.eventId, d]))
@@ -632,10 +699,14 @@ export async function serializeClaims(claims: ClaimWithRelations[], options: { w
   const settings = parsed.some(p => p.death || p.claim.status === 'rejected') ? await getSettings() : null;
   const ruleSets = parsed.some(p => !p.claim.regearRulesJson) ? await getRuleSets() : [];
 
+  const rulesOf = new Map(parsed.map(({ claim }) => [claim.id, ruleSetForClaim(ruleSets, claim, claim.member?.tags?.map(t => t.tag) ?? [])]));
+  const contexts = options.withContext ? await claimContexts(parsed.map(({ claim }) => ({ ...claim, tierKey: rulesOf.get(claim.id)!.key }))) : null;
+
   return {
     labels,
     claims: parsed.map(({ claim, items, death }) => {
       const value = claimValue(items);
+      const context = contexts?.get(claim.id);
       return {
         id: claim.id,
         memberId: claim.memberId,
@@ -643,7 +714,10 @@ export async function serializeClaims(claims: ClaimWithRelations[], options: { w
         lockerLabel: claim.member?.lockerLabel ?? null,
         tags: claim.member?.tags?.map(t => t.tag) ?? [],
         /** 按哪套补装规则（提交时的快照；旧申请按当前规则） */
-        regearRules: ruleSetForClaim(ruleSets, claim, claim.member?.tags?.map(t => t.tag) ?? []),
+        regearRules: rulesOf.get(claim.id)!,
+        /** 审核页：死在哪场 CTA、7.3 第几套 */
+        ctas: context ? context.ctas.map(e => ({ id: e.id, title: e.title, startTime: e.startTime })) : undefined,
+        setNo: context ? context.setNo : undefined,
         characterId: claim.characterId,
         characterName: claim.characterName,
         source: claim.source,

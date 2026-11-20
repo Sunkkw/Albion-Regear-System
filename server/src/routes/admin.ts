@@ -154,7 +154,7 @@ router.get(
       }),
       prisma.claim.groupBy({ by: ['status'], _count: true }),
     ]);
-    const result = await serializeClaims(claims, { withDeath: true });
+    const result = await serializeClaims(claims, { withDeath: true, withContext: true });
     const mismatch = await templateMismatches(result.claims.map(c => ({ id: c.id, role: c.role, items: c.items })));
     return {
       ...result,
@@ -173,7 +173,7 @@ router.patch(
   route(async req => {
     await editClaimItems(actorOf(req), req.params.id, req.body?.edits);
     const claim = await prisma.claim.findUniqueOrThrow({ where: { id: req.params.id }, include: { member: { include: { tags: true } }, cutoff: true } });
-    const result = await serializeClaims([claim], { withDeath: true });
+    const result = await serializeClaims([claim], { withDeath: true, withContext: true });
     return { claim: result.claims[0], labels: result.labels };
   })
 );

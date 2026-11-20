@@ -386,8 +386,17 @@ function ReviewCard({
         <span className="ml-auto text-right text-[11px] text-slate-500">
           {claim.memberName}
           {claim.lockerLabel && <LockerTag label={claim.lockerLabel} className="ml-1.5" />}
-          <br />
-          {claim.deathEventId && <span className="font-mono">#{claim.deathEventId}</span>}
+          {claim.ctas && claim.ctas.length > 0 && (
+            <span className="block font-medium text-slate-300" title={tr('死亡所在的战报绑定了这场 CTA')}>
+              {claim.ctas.map(e => e.title).join(' / ')}
+            </span>
+          )}
+          {claim.setNo && (
+            <span className="block font-medium text-amber-300" title={tr('不算被驳回的申请')}>
+              {claim.setNo.scope === 'cta' ? tr('这一场第 {0} 套（共 {1}）', claim.setNo.n, claim.setNo.total) : tr('今天第 {0} 套（共 {1}）', claim.setNo.n, claim.setNo.total)}
+            </span>
+          )}
+          {claim.deathEventId && <span className="block font-mono">#{claim.deathEventId}</span>}
         </span>
       </div>
 

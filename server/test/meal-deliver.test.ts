@@ -154,6 +154,8 @@ test('饭票：指定给某个管理 → 1 小时内只有他能看到 / 处理 
   assert.equal(done.status, 'delivered');
   assert.equal(done.amount, 200);
   assert.equal(await balance(m.id), 300);
+  // 批准并发放 = 当面给，不自动占箱子
+  assert.equal((await prisma.member.findUniqueOrThrow({ where: { id: m.id } })).lockerLabel, null);
   // 已经不是待审批，不能再改指定
   await assert.rejects(meal.assignMealTicket(m, t.id, boss.id), /只能指定待审批/);
 });
