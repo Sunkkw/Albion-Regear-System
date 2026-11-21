@@ -70,6 +70,7 @@ const ACTIONS: Record<string, string> = {
   'regear_rules.create': tr('新增补装规则'),
   'regear_rules.delete': tr('删除补装规则'),
   'claim.edit': tr('调整补装装备'),
+  'claim.cta_tier': tr('按 CTA 套数调整补装档位'),
   'cutoff.create': tr('创建 Cut-off'),
   'cutoff.rename': tr('Cut-off 改名'),
   'cutoff.take': tr('领取 Cut-off'),

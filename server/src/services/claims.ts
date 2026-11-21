@@ -43,6 +43,8 @@ export interface ClaimItem {
   awakened?: boolean;
   /** 死的是觉醒武器，但规则里这个职责没有觉醒权限 → 当普通武器估价 */
   awakenedDenied?: boolean;
+  /** 死的是觉醒武器，管理员在审核里改成按普通武器估价（不走觉醒统一价） */
+  awakenedOff?: boolean;
 }
 
 export function parseItems(raw: string): ClaimItem[] {
@@ -136,12 +138,14 @@ async function repriceItems(items: ClaimItem[], indexes: number[]) {
     const item = items[Number(fresh.slot.split('#')[1])];
     item.unitPrice = fresh.unitPrice;
     item.unpriced = fresh.unpriced || undefined;
-    item.priceNote = item.awakenedDenied ? [AWAKENED_DENIED_NOTE, fresh.priceNote].filter(Boolean).join(' · ') : fresh.priceNote;
+    const prefix = item.awakenedOff ? AWAKENED_OFF_NOTE : item.awakenedDenied ? AWAKENED_DENIED_NOTE : undefined;
+    item.priceNote = prefix ? [prefix, fresh.priceNote].filter(Boolean).join(' · ') : fresh.priceNote;
     item.manualPrice = fresh.manualPrice || undefined;
   }
 }
 
 const AWAKENED_DENIED_NOTE = '没有觉醒补装权限，按普通武器估价';
+const AWAKENED_OFF_NOTE = '审核改为按普通武器估价';
 
 /**
  * 价格库改价后，把待审核申请里的装备按最新价格重新估价。
@@ -271,23 +275,25 @@ export async function reapplyRulesToOpenClaims(actor: Actor, next: RegearRuleSet
  * 例：7.3 标签时提交的申请，标签改回 6.3 后按 6.3 的上限补。已批准的不动。
  */
 export async function reapplyMemberRules(actor: Actor, memberId: string) {
-  const claims = await prisma.claim.findMany({ where: { memberId, status: 'pending' }, select: { id: true, role: true, itemsJson: true, regearRulesJson: true, regearTier: true } });
+  const claims = await prisma.claim.findMany({ where: { memberId, status: 'pending' }, select: { id: true, role: true, itemsJson: true, regearRulesJson: true, regearTier: true, baseTier: true } });
   if (claims.length === 0) return { checked: 0, changed: 0 };
   const sets = await getRuleSets();
   const next = await ruleSetForMember(memberId);
   let changed = 0;
   for (const claim of claims) {
-    if (claim.regearTier === next.key || !claim.role) continue;
+    if ((claim.baseTier ?? claim.regearTier) === next.key || !claim.role) continue;
     const old = ruleSetForClaim(sets, claim, []);
     const items = parseItems(claim.itemsJson);
     await relevelItems(items, claim.role, old, next);
     const { count } = await prisma.claim.updateMany({
       where: { id: claim.id, status: 'pending', itemsJson: claim.itemsJson },
-      data: { itemsJson: JSON.stringify(items), regearTier: next.key, regearRulesJson: JSON.stringify(next) },
+      data: { itemsJson: JSON.stringify(items), regearTier: next.key, baseTier: next.key, regearRulesJson: JSON.stringify(next) },
     });
     changed += count;
   }
   if (changed) await audit(actor, 'claim.reapply_rules', memberId, { to: next.key, checked: claims.length, changed });
+  // 再按 CTA 的 resetday / 7.3 套数调一遍
+  if (changed) await syncCtaRegearTiers(actor, [memberId]);
   return { checked: claims.length, changed };
 }
 
@@ -402,6 +408,13 @@ export async function estimateDeath(member: Member, eventId: number, role?: stri
 }
 
 export async function createDeathClaim(member: Member, input: { eventId: number; mode: unknown; role: unknown; note: unknown }) {
+  const claim = await submitDeathClaim(member, input);
+  // 死在绑了 CTA 的战报里：按这一场的 resetday / 7.3 套数换档位（会影响他这一场其他几套的序号）
+  await syncCtaRegearTiers({ id: member.id, name: member.displayName }, [member.id]);
+  return (await prisma.claim.findUnique({ where: { id: claim.id } })) ?? claim;
+}
+
+async function submitDeathClaim(member: Member, input: { eventId: number; mode: unknown; role: unknown; note: unknown }) {
   const settings = await getSettings();
   const mode = assertMode(input.mode, settings);
   const role = assertRole(input.role, settings);
@@ -443,6 +456,7 @@ export async function createDeathClaim(member: Member, input: { eventId: number;
         role,
         note,
         regearTier: rules.key,
+        baseTier: rules.key,
         regearRulesJson: JSON.stringify(rules),
         itemsJson: JSON.stringify(items),
         flagsJson: JSON.stringify(flags),
@@ -481,6 +495,7 @@ export async function createDeathClaim(member: Member, input: { eventId: number;
         role,
         note,
         regearTier: rules.key,
+        baseTier: rules.key,
         regearRulesJson: JSON.stringify(rules),
         itemsJson: JSON.stringify(items),
         flagsJson: JSON.stringify(flags),
@@ -563,6 +578,7 @@ export async function createOcbClaim(
       role,
       note,
       regearTier: rules.key,
+      baseTier: rules.key,
       regearRulesJson: JSON.stringify(rules),
       itemsJson: JSON.stringify(items),
       flagsJson: JSON.stringify(flags),
@@ -597,6 +613,7 @@ export async function withdrawClaim(member: Member, claimId: string) {
     if (!count) throw badRequest('已经审核过的申请不能撤回');
   }
   await audit({ id: member.id, name: member.displayName }, 'claim.withdraw', claimId);
+  await syncCtaRegearTiers({ id: member.id, name: member.displayName }, [member.id]);
 }
 
 /* ------------------------------ 序列化 ------------------------------ */
@@ -609,23 +626,64 @@ type ClaimWithRelations = Claim & {
 /** 一天按 UTC（游戏时间）算 */
 const utcDay = (d: Date) => d.toISOString().slice(0, 10);
 
+type CtaRef = { id: string; title: string; startTime: Date; resetSets63: number; sets73Limit: number | null };
+
 interface ClaimContext {
   /** 死亡所在的战报绑定了哪几场 CTA（没绑 → 空） */
-  ctas: Array<{ id: string; title: string; startTime: Date }>;
-  /** 7.3：这一场（绑了 CTA）/ 今天（UTC）的第几套；不是 7.3 → null。被驳回的申请不算套数 */
+  ctas: CtaRef[];
+  /** 这一场（绑了 CTA）/ 今天（UTC）的第几套：7.3 的人，或这一场设了 resetday 套数的 6.3 的人；其他 → null。被驳回的申请不算套数 */
   setNo: { scope: 'cta' | 'day'; n: number; total: number } | null;
+}
+
+/** 死亡 → 所在战报绑定的 CTA（没取消的，按开打时间排） */
+async function ctaLookup(deathEventIds: Iterable<number | null>) {
+  const eventIds = [...new Set([...deathEventIds].filter((id): id is number => id !== null))];
+  const deaths = eventIds.length ? await prisma.death.findMany({ where: { eventId: { in: eventIds } }, select: { eventId: true, battleId: true } }) : [];
+  const battleOf = new Map(deaths.map(d => [d.eventId, d.battleId]));
+  const battleIds = [...new Set(deaths.map(d => d.battleId).filter((id): id is number => id !== null))];
+  const links = battleIds.length
+    ? await prisma.ctaEventBattle.findMany({
+        where: { battleId: { in: battleIds }, event: { status: { not: 'cancelled' } } },
+        select: { battleId: true, event: { select: { id: true, title: true, startTime: true, resetSets63: true, sets73Limit: true } } },
+      })
+    : [];
+  const ctasOfBattle = new Map<number, CtaRef[]>();
+  for (const link of links) ctasOfBattle.set(link.battleId, [...(ctasOfBattle.get(link.battleId) ?? []), link.event]);
+  for (const list of ctasOfBattle.values()) list.sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
+  return (deathEventId: number | null): CtaRef[] => {
+    const battleId = deathEventId !== null ? battleOf.get(deathEventId) : null;
+    return (battleId != null && ctasOfBattle.get(battleId)) || [];
+  };
+}
+
+const claimOrder = (a: { eventTime: Date; createdAt: Date }, b: { eventTime: Date; createdAt: Date }) =>
+  a.eventTime.getTime() - b.eventTime.getTime() || a.createdAt.getTime() - b.createdAt.getTime();
+
+/**
+ * CTA 补装档位：成员自己的档位 + 这一场第几套 → 按哪套规则补。
+ *   6.3 的人：前 resetSets63 套按 7.3（resetday 全员第一套 7.3）
+ *   7.3 的人：设了 sets73Limit → 前几套按 7.3，超出的按 6.3
+ * 其他档位（8.3）不受影响。
+ */
+export function ctaTierFor(base: string, n: number, cta: Pick<CtaRef, 'resetSets63' | 'sets73Limit'> | undefined): string {
+  if (!cta) return base;
+  if (base === '6.3' && n <= cta.resetSets63) return '7.3';
+  if (base === '7.3' && cta.sets73Limit !== null && n > cta.sets73Limit) return '6.3';
+  return base;
 }
 
 /**
  * 审核页用：每条申请死在哪场 CTA（CTA 报名那里绑定了战报、死亡在那个战报里），
- * 7.3 的申请再算这是这一场 / 今天的第几套。
+ * 7.3 的申请（和这一场有 resetday 套数的 6.3 申请）再算这是这一场 / 今天的第几套。
  */
-export async function claimContexts(claims: Array<Pick<Claim, 'id' | 'memberId' | 'deathEventId' | 'eventTime' | 'createdAt'> & { tierKey: string }>): Promise<Map<string, ClaimContext>> {
+export async function claimContexts(claims: Array<Pick<Claim, 'id' | 'memberId' | 'deathEventId' | 'eventTime' | 'createdAt' | 'baseTier' | 'regearTier'> & { tierKey: string }>): Promise<Map<string, ClaimContext>> {
   const out = new Map<string, ClaimContext>();
   if (claims.length === 0) return out;
-  const tracked = claims.filter(c => c.tierKey === '7.3');
+  const ctasOfFirst = await ctaLookup(claims.map(c => c.deathEventId));
+  const baseOfClaim = (c: (typeof claims)[number]) => c.baseTier ?? c.regearTier ?? c.tierKey;
+  const tracked = claims.filter(c => baseOfClaim(c) === '7.3' || c.tierKey === '7.3' || (baseOfClaim(c) === '6.3' && (ctasOfFirst(c.deathEventId)[0]?.resetSets63 ?? 0) > 0));
 
-  // 7.3 的人前后一天的申请（同一场 CTA 可能跨 UTC 零点）
+  // 这些人前后一天的申请（同一场 CTA 可能跨 UTC 零点）
   const times = tracked.map(c => c.eventTime.getTime());
   const peers = tracked.length
     ? await prisma.claim.findMany({
@@ -636,41 +694,98 @@ export async function claimContexts(claims: Array<Pick<Claim, 'id' | 'memberId' 
         select: { id: true, memberId: true, deathEventId: true, eventTime: true, createdAt: true, status: true },
       })
     : [];
+  const ctasOf = await ctaLookup([...claims, ...peers].map(c => c.deathEventId));
 
-  const eventIds = [...new Set([...claims, ...peers].map(c => c.deathEventId).filter((id): id is number => id !== null))];
-  const deaths = eventIds.length ? await prisma.death.findMany({ where: { eventId: { in: eventIds } }, select: { eventId: true, battleId: true } }) : [];
-  const battleOf = new Map(deaths.map(d => [d.eventId, d.battleId]));
-  const battleIds = [...new Set(deaths.map(d => d.battleId).filter((id): id is number => id !== null))];
-  const links = battleIds.length
-    ? await prisma.ctaEventBattle.findMany({
-        where: { battleId: { in: battleIds }, event: { status: { not: 'cancelled' } } },
-        select: { battleId: true, event: { select: { id: true, title: true, startTime: true } } },
-      })
-    : [];
-  const ctasOfBattle = new Map<number, ClaimContext['ctas']>();
-  for (const link of links) ctasOfBattle.set(link.battleId, [...(ctasOfBattle.get(link.battleId) ?? []), link.event]);
-  for (const list of ctasOfBattle.values()) list.sort((a, b) => a.startTime.getTime() - b.startTime.getTime());
-  const ctasOf = (deathEventId: number | null) => {
-    const battleId = deathEventId !== null ? battleOf.get(deathEventId) : null;
-    return (battleId != null && ctasOfBattle.get(battleId)) || [];
-  };
-
-  const order = (a: { eventTime: Date; createdAt: Date }, b: { eventTime: Date; createdAt: Date }) => a.eventTime.getTime() - b.eventTime.getTime() || a.createdAt.getTime() - b.createdAt.getTime();
+  const trackedIds = new Set(tracked.map(c => c.id));
   for (const claim of claims) {
     const ctas = ctasOf(claim.deathEventId);
     let setNo: ClaimContext['setNo'] = null;
-    if (claim.tierKey === '7.3') {
+    if (trackedIds.has(claim.id)) {
       const cta = ctas[0];
       const same = peers
         .filter(p => p.memberId === claim.memberId && (p.status !== 'rejected' || p.id === claim.id))
         .filter(p => (cta ? ctasOf(p.deathEventId).some(e => e.id === cta.id) : utcDay(p.eventTime) === utcDay(claim.eventTime)))
-        .sort(order);
+        .sort(claimOrder);
       const n = same.findIndex(p => p.id === claim.id) + 1;
       if (n > 0) setNo = { scope: cta ? 'cta' : 'day', n, total: same.length };
     }
     out.set(claim.id, { ctas, setNo });
   }
   return out;
+}
+
+/**
+ * 按 CTA 的 resetday / 7.3 套数重新定这些成员的申请按哪套规则补（待审核 / 已批准还没打包的）。
+ * 战报往往在一部分人申请之后才绑上，所以绑定 / 解绑战报、改这一场的套数设置、申请提交 / 驳回 / 撤回 / 退回时都要跑一次。
+ * 只看最近 30 天的死亡。换档位用 relevelItems：管理员在审核里手动调过等级的装备不动。
+ */
+export async function syncCtaRegearTiers(actor: Actor, memberIds: Iterable<string>) {
+  const members = [...new Set(memberIds)];
+  if (members.length === 0) return { checked: 0, changed: 0 };
+  const claims = await prisma.claim.findMany({
+    where: { memberId: { in: members }, deathEventId: { not: null }, eventTime: { gte: new Date(Date.now() - 30 * 86400_000) } },
+    select: { id: true, memberId: true, deathEventId: true, eventTime: true, createdAt: true, status: true, role: true, itemsJson: true, regearTier: true, baseTier: true, regearRulesJson: true },
+  });
+  const ctasOf = await ctaLookup(claims.map(c => c.deathEventId));
+
+  // 每人每场按死亡时间排第几套（被驳回的不算）
+  const groups = new Map<string, typeof claims>();
+  for (const claim of claims) {
+    const cta = ctasOf(claim.deathEventId)[0];
+    if (!cta || claim.status === 'rejected') continue;
+    const key = `${claim.memberId}|${cta.id}`;
+    groups.set(key, [...(groups.get(key) ?? []), claim]);
+  }
+  const position = new Map<string, { n: number; cta: CtaRef }>();
+  for (const list of groups.values()) {
+    list.sort(claimOrder);
+    list.forEach((claim, i) => position.set(claim.id, { n: i + 1, cta: ctasOf(claim.deathEventId)[0] }));
+  }
+
+  let sets: RegearRuleSet[] | null = null;
+  const changed: Array<{ id: string; from: string | null; to: string }> = [];
+  for (const claim of claims) {
+    if ((claim.status !== 'pending' && claim.status !== 'approved') || !claim.role) continue;
+    const base = claim.baseTier ?? claim.regearTier;
+    if (!base) continue;
+    const pos = position.get(claim.id);
+    const target = ctaTierFor(base, pos?.n ?? 0, pos?.cta);
+    if (target === claim.regearTier) continue;
+    sets ??= await getRuleSets();
+    const next = sets.find(set => set.key === target);
+    if (!next) continue;
+    const old = ruleSetForClaim(sets, claim, []);
+    const items = parseItems(claim.itemsJson);
+    await relevelItems(items, claim.role, old, next);
+    const { count } = await prisma.claim.updateMany({
+      where: { id: claim.id, status: claim.status, itemsJson: claim.itemsJson },
+      data: {
+        itemsJson: JSON.stringify(items),
+        regearTier: target,
+        baseTier: base,
+        regearRulesJson: JSON.stringify(next),
+        ...(claim.status === 'approved' ? { approvedValue: claimValue(items) } : {}),
+      },
+    });
+    if (count) changed.push({ id: claim.id, from: claim.regearTier, to: target });
+  }
+  if (changed.length) await audit(actor, 'claim.cta_tier', null, { changed });
+  return { checked: claims.length, changed: changed.length };
+}
+
+/** 这几场战斗里死过、有申请的成员重算档位（绑定 / 解绑战报、改 CTA 套数设置时用） */
+export async function syncCtaRegearTiersForBattles(actor: Actor, battleIds: number[]) {
+  if (battleIds.length === 0) return { checked: 0, changed: 0 };
+  const deaths = await prisma.death.findMany({ where: { battleId: { in: battleIds } }, select: { eventId: true } });
+  if (deaths.length === 0) return { checked: 0, changed: 0 };
+  const claims = await prisma.claim.findMany({ where: { deathEventId: { in: deaths.map(d => d.eventId) } }, select: { memberId: true } });
+  return syncCtaRegearTiers(actor, claims.map(c => c.memberId));
+}
+
+/** 一场 CTA 绑定的所有战斗（再加上刚解绑的）里的申请重算档位 */
+export async function syncCtaRegearTiersForEvent(actor: Actor, eventId: string, extraBattleIds: number[] = []) {
+  const links = await prisma.ctaEventBattle.findMany({ where: { eventId }, select: { battleId: true } });
+  return syncCtaRegearTiersForBattles(actor, [...new Set([...links.map(l => l.battleId), ...extraBattleIds])]);
 }
 
 export async function serializeClaims(claims: ClaimWithRelations[], options: { withDeath?: boolean; withContext?: boolean } = {}) {
@@ -715,6 +830,8 @@ export async function serializeClaims(claims: ClaimWithRelations[], options: { w
         tags: claim.member?.tags?.map(t => t.tag) ?? [],
         /** 按哪套补装规则（提交时的快照；旧申请按当前规则） */
         regearRules: rulesOf.get(claim.id)!,
+        /** 成员自己的档位；和 regearRules.key 不一样 = 被这一场 CTA 的 resetday / 7.3 套数改过 */
+        baseTier: claim.baseTier ?? claim.regearTier ?? rulesOf.get(claim.id)!.key,
         /** 审核页：死在哪场 CTA、7.3 第几套 */
         ctas: context ? context.ctas.map(e => ({ id: e.id, title: e.title, startTime: e.startTime })) : undefined,
         setNo: context ? context.setNo : undefined,
@@ -842,11 +959,35 @@ export async function editClaimItems(actor: Actor, claimId: string, edits: unkno
 
   const items = parseItems(claim.itemsJson);
   const releveled: number[] = [];
+  let rules: RegearRuleSet | null = null;
   for (const raw of edits as Array<Record<string, unknown>>) {
     const index = Number(raw?.index);
     const item = items[index];
     if (!item) throw badRequest('物品序号不对');
     if (typeof raw.excluded === 'boolean') item.excluded = raw.excluded;
+    // 觉醒武器 ↔ 普通武器：关掉觉醒统一价 → 按这件武器的等级（再按规则上限）估市场价；打开 → 恢复原装备走统一价
+    if (typeof raw.awakened === 'boolean') {
+      if (raw.awakened && item.awakenedOff) {
+        item.itemId = item.originalItemId ?? item.itemId;
+        item.originalItemId = undefined;
+        item.awakened = true;
+        item.awakenedOff = undefined;
+        item.override = null;
+        releveled.push(index);
+      } else if (!raw.awakened && item.awakened) {
+        rules ??= ruleSetForClaim(await getRuleSets(), claim, []);
+        item.awakened = undefined;
+        item.awakenedOff = true;
+        item.override = null;
+        const limit = slotLimit(rules, claim.role, item.slot, item.itemId);
+        const capped = limit === null ? item.itemId : capItemLevel(item.itemId, limit);
+        if (capped !== item.itemId && (await prisma.itemCatalog.findUnique({ where: { itemId: splitItemId(capped).lookupKey } }))) {
+          item.originalItemId = item.originalItemId ?? item.itemId;
+          item.itemId = capped;
+        }
+        releveled.push(index);
+      }
+    }
     if ('override' in raw) {
       if (raw.override === null || raw.override === '') item.override = null;
       else {
@@ -1014,6 +1155,8 @@ export async function returnClaimsToPending(actor: Actor, ids: string[], reason:
     await prisma.cutoff.update({ where: { id: cutoffId }, data: { status: delivered ? 'done' : 'cancelled', completedAt: new Date() } });
   }
   await audit(actor, 'claim.return_pending', null, { ids, reason: note, results });
+  const returned = results.filter(r => r.ok).map(r => r.id);
+  if (returned.length) await syncCtaRegearTiers(actor, (await prisma.claim.findMany({ where: { id: { in: returned } }, select: { memberId: true } })).map(c => c.memberId));
   inBackground(() => noticeClaimsReturned(unrejected));
   return results;
 }
@@ -1045,6 +1188,8 @@ export async function rejectClaims(actor: Actor, ids: string[], reason: string, 
   }
   await audit(actor, 'claim.reject', null, { ids, reason, noResubmit: Boolean(options.noResubmit) });
   const rejected = results.filter(r => r.ok).map(r => r.id);
+  // 驳回的不算套数：同一场后面几套的档位可能要变
+  if (rejected.length) await syncCtaRegearTiers(actor, (await prisma.claim.findMany({ where: { id: { in: rejected } }, select: { memberId: true } })).map(c => c.memberId));
   inBackground(() => noticeClaimsRejected(rejected, reason.trim().slice(0, 300)));
   return results;
 }

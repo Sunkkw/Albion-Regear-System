@@ -55,6 +55,8 @@ export interface ClaimItem {
   originalItemId?: string;
   /** 觉醒武器（统一价） */
   awakened?: boolean;
+  /** 觉醒武器，审核改成按普通武器估价 */
+  awakenedOff?: boolean;
 }
 
 export interface Claim {
@@ -65,6 +67,8 @@ export interface Claim {
   tags: string[];
   /** 按哪套补装规则（提交时的快照） */
   regearRules: RegearRuleSet;
+  /** 成员自己的档位；和 regearRules.key 不一样 = 被这一场 CTA 的 resetday / 7.3 套数改过 */
+  baseTier?: string;
   characterId: string;
   characterName: string;
   source: 'death' | 'ocb';

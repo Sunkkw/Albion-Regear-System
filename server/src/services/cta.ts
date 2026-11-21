@@ -9,7 +9,7 @@ import { currentLang, type Lang } from '../lib/lang';
 import { audit, type Actor } from './audit';
 import { claimScore, multiplierFor } from './attendanceClaims';
 import { BUILD_SLOTS, defaultBuildsForWeapons, parseSlots, type BuildSlots } from './builds';
-import { itemLabels } from './claims';
+import { itemLabels, syncCtaRegearTiersForEvent } from './claims';
 import { BS_TAG_PREFIX, getSettings, RATE_TAG_PREFIX, TREE_DEMON_ROLE, type AttendanceType, type Settings } from './settings';
 
 /**
@@ -574,16 +574,30 @@ export interface EventInput {
   sets?: unknown;
   /** 计入出勤率 */
   countsForRate?: unknown;
+  /** 补装：6.3 的人前几套按 7.3（resetday） */
+  resetSets63?: unknown;
+  /** 补装：7.3 的人前几套按 7.3（空 = 不限） */
+  sets73Limit?: unknown;
 }
 
 /** 表头信息（指挥 / 集合点 / 套数）：只改传了的 */
 function headerFields(input: EventInput) {
-  const out: { caller?: string | null; massLocation?: string | null; sets?: string | null; countsForRate?: boolean } = {};
+  const out: { caller?: string | null; massLocation?: string | null; sets?: string | null; countsForRate?: boolean; resetSets63?: number; sets73Limit?: number | null } = {};
   if (input.caller !== undefined) out.caller = cleanText(input.caller, '指挥', 40) || null;
   if (input.massLocation !== undefined) out.massLocation = cleanText(input.massLocation, '集合点', 60) || null;
   if (input.sets !== undefined) out.sets = cleanText(input.sets, '套数', 20) || null;
   if (input.countsForRate !== undefined) out.countsForRate = input.countsForRate === true;
+  if (input.resetSets63 !== undefined) out.resetSets63 = regearSetCount(input.resetSets63) ?? 0;
+  if (input.sets73Limit !== undefined) out.sets73Limit = regearSetCount(input.sets73Limit);
   return out;
+}
+
+/** 补装套数：空 = null；0-20 的整数 */
+function regearSetCount(value: unknown): number | null {
+  if (value === null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > 20) throw badRequest('补装套数必须是 0-20 的整数');
+  return n;
 }
 
 export async function createEvent(actor: Actor, input: EventInput & { templateId?: unknown; teams?: unknown; selfFill?: unknown }) {
@@ -794,10 +808,13 @@ export async function updateEvent(actor: Actor, id: string, input: EventInput) {
   if (input.closeAt !== undefined) data.closeAt = parseDate(input.closeAt, '报名截止', true);
   if (input.note !== undefined) data.note = cleanText(input.note, '说明', 300) || null;
   if (input.teamNames !== undefined) data.teamsJson = JSON.stringify(cleanTeamNames(input.teamNames));
-  Object.assign(data, headerFields(input));
+  const header = headerFields(input);
+  Object.assign(data, header);
   const updated = await prisma.ctaEvent.update({ where: { id }, data });
   await audit(actor, 'cta.event_update', id, { title: event.title });
   emitChange({ eventId: id, version: updated.version });
+  // 改了补装套数 → 这一场相关的申请重算按哪套规则补
+  if (updated.resetSets63 !== event.resetSets63 || updated.sets73Limit !== event.sets73Limit) await syncCtaRegearTiersForEvent(actor, id);
   return { ok: true };
 }
 
@@ -910,6 +927,10 @@ export async function setEventStatus(actor: Actor | null, id: string, transition
   });
   await audit(actor, rule.action, id, { title: event.title });
   emitChange({ eventId: id, version: updated.version });
+  // 取消的场次不算 CTA 补装套数：取消 / 从取消改回结束 → 相关申请重算档位
+  if ((event.status === 'cancelled') !== (updated.status === 'cancelled') && (updated.resetSets63 > 0 || updated.sets73Limit !== null)) {
+    await syncCtaRegearTiersForEvent(actor ?? { id: 'system', name: '系统' }, id);
+  }
   return updated;
 }
 
@@ -1027,6 +1048,9 @@ export async function getBoard(event: CtaEvent, options: BoardOptions = {}) {
       selfFill: event.selfFill,
       /** 计入出勤率 */
       countsForRate: event.countsForRate,
+      /** 补装：6.3 的人前几套按 7.3 / 7.3 的人前几套按 7.3 */
+      resetSets63: event.resetSets63,
+      sets73Limit: event.sets73Limit,
       /** BS 位置还能不能自己报 / 改（大团锁了也行，发分后不行） */
       bsOpen: bsClosedReason(event) === null,
       ...(options.admin ? { awardedBy: event.awardedBy, award: event.awardJson ? (JSON.parse(event.awardJson) as AwardRecord) : null } : {}),

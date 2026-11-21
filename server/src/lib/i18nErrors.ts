@@ -136,6 +136,7 @@ const ERRORS: ErrorTable = {
   '破损时间不对': 'Invalid break time',
   '请选择破损的装备': 'Please choose the broken gear',
   '一次最多 {0} 件': 'At most {0} items at a time',
+  '补装套数必须是 0-20 的整数': 'Regear set count must be an integer 0-20',
   '品质必须是 1-5': 'Quality must be 1-5',
   '物品目录里没有：{0}': 'Not in the item catalog: {0}',
   '物品 ID 不对：{0}': 'Invalid item ID: {0}',

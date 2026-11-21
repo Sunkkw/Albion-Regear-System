@@ -188,6 +188,7 @@ model Claim {
   pointsRate      Int       @default(100) // 提交时「发积分」比例快照（%）
   regearTier      String? // 提交时按哪套补装规则（6.3 / 7.3 / 8.3，看成员标签）；旧申请没有 → 按当前标签
   regearRulesJson String? // 提交时那套补装规则的完整快照（以后改规则不影响这条）；没有 → 按当前规则
+  baseTier        String? // 成员自己的档位（看标签）；regearTier 可能被 CTA 的 resetday / 7.3 套数改过。空 = 和 regearTier 一样
   points          Int? // 实际入账积分
   evidencePath    String? // OCB 截图（相对 uploads 目录）
   videoPath       String? // OCB 录像（选填，成员浏览器里压成的 WebM）
@@ -857,6 +858,8 @@ model CtaEvent {
   awardJson     String? // 发了哪些类型、谁到谁没到 { types: [{ name, count }], present, absent }
   selfFill      Boolean          @default(false) // 成员自填：没有阵容，成员自己选队（pt1 ~ pt7）、职责和武器加位置
   countsForRate Boolean          @default(false) // 计入出勤率：只有勾了的已结束场次进出勤率（分母和分子）；和出勤分数无关
+  resetSets63   Int              @default(0) // 补装：6.3 的人这一场前几套按 7.3 补（resetday 填 1）；按死亡所在战报绑定的 CTA 算
+  sets73Limit   Int? // 补装：7.3 的人这一场前几套按 7.3 补，超出的按 6.3；空 = 不限
   slots         CtaSlot[]
   signups       CtaSignup[]
   posts         CtaPost[]

@@ -3,6 +3,7 @@ import { badRequest, notFound } from '../http';
 import { audit, type Actor } from './audit';
 import { parseSides, refreshBattle, sidesFor } from './battles';
 import { attendanceGuildIds, BS_TAG_PREFIX, getSettings } from './settings';
+import { syncCtaRegearTiersForBattles } from './claims';
 
 /**
  * CTA 战报核对：管理员手动给一场 CTA 绑定战斗，再按 memberId 对比报名和参战名单。
@@ -120,6 +121,8 @@ export async function bindBattle(actor: Actor, eventId: string, rawBattleId: unk
     create: { eventId, battleId, boundBy: actor.name },
   });
   await audit(actor, 'cta.bind_battle', eventId, { title: event.title, battleId });
+  // 战报常常在一部分人申请补装之后才绑：死在这场战斗里的申请按这一场的 resetday / 7.3 套数重算
+  await syncCtaRegearTiersForBattles(actor, [battleId]);
   const warnings: Array<'stale' | 'fresh'> = [];
   if (!refreshed) warnings.push('stale');
   if (Date.now() - battle.endTime.getTime() < FRESH_MS) warnings.push('fresh');
@@ -131,6 +134,7 @@ export async function unbindBattle(actor: Actor, eventId: string, battleId: numb
   const { count } = await prisma.ctaEventBattle.deleteMany({ where: { eventId, battleId } });
   if (!count) throw notFound('这场战斗没有绑定');
   await audit(actor, 'cta.unbind_battle', eventId, { title: event.title, battleId });
+  await syncCtaRegearTiersForBattles(actor, [battleId]);
   return { ok: true };
 }
 

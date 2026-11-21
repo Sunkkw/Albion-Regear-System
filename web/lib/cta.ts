@@ -75,6 +75,10 @@ export interface CtaBoard {
     selfFill?: boolean;
     /** 计入出勤率 */
     countsForRate?: boolean;
+    /** 补装：6.3 的人前几套按 7.3（resetday） */
+    resetSets63?: number;
+    /** 补装：7.3 的人前几套按 7.3，超出按 6.3；null = 不限 */
+    sets73Limit?: number | null;
     /** 只有管理视图有 */
     awardedBy?: string | null;
     award?: CtaAwardRecord | null;

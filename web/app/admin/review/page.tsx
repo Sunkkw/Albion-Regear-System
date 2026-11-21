@@ -396,6 +396,11 @@ function ReviewCard({
               {claim.setNo.scope === 'cta' ? tr('这一场第 {0} 套（共 {1}）', claim.setNo.n, claim.setNo.total) : tr('今天第 {0} 套（共 {1}）', claim.setNo.n, claim.setNo.total)}
             </span>
           )}
+          {claim.baseTier && claim.baseTier !== claim.regearRules.key && (
+            <span className="block font-medium text-sky-300" title={tr('这一场 CTA 设了 resetday / 7.3 套数')}>
+              {tr('{0} → 按 {1} 补', claim.baseTier, claim.regearRules.key)}
+            </span>
+          )}
           {claim.deathEventId && <span className="block font-mono">#{claim.deathEventId}</span>}
         </span>
       </div>
@@ -546,7 +551,7 @@ function ReviewCard({
   );
 }
 
-type ItemEdit = Partial<Pick<ClaimItem, 'excluded' | 'override'>> & { tier?: number; enchant?: number };
+type ItemEdit = Partial<Pick<ClaimItem, 'excluded' | 'override' | 'awakened'>> & { tier?: number; enchant?: number };
 
 function ItemRow({
   item,
@@ -638,6 +643,15 @@ function ItemRow({
               }}
               onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
             />
+          )}
+          {(item.awakened || item.awakenedOff) && (
+            <button
+              className={clsx('btn btn-sm border text-[11px]', item.awakenedOff ? 'border-sky-500/60 bg-sky-500/15 text-sky-200' : 'border-white/[0.12] text-slate-400')}
+              onClick={() => onEdit({ awakened: Boolean(item.awakenedOff) })}
+              title={item.awakenedOff ? tr('点一下恢复觉醒武器统一价') : tr('不走觉醒统一价，按这件武器的等级（再按规则上限）估市场价')}
+            >
+              {item.awakenedOff ? tr('按普通武器') : tr('觉醒统一价')}
+            </button>
           )}
           <button
             className={clsx('btn btn-sm border text-[11px]', item.excluded ? 'border-rose-500/60 bg-rose-500/15 text-rose-200' : 'border-white/[0.12] text-slate-400')}

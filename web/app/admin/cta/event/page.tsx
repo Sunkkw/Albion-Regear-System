@@ -458,6 +458,42 @@ function InfoModal({ board, onClose, onSaved }: { board: AdminBoard; onClose: ()
   );
 }
 
+/** 补装套数：6.3 的人前几套按 7.3（resetday）、7.3 的人前几套按 7.3。改完相关申请自动换规则 */
+function RegearSetsModal({ board, onClose, onSaved }: { board: AdminBoard; onClose: () => void; onSaved: () => void }) {
+  const toast = useToast();
+  const [resetSets63, setResetSets63] = useState(String(board.event.resetSets63 ?? 0));
+  const [sets73Limit, setSets73Limit] = useState(board.event.sets73Limit === null || board.event.sets73Limit === undefined ? '' : String(board.event.sets73Limit));
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await put(`/admin/cta/events/${board.event.id}`, { resetSets63: resetSets63 === '' ? 0 : Number(resetSets63), sets73Limit: sets73Limit === '' ? null : Number(sets73Limit) });
+      toast.ok(tr('已保存，相关补装申请已按新套数重新估价'));
+      onSaved();
+      onClose();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal open onClose={onClose} title={tr('补装套数')} footer={<button className="btn-primary" disabled={busy} onClick={save}>{busy && <Spinner />} {tr('保存')}</button>}>
+      <div className="grid gap-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={tr('6.3 Regear 的人前几套按 7.3 补')} hint={tr('resetday 填 1；平时 0')}>
+            <input className="input" inputMode="numeric" value={resetSets63} onChange={e => setResetSets63(e.target.value.replace(/[^\d]/g, '').slice(0, 2))} />
+          </Field>
+          <Field label={tr('7.3 Regear 的人前几套按 7.3 补')} hint={tr('超出的按 6.3 补；空着 = 不限')}>
+            <input className="input" inputMode="numeric" placeholder={tr('不限')} value={sets73Limit} onChange={e => setSets73Limit(e.target.value.replace(/[^\d]/g, '').slice(0, 2))} />
+          </Field>
+        </div>
+        <p className="text-xs text-slate-500">{tr('按死亡所在战报绑定的这一场算第几套（按死亡时间排，被驳回的不算）。改这里或绑定 / 解绑战报后，待审核和已批准未打包的申请会自动换成对应的规则重新估价。')}</p>
+      </div>
+    </Modal>
+  );
+}
+
 /** people = 带 ID 保存时在表上选好的人；不传就是普通存模板（不含报名的人） */
 function SaveTemplateModal({ board, people, onClose, onSaved }: { board: AdminBoard; people?: Array<{ memberId: string; name: string }>; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
@@ -611,6 +647,7 @@ function EventInner() {
   const [personMenu, setPersonMenu] = useState<CtaPerson | null>(null);
   const [adding, setAdding] = useState<{ slot: CtaSlotView | null } | null>(null);
   const [editingInfo, setEditingInfo] = useState(false);
+  const [editingRegearSets, setEditingRegearSets] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState<'plain' | 'ids' | null>(null);
   /** 带 ID 保存：在表上选人的模式，存的是选中的 memberId */
   const [picking, setPicking] = useState<Set<string> | null>(null);
@@ -804,6 +841,17 @@ function EventInner() {
               onClick={() => run(() => put(`/admin/cta/events/${ev.id}`, { countsForRate: !ev.countsForRate }), ev.countsForRate ? tr('已改为不计入出勤率') : tr('已计入出勤率'))}
             >
               {ev.countsForRate ? tr('计入出勤率') : tr('不计入出勤率')}
+            </button>
+            {/* 补装套数：战报通常打完才绑，所以结束后也能改 */}
+            <button
+              type="button"
+              className={clsx('chip', (ev.resetSets63 ?? 0) > 0 || ev.sets73Limit != null ? 'bg-amber-500/15 text-amber-200' : 'border border-white/10 text-slate-400 hover:text-slate-200')}
+              title={tr('补装：按这一场第几套换规则')}
+              onClick={() => setEditingRegearSets(true)}
+            >
+              {(ev.resetSets63 ?? 0) > 0 || ev.sets73Limit != null
+                ? [(ev.resetSets63 ?? 0) > 0 ? tr('6.3 前 {0} 套按 7.3', ev.resetSets63) : null, ev.sets73Limit != null ? tr('7.3 限 {0} 套', ev.sets73Limit) : null].filter(Boolean).join(' · ')
+                : tr('补装套数')}
             </button>
             <span>{tr('开打 {0}', utc(ev.startTime))}</span>
             {ev.closeAt && <span>{tr('截止 {0}', utc(ev.closeAt))}</span>}
@@ -1111,6 +1159,8 @@ function EventInner() {
       )}
 
       {editingInfo && <InfoModal board={board} onClose={() => setEditingInfo(false)} onSaved={() => void reload()} />}
+
+      {editingRegearSets && <RegearSetsModal board={board} onClose={() => setEditingRegearSets(false)} onSaved={() => void reload()} />}
 
       {channelsFor && (
         <ChannelsProvider path="/admin/cta/channels">
