@@ -37,6 +37,7 @@ export async function mergeMembers(fromId: string, intoId: string): Promise<Memb
     await tx.mealPack.updateMany({ where: { assigneeId: fromId }, data: { assigneeId: intoId } });
     await tx.mealTicket.updateMany({ where: { assigneeId: fromId }, data: { assigneeId: intoId } });
     await tx.lootDue.updateMany(move);
+    await tx.lootMessage.updateMany({ where: { authorId: fromId }, data: { authorId: intoId } });
     await tx.auctionBid.updateMany(move);
     await tx.auction.updateMany({ where: { sellerId: fromId }, data: { sellerId: intoId } });
     await tx.auction.updateMany({ where: { winnerId: fromId }, data: { winnerId: intoId } });

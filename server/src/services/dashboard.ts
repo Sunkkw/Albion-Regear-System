@@ -132,7 +132,8 @@ export async function adminDashboard(member: Member, options: { countsOnly?: boo
           prisma.claim.count({ where: { status: 'pending', createdAt: { lt: stale } } }),
           prisma.claim.count({ where: { status: 'approved', mode: 'items', cutoffId: null } }),
           prisma.cutoff.count({ where: { status: 'open', assigneeId: null } }),
-        ]).then(([pending, stalePending, readyToCut, untakenCutoffs]) => ({ pending, stale: stalePending, readyToCut, untakenCutoffs }))
+          prisma.lootDue.count({ where: { staffUnread: true } }),
+        ]).then(([pending, stalePending, readyToCut, untakenCutoffs, lootUnread]) => ({ pending, stale: stalePending, readyToCut, untakenCutoffs, lootUnread }))
       : null,
     // 饭票审批只有大管理：待审批 = 他能看到的（指定给别的管理、1 小时内的不算）
     admin

@@ -4,7 +4,7 @@ import prisma from '../db';
 import { badRequest, int, notFound, parseRange, route, str, strArray } from '../http';
 import { actorOf, requireAdminPath } from '../auth/session';
 import { sendCsv } from '../lib/csv';
-import { saveUpload, upload } from '../lib/uploads';
+import { saveUpload, upload, uploadMany } from '../lib/uploads';
 import { getSettings, updateSettings, SLOT_OPTIONS, ROLE_TAGS, tagRoleConfigured, ourGuilds } from '../services/settings';
 import { createRuleSet, deleteRuleSet, getRuleSets, updateRuleSet } from '../services/regearRules';
 import { adminResetPassword } from '../services/accounts';
@@ -112,6 +112,7 @@ import { battleCandidates, bindBattle, eventCheck, unbindBattle } from '../servi
 import { langOf } from '../lib/lang';
 import { baseOf, listPriceBases, priceBaseDetail, refreshBase, setGroupPrice, setGrouped, setItemPrice } from '../services/prices';
 import { closeLootDay, deductLoot, deleteChestPaste, deleteLootUpload, listLootDays, lootDayRows, lootDayView, lootSettingsView, markLootDoneByStaff, notifyLootDue, pasteChestLog, setLootAlias, setLootDeathOffset, setLootDayRules, waiveLoot } from '../services/loot';
+import { LOOT_MESSAGE_IMAGES_MAX, postStaffLootMessage, staffLootThread } from '../services/lootMessages';
 
 const router = Router();
 router.use(requireAdminPath);
@@ -986,6 +987,22 @@ router.post('/loot/days/:date/done', route(req => markLootDoneByStaff(actorOf(re
 router.post('/loot/days/:date/death-offset', route(req => setLootDeathOffset(actorOf(req), req.params.date, req.body ?? {})));
 router.post('/loot/days/:date/notify', route(req => notifyLootDue(actorOf(req), req.params.date, req.body?.players)));
 router.post('/loot/days/:date/deduct', route(req => deductLoot(actorOf(req), req.params.date, req.body?.entries)));
+router.get('/loot/dues/:id/messages', route(req => staffLootThread(req.params.id)));
+router.post(
+  '/loot/dues/:id/messages',
+  uploadMany.array('images', LOOT_MESSAGE_IMAGES_MAX),
+  route(async req => {
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    const saved: Array<{ name: string; abs: string }> = [];
+    try {
+      for (const file of files) saved.push(await saveUpload(file, 'loot'));
+      return await postStaffLootMessage(req.member!, req.params.id, req.body?.text, saved.map(s => s.name));
+    } catch (error) {
+      for (const s of saved) await fs.promises.unlink(s.abs).catch(() => undefined);
+      throw error;
+    }
+  })
+);
 router.put('/loot/alias', route(req => setLootAlias(actorOf(req), req.body?.name, req.body?.itemId)));
 router.get('/loot/settings', route(() => lootSettingsView()));
 router.put(

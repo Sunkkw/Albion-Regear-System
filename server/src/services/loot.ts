@@ -6,6 +6,7 @@ import { audit, type Actor } from './audit';
 import { getSettings, ourGuilds, bsTag, type Settings } from './settings';
 import { inBackground, notifyMember } from './notify';
 import { lootExemptSet } from './lootExempt';
+import { LOOT_MEMBER_SHOWN, messagesByDue } from './lootMessages';
 import { uploadUrl } from '../lib/uploads';
 import { itemLabels } from './claims';
 import { resolveItemNames, scheduleItemNameFetch } from '../lib/itemNameService';
@@ -410,7 +411,7 @@ export async function listLootDays() {
   const days = await prisma.lootDay.findMany({
     orderBy: { date: 'desc' },
     take: 90,
-    include: { _count: { select: { uploads: true, pastes: true } }, dues: { select: { missingCount: true, missingValue: true, waivedAll: true } } },
+    include: { _count: { select: { uploads: true, pastes: true } }, dues: { select: { missingCount: true, missingValue: true, waivedAll: true, staffUnread: true } } },
   });
   return days.map(d => {
     const open = d.dues.filter(x => x.missingCount > 0 && !x.waivedAll);
@@ -422,6 +423,7 @@ export async function listLootDays() {
       missingPlayers: open.length,
       missingValue: open.reduce((s, x) => s + x.missingValue, 0),
       notifiedAt: d.notifiedAt,
+      unreadMessages: d.dues.filter(x => x.staffUnread).length,
     };
   });
 }
@@ -462,6 +464,9 @@ export async function lootDayView(date: string) {
   result.misattributed.forEach(m => itemIds.add(m.itemId));
   const uploadById = new Map(uploads.map(u => [u.id, u]));
   const coinRate = settings.loot.coinRate;
+  const messageCounts = new Map(
+    dues.length ? (await prisma.lootMessage.groupBy({ by: ['dueId'], where: { dueId: { in: dues.map(d => d.id) } }, _count: { _all: true } })).map(r => [r.dueId, r._count._all]) : []
+  );
 
   return {
     day: { date: day.date, status: day.status, closedAt: day.closedAt, notifiedAt: day.notifiedAt, customRules: Boolean(day.rulesJson) },
@@ -485,6 +490,9 @@ export async function lootDayView(date: string) {
         disputedAt: due?.disputedAt ?? null,
         proof: due?.memberId ? proofOf.get(due.memberId) ?? null : null,
         doneAll: due?.doneAll ?? false,
+        dueId: due?.id ?? null,
+        messageCount: due ? messageCounts.get(due.id) ?? 0 : 0,
+        staffUnread: due?.staffUnread ?? false,
         notifyCount: due?.notifyCount ?? 0,
         lastNotifiedAt: due?.lastNotifiedAt ?? null,
         deducted: done,
@@ -717,7 +725,7 @@ export async function deductLoot(actor: Actor, date: string, entries: unknown) {
 export async function myLoot(member: Member) {
   const dues = await prisma.lootDue.findMany({
     // 管理查完 loot 点「催交」推送过（或已经扣过币）才给成员看；之前的对账结果不展示
-    where: { memberId: member.id, ...LOOT_MEMBER_VISIBLE },
+    where: { memberId: member.id, ...LOOT_MEMBER_SHOWN },
     include: { day: true },
     orderBy: { day: { date: 'desc' } },
     take: 20,
@@ -725,6 +733,7 @@ export async function myLoot(member: Member) {
   const exempt = lootExemptSet();
   const visible = dues.filter(d => !exempt.has(d.player));
   const deducted = await deductedByDue(visible.map(d => d.id));
+  const threads = await messagesByDue(visible.map(d => d.id));
   const out = [];
   const itemIds = new Set<string>();
   for (const due of visible) {
@@ -748,6 +757,8 @@ export async function myLoot(member: Member) {
       memberDoneAt: due.memberDoneAt,
       disputeNote: due.disputeNote,
       disputeImages: imagesOf(due.disputeImages).map(uploadUrl),
+      messages: threads.get(due.id) ?? [],
+      unread: due.memberUnread,
     });
   }
   return { dues: out, proofs: await myProofs(member), labels: await itemLabels(itemIds) };

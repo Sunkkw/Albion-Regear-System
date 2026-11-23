@@ -64,7 +64,7 @@ export const useOpenMenu = () => useContext(MenuContext);
 
 /** /admin/dashboard?counts=1 里角标用到的部分 */
 interface AdminCounts {
-  regear: { pending: number; readyToCut: number } | null;
+  regear: { pending: number; readyToCut: number; lootUnread?: number } | null;
   meal: { pending: number; mine: number } | null;
   mealDeliver: { members: number } | null;
   attendance: { pending: number; groups?: number } | null;
@@ -106,8 +106,9 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
   const pathname = usePathname();
   const { data: me, error } = useApi<MeResponse>('/me');
   const [open, setOpen] = useState(false);
-  const [counts, setCounts] = useState<{ pending: number; ready: number; attendance: number; attendanceGroups: number; meal: number; mealDeliver: number; feedback: number }>({
+  const [counts, setCounts] = useState<{ pending: number; ready: number; attendance: number; attendanceGroups: number; meal: number; mealDeliver: number; feedback: number; loot: number }>({
     pending: 0,
+    loot: 0,
     ready: 0,
     attendance: 0,
     attendanceGroups: 0,
@@ -167,6 +168,8 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
             // 待发放：几个人有批了还没发的饭票
             mealDeliver: d.mealDeliver?.members ?? 0,
             feedback: d.feedback ?? 0,
+            // 查 loot：有成员新留言、还没有管理看过的记录
+            loot: d.regear?.lootUnread ?? 0,
           })
         )
         .catch(() => undefined);
@@ -218,7 +221,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
     { href: '/attendance', label: tr('我的出勤'), icon: CalendarCheck },
     { href: '/cta', label: tr('CTA 报名'), icon: Users },
     { href: '/meal-tickets', label: tr('饭票申请'), icon: Utensils },
-    { href: '/loot', label: tr('我的 loot'), icon: PackageSearch },
+    { href: '/loot', label: tr('我的 loot'), icon: PackageSearch, badge: pathname === '/loot' ? 0 : me.loot?.unreadMessages ?? 0 },
     ...(me.loot?.canUpload ? [{ href: '/loot-upload', label: tr('上传 loot 日志'), icon: FileUp }] : []),
     ...(me.settings.auctionsEnabled || me.member.isAdmin ? [{ href: '/auctions', label: tr('拍卖'), icon: Gavel }] : []),
     ...(me.attendanceCharacterIds.length
@@ -251,7 +254,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
         { href: '/admin/death-points', label: tr('死亡补装BA币'), icon: BarChart3 },
         { href: '/admin/members', label: tr('成员 · 箱子 · 标签'), icon: Boxes },
         { href: '/admin/lockers', label: tr('箱子管理'), icon: Warehouse },
-        { href: '/admin/loot', label: tr('查 loot'), icon: PackageSearch },
+        { href: '/admin/loot', label: tr('查 loot'), icon: PackageSearch, badge: counts.loot },
       ],
     },
     {

@@ -1167,11 +1167,30 @@ model LootDue {
   notifyCount    Int       @default(0)
   lastNotifiedAt DateTime?
   deductTarget   Int       @default(0) // 要扣的 BA币（可以手动改）；已扣 = 流水里 lootDueId 的合计
+  staffUnread    Boolean   @default(false) // 留言：成员发了、还没有管理打开看
+  memberUnread   Boolean   @default(false) // 留言：管理发了、成员还没看
+  lastMessageAt  DateTime?
   updatedAt      DateTime  @updatedAt
   day            LootDay   @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  messages       LootMessage[]
 
   @@unique([dayId, player])
   @@index([memberId])
+}
+
+// 查 loot 留言：管理和要交 loot 的人在这一条（这个人 + 这一天）上来回说（不是即时聊天）
+model LootMessage {
+  id         String   @id @default(cuid())
+  dueId      String
+  authorId   String
+  authorName String // 发的时候的名字（游戏角色名优先）
+  staff      Boolean // true = 管理发的
+  text       String
+  images     String? // JSON：uploads 相对路径（最多 4 张）
+  createdAt  DateTime @default(now())
+  due        LootDue  @relation(fields: [dueId], references: [id], onDelete: Cascade)
+
+  @@index([dueId, createdAt])
 }
 
 // 箱子日志物品名 → item_id（不含附魔）：管理员手动指定的

@@ -111,6 +111,7 @@ const ACTIONS: Record<string, string> = {
   'loot.chest.delete': tr('删除箱子日志'),
   'loot.alias': tr('指定物品名'),
   'loot.notify': tr('催交 loot'),
+  'loot.message': tr('查 loot 留言'),
   'loot.deduct': tr('查 loot 扣币'),
   'loot.close': tr('截止查 loot'),
   'loot.reopen': tr('重新开放查 loot'),

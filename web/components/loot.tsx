@@ -1,7 +1,13 @@
 'use client';
 
-import { tr } from '@/lib/i18n';
+import { getLang, tr } from '@/lib/i18n';
 import clsx from 'clsx';
+import { ImagePlus, MessageSquare, Send, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { compressImage } from '@/lib/image';
+import { utc } from '@/lib/format';
+import { Lightbox } from '@/components/attendance';
+import { useToast } from '@/components/ui';
 
 /** 查 loot：前后端共用的类型 + 规则编辑器（后端见 server/src/lib/lootLogs.ts） */
 
@@ -112,6 +118,159 @@ export function LootRulesEditor({ value, onChange }: { value: LootRules; onChang
           <textarea className="input min-h-[64px] font-mono text-xs" defaultValue={value.exclude.join(' ')} onBlur={e => set({ exclude: idList(e.target.value) })} placeholder="T4_CAPE" />
         </label>
       </div>
+    </div>
+  );
+}
+
+/* ------------------------------ 留言（管理 ↔ 要交 loot 的人） ------------------------------ */
+
+export interface LootMessage {
+  id: string;
+  authorName: string;
+  staff: boolean;
+  text: string;
+  images: string[];
+  createdAt: string;
+}
+
+export const LOOT_MESSAGE_IMAGES_MAX = 4;
+
+/** 发留言（带截图）：multipart，返回新留言 */
+export async function sendLootMessage(url: string, text: string, files: File[]): Promise<LootMessage> {
+  const form = new FormData();
+  form.set('text', text);
+  for (const file of files) form.append('images', await compressImage(file));
+  const response = await fetch(url, { method: 'POST', body: form, credentials: 'include', headers: { 'X-Lang': getLang() } });
+  const data = (await response.json().catch(() => ({}))) as { error?: string; message?: LootMessage };
+  if (!response.ok || !data.message) throw new Error(data.error ?? tr('发送失败'));
+  return data.message;
+}
+
+/**
+ * 留言列表 + 输入框。staffView = 管理那边看（管理的留言靠右）；成员那边看自己的靠右。
+ * 截图可以选文件，也可以在输入框里 Ctrl+V 粘贴。
+ */
+export function LootThread({ messages, staffView, onSend, hint }: { messages: LootMessage[]; staffView: boolean; onSend: (text: string, files: File[]) => Promise<void>; hint?: string }) {
+  const toast = useToast();
+  const [text, setText] = useState('');
+  const [files, setFiles] = useState<Array<{ file: File; url: string }>>([]);
+  const [busy, setBusy] = useState(false);
+  const [viewing, setViewing] = useState<string | null>(null);
+  useEffect(() => () => files.forEach(f => URL.revokeObjectURL(f.url)), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const add = (list: File[]) => {
+    const images = list.filter(f => f.type.startsWith('image/'));
+    if (images.length < list.length) toast.error(tr('只能上传图片'));
+    if (images.some(f => f.size > 25 * 1024 * 1024)) return toast.error(tr('图片最大 25MB'));
+    setFiles(prev => {
+      const room = LOOT_MESSAGE_IMAGES_MAX - prev.length;
+      if (images.length > room) toast.error(tr('截图最多 {0} 张', LOOT_MESSAGE_IMAGES_MAX));
+      return [...prev, ...images.slice(0, Math.max(room, 0)).map(file => ({ file, url: URL.createObjectURL(file) }))];
+    });
+  };
+  const send = async () => {
+    setBusy(true);
+    try {
+      await onSend(text.trim(), files.map(f => f.file));
+      files.forEach(f => URL.revokeObjectURL(f.url));
+      setFiles([]);
+      setText('');
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-lg border border-white/[0.08] bg-white/[0.02] p-3">
+      <div className="mb-2 flex items-center gap-1.5 text-sm font-medium text-slate-100">
+        <MessageSquare className="h-4 w-4" />
+        {tr('留言')}
+        {hint && <span className="ml-1 text-xs font-normal text-slate-500">{hint}</span>}
+      </div>
+      {messages.length > 0 && (
+        <div className="mb-3 max-h-80 space-y-2 overflow-y-auto pr-1">
+          {messages.map(m => {
+            const mine = m.staff === staffView;
+            return (
+              <div key={m.id} className={clsx('flex', mine ? 'justify-end' : 'justify-start')}>
+                <div className={clsx('max-w-[85%] rounded-lg px-3 py-2 text-sm', mine ? 'bg-boar-500/15 text-slate-100' : 'bg-white/[0.06] text-slate-200')}>
+                  <div className="mb-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                    <span className="font-medium text-slate-300">{m.authorName}</span>
+                    {m.staff && <span className="chip bg-boar-500/15 px-1 py-0 text-[10px] text-boar-300">{tr('管理')}</span>}
+                    <span>{utc(m.createdAt)}</span>
+                  </div>
+                  {m.text && <div className="whitespace-pre-wrap break-words">{m.text}</div>}
+                  {m.images.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {m.images.map(url => (
+                        <button key={url} type="button" onClick={() => setViewing(url)}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={url} alt={tr('截图')} loading="lazy" className="h-14 w-20 rounded border border-white/[0.12] object-cover hover:border-boar-500" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <textarea
+        className="input min-h-[64px]"
+        value={text}
+        maxLength={1000}
+        onChange={e => setText(e.target.value)}
+        onPaste={e => {
+          const pasted = [...e.clipboardData.items].filter(i => i.type.startsWith('image/')).map(i => i.getAsFile()).filter((f): f is File => Boolean(f));
+          if (!pasted.length) return;
+          e.preventDefault();
+          e.stopPropagation(); // 别让页面别处的粘贴截图也收到
+          add(pasted.map(f => new File([f], `paste-${Date.now()}.png`, { type: f.type })));
+        }}
+        placeholder={staffView ? tr('写给这个人：比如 哪几件还没看到 / 请补截图') : tr('写给查 loot 的管理：比如 那几件给了谁 / 什么时候交的')}
+      />
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {files.map((f, i) => (
+          <div key={f.url} className="relative">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={f.url} alt={tr('截图预览')} className="h-12 w-16 rounded object-cover" />
+            <button
+              className="absolute right-0.5 top-0.5 rounded bg-black/70 p-0.5 text-slate-200 hover:text-rose-300"
+              onClick={() => {
+                URL.revokeObjectURL(f.url);
+                setFiles(prev => prev.filter((_, j) => j !== i));
+              }}
+              aria-label={tr('移除')}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        ))}
+        {files.length < LOOT_MESSAGE_IMAGES_MAX && (
+          <label className="btn-ghost btn-sm cursor-pointer">
+            <ImagePlus className="h-4 w-4" />
+            {tr('截图')}
+            <input
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={e => {
+                add([...(e.target.files ?? [])]);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        )}
+        <button className="btn-primary btn-sm ml-auto" disabled={busy || (!text.trim() && files.length === 0)} onClick={() => void send()}>
+          <Send className="h-4 w-4" />
+          {tr('发送')}
+        </button>
+      </div>
+      <Lightbox src={viewing} onClose={() => setViewing(null)} />
     </div>
   );
 }

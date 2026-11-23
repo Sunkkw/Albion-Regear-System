@@ -9,7 +9,7 @@ import { compressImage } from '@/lib/image';
 import { Lightbox } from '@/components/attendance';
 import { silver, utc } from '@/lib/format';
 import { ItemLine } from '@/components/items';
-import { LootStatus, type LootDueStatus } from '@/components/loot';
+import { LootStatus, LootThread, sendLootMessage, type LootDueStatus, type LootMessage } from '@/components/loot';
 import { ErrorBox, Loading, Modal, PageHeader, useToast } from '@/components/ui';
 
 interface MyDue {
@@ -28,6 +28,9 @@ interface MyDue {
   memberDoneAt: string | null;
   disputeNote: string | null;
   disputeImages: string[];
+  messages: LootMessage[];
+  /** 管理的新留言还没看 */
+  unread: boolean;
 }
 
 interface MyProof {
@@ -100,7 +103,13 @@ async function sendForm(url: string, form: FormData) {
 /** 成员：主动交截图 + 催交过的没交的 loot */
 export default function MyLootPage() {
   const toast = useToast();
-  const { data, error, loading, reload } = useApi<{ dues: MyDue[]; proofs: MyProof[]; labels: Record<string, string> }>('/loot/mine');
+  const { data, error, loading, reload, setData } = useApi<{ dues: MyDue[]; proofs: MyProof[]; labels: Record<string, string> }>('/loot/mine');
+  // 打开页面就算看过管理的新留言
+  useEffect(() => {
+    for (const d of data?.dues ?? []) if (d.unread) void post(`/loot/mine/${d.id}/read`).catch(() => undefined);
+  }, [data]);
+  const appendMessage = (dueId: string, message: LootMessage) =>
+    setData(prev => (prev ? { ...prev, dues: prev.dues.map(d => (d.id === dueId ? { ...d, unread: false, messages: [...d.messages, message] } : d)) } : prev));
   const [disputing, setDisputing] = useState<MyDue | null>(null);
   const [note, setNote] = useState('');
   const [shots, setShots] = useState<Shot[]>([]);
@@ -215,7 +224,7 @@ export default function MyLootPage() {
     <>
       <PageHeader
         title={tr('我的 loot')}
-        subtitle={tr('loot 交易给了 looter、或者有别的情况，可以先在这里交截图，管理查 loot 时会在你那一条里看到。管理查完点了催交之后，你还没交到公会箱子的 loot 也会显示在这里。')}
+        subtitle={tr('loot 交易给了 looter、或者有别的情况，可以先在这里交截图，管理查 loot 时会在你那一条里看到。管理查完点了催交之后，你还没交到公会箱子的 loot 也会显示在这里；每一条下面都可以和查 loot 的管理留言。')}
       />
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}
@@ -225,6 +234,7 @@ export default function MyLootPage() {
           <div key={d.id} className="card p-4">
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <span className="font-mono text-base text-slate-100">{d.date}</span>
+              {d.unread && <span className="chip bg-rose-500/15 text-rose-300">{tr('管理新留言')}</span>}
               <span className="text-sm text-slate-400">{d.player}</span>
               <LootStatus status={d.status} />
               {d.closed && <span className="chip bg-ink-700 text-slate-400">{tr('已截止')}</span>}
@@ -266,6 +276,14 @@ export default function MyLootPage() {
                 {d.memberDoneAt && <span className="text-xs text-slate-500">{tr('{0} 点过「我已交」', utc(d.memberDoneAt))}</span>}
               </div>
             )}
+            <div className="mt-3">
+              <LootThread
+                messages={d.messages}
+                staffView={false}
+                hint={tr('查 loot 的管理会在网站上看到')}
+                onSend={async (text, files) => appendMessage(d.id, await sendLootMessage(`/api/loot/mine/${d.id}/messages`, text, files))}
+              />
+            </div>
           </div>
         ))}
       </div>

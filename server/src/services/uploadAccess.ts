@@ -22,7 +22,9 @@ export async function canViewUpload(member: Viewer, rel: string): Promise<boolea
     // 查 loot 申诉截图
     (await prisma.lootDue.findFirst({ where: { memberId: member.id, disputeImages: { contains: json } }, select: { id: true } })) ??
     // 查 loot 主动交的截图
-    (await prisma.lootProof.findFirst({ where: { memberId: member.id, images: { contains: json } }, select: { id: true } }));
+    (await prisma.lootProof.findFirst({ where: { memberId: member.id, images: { contains: json } }, select: { id: true } })) ??
+    // 查 loot 留言里的截图（自己那条记录上的，管理发的也能看）
+    (await prisma.lootMessage.findFirst({ where: { images: { contains: json }, due: { memberId: member.id } }, select: { id: true } }));
   if (owns) return true;
   // 组队出勤（球 / 风）：球 / 风截图、队伍截图所有成员都能看（找自己的队）；队友的截图同组的人能看
   if (await prisma.attendanceGroup.findFirst({ where: { OR: [{ evidencePath: rel }, { teamEvidencePath: rel }] }, select: { id: true } })) return true;

@@ -673,6 +673,8 @@ const ERRORS: ErrorTable = {
   '不能改自己的权限，请找其他管理员': 'You cannot change your own permissions — please ask another admin',
   '这个人现在不是成员（没有成员身份组），给了权限也用不了': "This person isn't a member right now (no member role), so the permission wouldn't work",
   '权限类型不对': 'Invalid permission type',
+  '请写留言内容或附上截图': 'Write a message or attach a screenshot',
+  '这个角色还没有绑定成员，对方看不到留言': "This character isn't linked to a member yet, so they can't see the message",
 };
 
 interface Pattern {

@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, del, post, put, useApi } from '@/lib/api';
 import { silver, silverShort, utc } from '@/lib/format';
 import { ItemIcon } from '@/components/items';
-import { LootRulesEditor, LootStatus, REASON_LABELS, type ExcludeReason, type LootDueStatus, type LootRules } from '@/components/loot';
+import { LootRulesEditor, LootStatus, LootThread, REASON_LABELS, sendLootMessage, type ExcludeReason, type LootDueStatus, type LootMessage, type LootRules } from '@/components/loot';
 import { Confirm, Empty, ErrorBox, Loading, Modal, PageHeader, Spinner, Stat, useToast } from '@/components/ui';
 import { Lightbox } from '@/components/attendance';
 import { Select } from '@/components/select';
@@ -20,6 +20,8 @@ interface DayRow {
   missingPlayers: number;
   missingValue: number;
   notifiedAt: string | null;
+  /** 有成员新留言、还没看的人数 */
+  unreadMessages?: number;
 }
 
 interface ItemLine {
@@ -64,6 +66,9 @@ interface Player {
   disputeImages: string[];
   proof: LootProof | null;
   doneAll: boolean;
+  dueId: string | null;
+  messageCount: number;
+  staffUnread: boolean;
   notifyCount: number;
   lastNotifiedAt: string | null;
   deducted: number;
@@ -185,7 +190,7 @@ export default function AdminLootPage() {
   };
 
   // 已交 = 交齐（含手动标的）/ 豁免 / 扣完币
-  const isOpen = (p: Player) => p.status === 'missing' || Boolean(p.disputeNote);
+  const isOpen = (p: Player) => p.status === 'missing' || Boolean(p.disputeNote) || p.staffUnread;
   const guilds = useMemo(() => [...new Set((view?.players ?? []).map(p => p.guild).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [view]);
   const scoped = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -223,6 +228,7 @@ export default function AdminLootPage() {
               <span className="font-mono">{d.date.slice(5)}</span>
               {d.status === 'closed' && <Lock className="h-3 w-3" />}
               {d.missingPlayers > 0 && <span className="text-[#e07a6e]">{d.missingPlayers}</span>}
+              {(d.unreadMessages ?? 0) > 0 && <span className="h-2 w-2 rounded-full bg-rose-400" title={tr('{0} 人有新留言', d.unreadMessages ?? 0)} />}
             </button>
           ))}
         </div>
@@ -353,6 +359,11 @@ export default function AdminLootPage() {
                         <div className="flex items-center gap-2">
                           <span className="truncate text-sm font-medium text-slate-100">{p.name}</span>
                           {p.isLooter && <span className="chip bg-boar-500/15 text-boar-300">Looter</span>}
+                          {p.staffUnread ? (
+                            <span className="chip bg-rose-500/15 text-rose-300">{tr('新留言')}</span>
+                          ) : (
+                            p.messageCount > 0 && <span className="chip bg-ink-700 text-slate-300">{tr('留言 {0}', p.messageCount)}</span>
+                          )}
                           {p.doneAll && <span className="chip bg-emerald-500/15 text-emerald-300">{tr('手动已交')}</span>}
                           {p.disputeNote && <span className="chip bg-[#d6a85a]/15 text-[#d6a85a]">{tr('申诉')}</span>}
                           {p.proof && <span className="chip bg-sky-500/15 text-sky-300">{tr('截图')}</span>}
@@ -393,6 +404,10 @@ export default function AdminLootPage() {
                     onDoneAll={on => act(() => post(`/admin/loot/days/${view.day.date}/done`, { player: current.name, on }), on ? tr('已标记为已交') : tr('已取消'))}
                     onNotify={() => act(() => post(`/admin/loot/days/${view.day.date}/notify`, { players: [current.name] }), tr('已发送'))}
                     onDeathOffset={off => act(() => post(`/admin/loot/days/${view.day.date}/death-offset`, { player: current.name, off }))}
+                    onThread={(count, read) => {
+                      setView(prev => (prev ? { ...prev, players: prev.players.map(p => (p.key === current.key ? { ...p, messageCount: count, staffUnread: read ? false : p.staffUnread } : p)) } : prev));
+                      if (read && current.staffUnread) void days.reload();
+                    }}
                   />
                 )}
               </div>
@@ -443,6 +458,37 @@ export default function AdminLootPage() {
   );
 }
 
+/** 管理和这个人的留言：打开就算看过（全体管理共用已读） */
+function StaffThread({ dueId, canSend, onThread }: { dueId: string; canSend: boolean; onThread: (messageCount: number, read: boolean) => void }) {
+  const [messages, setMessages] = useState<LootMessage[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api<{ messages: LootMessage[] }>(`/admin/loot/dues/${dueId}/messages`)
+      .then(r => {
+        setMessages(r.messages);
+        onThread(r.messages.length, true);
+      })
+      .catch(e => setError(e instanceof Error ? e.message : String(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dueId]);
+  if (error) return <ErrorBox error={error} />;
+  if (!messages) return <Spinner />;
+  if (!canSend && messages.length === 0) return <div className="text-xs text-slate-500">{tr('这个角色还没绑定网站账号，不能留言')}</div>;
+  return (
+    <LootThread
+      messages={messages}
+      staffView
+      hint={tr('发了会用机器人私信提醒对方')}
+      onSend={async (text, files) => {
+        const message = await sendLootMessage(`/api/admin/loot/dues/${dueId}/messages`, text, files);
+        const next = [...messages, message];
+        setMessages(next);
+        onThread(next.length, false);
+      }}
+    />
+  );
+}
+
 function PlayerDetail({
   player,
   label,
@@ -455,6 +501,7 @@ function PlayerDetail({
   onDoneAll,
   onNotify,
   onDeathOffset,
+  onThread,
 }: {
   player: Player;
   label: (id: string) => string;
@@ -467,6 +514,7 @@ function PlayerDetail({
   onDoneAll: (on: boolean) => void;
   onNotify: () => void;
   onDeathOffset: (off: boolean) => void;
+  onThread: (messageCount: number, read: boolean) => void;
 }) {
   const [showExcluded, setShowExcluded] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
@@ -544,6 +592,7 @@ function PlayerDetail({
           <ProofThumbs images={player.proof.images} onView={setViewing} />
         </div>
       )}
+      {player.dueId && <StaffThread key={player.dueId} dueId={player.dueId} canSend={Boolean(player.memberId)} onThread={onThread} />}
       <Lightbox src={viewing} onClose={() => setViewing(null)} />
       {player.overWithdrawn > 0 && <div className="text-xs text-[#e07a6e]">{tr('取出了 {0} 件自己没存过的东西', player.overWithdrawn)}</div>}
 
