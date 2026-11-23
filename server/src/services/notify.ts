@@ -27,8 +27,12 @@ export interface Notice {
 
 type Platform = 'discord' | 'kook';
 
-/** 测试用：拿到最后一批发送结果 */
+/** 测试 / 排查用：最近的发送结果（只留最后 200 条，线上一直跑不会越积越多） */
 export const notifyLog: Array<{ memberId: string; platform: Platform | null; text: string; error?: string }> = [];
+const logNotify = (entry: (typeof notifyLog)[number]) => {
+  notifyLog.push(entry);
+  if (notifyLog.length > 200) notifyLog.splice(0, notifyLog.length - 200);
+};
 
 let queue: Promise<void> = Promise.resolve();
 
@@ -57,7 +61,7 @@ async function send(memberId: string, notice: Notice) {
     try {
       if (platform === 'discord') await discordDm(member.discordId!, text);
       else await kookSendDirectMessage(member.kookId!, text);
-      notifyLog.push({ memberId, platform, text });
+      logNotify({ memberId, platform, text });
       // 发成功也记一行（第一行就是消息类型），查「为什么没收到」时能看到发去了哪边
       console.log(`[notify] 私信 ${member.displayName} → ${platform}${errors.length ? `（先试的失败：${errors.join('；')}）` : ''}: ${text.split('\n')[0]}`);
       return;
@@ -66,7 +70,7 @@ async function send(memberId: string, notice: Notice) {
     }
   }
   const error = errors.join('；') || '没有绑定 DC / KOOK';
-  notifyLog.push({ memberId, platform: null, text, error });
+  logNotify({ memberId, platform: null, text, error });
   console.warn(`[notify] 私信 ${member.displayName} 失败:`, error);
 }
 

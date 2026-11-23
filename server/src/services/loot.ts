@@ -659,7 +659,8 @@ export async function deductLoot(actor: Actor, date: string, entries: unknown) {
   const playerOf = new Map(result.players.map(p => [p.key, p]));
   const dueOf = new Map(dues.map(d => [d.player, d]));
   const out: Array<{ player: string; taken: number; owed: number }> = [];
-  for (const raw of entries as Array<Record<string, unknown>>) {
+  // 先全部校验，再逐个扣：不然第 N 个人报错时前面的人已经扣了
+  const jobs = (entries as Array<Record<string, unknown>>).map(raw => {
     const key = lower(String(raw?.player ?? ''));
     const p = playerOf.get(key);
     const due = dueOf.get(key);
@@ -668,6 +669,9 @@ export async function deductLoot(actor: Actor, date: string, entries: unknown) {
     if (due.waivedAll || p.missingCount === 0) throw badRequest(`${p.name} 没有未交的 loot`);
     const target = Number(raw?.amount);
     if (!Number.isInteger(target) || target < 0 || target > 2_000_000_000) throw badRequest(`${p.name} 的扣币数量不对`);
+    return { p, due, target };
+  });
+  for (const { p, due, target } of jobs) {
     const suggested = Math.round(p.missingValue * settings.loot.coinRate);
     const taken = await walletSerial(async () => {
       const already = (await deductedByDue([due.id])).get(due.id) ?? 0;

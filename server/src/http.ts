@@ -53,11 +53,18 @@ export function str(value: unknown, name: string, options: { max?: number; optio
   }
   if (typeof value !== 'string') throw badRequest(`${name} 格式不对`);
   const trimmed = value.trim();
+  // 只有空格也算没填
+  if (!trimmed) {
+    if (options.optional) return '';
+    throw badRequest(`缺少 ${name}`);
+  }
   if (options.max && trimmed.length > options.max) throw badRequest(`${name} 太长（最多 ${options.max} 字）`);
   return trimmed;
 }
 
 export function int(value: unknown, name: string, options: { min?: number; max?: number } = {}): number {
+  // 没填不能当成 0
+  if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) throw badRequest(`缺少 ${name}`);
   const parsed = typeof value === 'number' ? value : Number(String(value ?? '').replace(/[,\s]/g, ''));
   if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) throw badRequest(`${name} 必须是整数`);
   if (options.min !== undefined && parsed < options.min) throw badRequest(`${name} 不能小于 ${options.min}`);

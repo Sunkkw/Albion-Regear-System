@@ -163,9 +163,11 @@ export async function undoTake(actor: Actor, id: string, admin = false) {
 }
 
 /** 逐人标记已发货（或撤销）。全部发完 → Cut-off 自动完成 */
-export async function markDelivered(actor: Actor, id: string, memberId: string, delivered: boolean) {
+export async function markDelivered(actor: Actor, id: string, memberId: string, delivered: boolean, admin = false) {
   const cutoff = await loadOpen(id);
   if (!cutoff.assigneeId) throw badRequest('请先领取任务');
+  // 别人领的只有领取人（或管理员）能标
+  if (!admin && cutoff.assigneeId !== actor.id) throw badRequest(`这个 Cut-off 由 ${cutoff.assigneeName} 负责`);
   const now = new Date();
   const result = await prisma.claim.updateMany({
     where: { cutoffId: id, memberId, status: delivered ? 'packed' : 'delivered' },

@@ -8,7 +8,7 @@ import { saveUpload, upload } from '../lib/uploads';
 import { getSettings, updateSettings, SLOT_OPTIONS, ROLE_TAGS, tagRoleConfigured, ourGuilds } from '../services/settings';
 import { createRuleSet, deleteRuleSet, getRuleSets, updateRuleSet } from '../services/regearRules';
 import { adminResetPassword } from '../services/accounts';
-import { gameName, MEMBER_WITH_CHARACTERS, memberSummary, setTag, unbindCharacter } from '../services/members';
+import { gameName, MEMBER_WITH_CHARACTERS, memberSummary, setPermissionGrant, setTag, unbindCharacter } from '../services/members';
 import { clearLockerSet, importLockers, lockerOverview, saveLockerLayout, setLocker, suggestLocker } from '../services/lockers';
 import { listGuildEvents } from '../services/guildEvents';
 import { approveClaims, claimIdsInGuild, claimWhere, editClaimItems, itemLabels, parseItems, reapplyRulesToOpenClaims, rejectClaims, repriceOpenClaims, returnClaimsToPending, serializeClaims } from '../services/claims';
@@ -208,7 +208,7 @@ router.post('/cutoffs/:id/untake', route(async req => (await undoTake(actorOf(re
 router.post('/cutoffs/:id/cancel', route(async req => (await cancelCutoff(actorOf(req), req.params.id), { ok: true })));
 router.post(
   '/cutoffs/:id/deliver',
-  route(req => markDelivered(actorOf(req), req.params.id, str(req.body?.memberId, 'memberId'), req.body?.delivered !== false))
+  route(req => markDelivered(actorOf(req), req.params.id, str(req.body?.memberId, 'memberId'), req.body?.delivered !== false, Boolean(req.member?.isAdmin)))
 );
 router.get(
   '/cutoffs/:id/export',
@@ -269,6 +269,11 @@ router.post('/lockers/import', route(req => importLockers(actorOf(req), str(req.
 router.put('/members/:id/tags/:tag', route(async req => (await setTag(actorOf(req), req.params.id, req.params.tag, true), { ok: true })));
 router.delete('/members/:id/tags/:tag', route(async req => (await setTag(actorOf(req), req.params.id, req.params.tag, false), { ok: true })));
 // 不在 Regear 分组里 → 只有管理员能用
+router.put('/member-grants/:id', route(req => {
+  const permission = req.body?.permission;
+  if (permission !== 'regear' && permission !== 'attendance') throw badRequest('权限类型不对');
+  return setPermissionGrant(actorOf(req), req.params.id, permission, Boolean(req.body?.on));
+}));
 router.post('/member-password/:id/reset', route(req => adminResetPassword(actorOf(req), req.params.id)));
 router.delete('/characters/:id', route(async req => (await unbindCharacter(actorOf(req), '', req.params.id, true), { ok: true })));
 
@@ -298,7 +303,7 @@ router.get(
   route(async (req, res) => {
     const rows = await prisma.pointsLedger.findMany({ where: ledgerWhere(await ledgerFilters(req.query as Record<string, unknown>)), include: { member: true }, orderBy: { createdAt: 'desc' }, take: 50_000 });
     const actors = new Map((await prisma.member.findMany({ where: { id: { in: [...new Set(rows.map(r => r.createdBy).filter((id): id is string => Boolean(id)))] } } })).map(m => [m.id, m.displayName]));
-    const kinds: Record<string, string> = { claim: '补装入账', manual: '手动调整', redeem: '兑现', reversal: '冲正', auction: '拍卖' };
+    const kinds: Record<string, string> = { claim: '补装入账', manual: '手动调整', redeem: '兑现', reversal: '冲正', auction: '拍卖', loot: '查 loot 扣币', giveaway: '抽奖' };
     sendCsv(
       res,
       'points-ledger.csv',
@@ -631,7 +636,7 @@ router.post(
   '/meal-deliver/given',
   route(async req => {
     requireDeliver(req.member);
-    // given = 实发数量（必填：int() 把空当 0，不能让漏传变成「一件没发」）
+    // given = 实发数量（必填：不能让漏传变成「一件没发」）
     if (req.body?.given === undefined || req.body.given === '') throw badRequest('请填写实发数量');
     const given = int(req.body.given, '数量', { min: 0, max: 9999 });
     await setMealItemGiven(actorOf(req), str(req.body?.ticketId, 'ticketId'), int(req.body?.index, 'index', { min: 0, max: 100 }), given);
@@ -641,7 +646,7 @@ router.post(
 router.post('/meal-deliver/deliver', route(async req => (requireDeliver(req.member), deliverMeal(actorOf(req), str(req.body?.memberId, 'memberId'), req.body?.ticketIds, req.body?.amount))));
 // 未领取退回：已发放的饭票退钱、改成「已退回」
 router.post('/meal-tickets/:id/return', route(async req => (requireDeliver(req.member), returnMealTicket(actorOf(req), req.params.id))));
-router.post('/meal-deliver/undeliver', route(async req => (requireDeliver(req.member), await undeliverMeal(actorOf(req), str(req.body?.ticketId, 'ticketId')), { ok: true })));
+router.post('/meal-deliver/undeliver', route(async req => (requireDeliver(req.member), await undeliverMeal(actorOf(req), str(req.body?.ticketId, 'ticketId'), { canVoidOnSite: Boolean(req.member?.isAdmin || req.member?.canRegear) }), { ok: true })));
 router.post(
   '/meal-deliver/skip',
   route(async req => (requireDeliver(req.member), await skipMealRecipient(actorOf(req), str(req.body?.memberId, 'memberId'), req.body?.ticketIds, str(req.body?.reason, '原因', { max: 300 })), { ok: true }))
@@ -725,7 +730,7 @@ router.get(
   )
 );
 router.get('/stats/members/:playerId', route(req => memberDetail(req.params.playerId, parseRange(req.query as Record<string, unknown>))));
-// 手动标「在会」：官方接口迟迟没更新公会时用（解锁补装 / 出勤申请，所以要 Regear 权限，路径在 characters 下）
+// 手动标「在会」：官方接口迟迟没更新公会时用（解锁补装 / 出勤申请）。Regear 和出勤统计都能标（见 session.ts PATH_OVERRIDES）
 router.post(
   '/characters/:id/manual-guild',
   route(req => setManualGuild(actorOf(req), req.params.id, req.body?.guildId ? str(req.body.guildId, 'guildId', { max: 64 }) : null))

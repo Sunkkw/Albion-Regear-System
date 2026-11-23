@@ -666,6 +666,13 @@ const ERRORS: ErrorTable = {
   "管理取出名单": "Officer withdrawal list",
   "上传分组名字不对": "Invalid uploader group name",
   "折算比例必须在 0-100 之间": "The rate must be between 0 and 100",
+  '这条是管理员记的分，不能撤回，有问题请找出勤管理': 'This score was recorded by an admin and cannot be withdrawn; contact an attendance officer',
+  '撤销现场兑换需要 Regear 权限': 'Voiding an on-site exchange requires Regear permission',
+  '这个中奖已经撤回过了，不能再单独冲正': 'This win has already been revoked; it cannot be reversed separately',
+  '这笔中奖发币已经在流水里冲正过了，不用再撤回': 'This prize credit was already reversed in the ledger; no need to revoke it',
+  '不能改自己的权限，请找其他管理员': 'You cannot change your own permissions — please ask another admin',
+  '这个人现在不是成员（没有成员身份组），给了权限也用不了': "This person isn't a member right now (no member role), so the permission wouldn't work",
+  '权限类型不对': 'Invalid permission type',
 };
 
 interface Pattern {

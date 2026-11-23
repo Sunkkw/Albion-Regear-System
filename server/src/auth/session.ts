@@ -151,6 +151,14 @@ export async function checkAccess(
     reason = !anyServerConfigured(s) ? '管理员还没有配置服务器' : '不在我们的服务器里';
   }
 
+  // 管理员手动给的权限（KOOK 识别不到身份组时用）：只要还是成员就一直有，不随身份组同步消失
+  const ids = [member.discordId ? { discordId: member.discordId } : null, member.kookId ? { kookId: member.kookId } : null].filter((w): w is NonNullable<typeof w> => Boolean(w));
+  if (isMember && ids.length) {
+    const grants = await prisma.member.findMany({ where: { OR: ids }, select: { grantRegear: true, grantAttendance: true } });
+    if (grants.some(g => g.grantRegear)) canRegear = true;
+    if (grants.some(g => g.grantAttendance)) canAttendance = true;
+  }
+
   return { isMember, isAdmin, canRegear: canRegear || isAdmin, canAttendance: canAttendance || isAdmin, canMealDispatch: canMealDispatch || isAdmin, canMealPack: canMealPack || isAdmin, uncertain, reason, roleTags: [...roleTags], ...(await checkBsGroups(s, accounts, known)) };
 }
 
@@ -221,7 +229,7 @@ export function hasPermission(member: Pick<Member, 'isAdmin' | 'canRegear' | 'ca
  *   管理看板：任意一种管理权限都能进（接口按权限只给能看的项）
  *   其余（价格库、系统设置、后台任务、配装模板、虹吸、抽奖、Ticket、消息互通、审计）只有管理员
  */
-const REGEAR_SEGMENTS = new Set(['meal-onsite', 'meal-tickets', 'meal-tickets-pending', 'meal-stats', 'claims', 'cutoffs', 'cutoff-ready', 'points', 'death-points', 'points-ledger', 'points-export', 'points-ledger-export', 'members', 'lockers', 'characters', 'loot']);
+const REGEAR_SEGMENTS = new Set(['claims-reprice', 'meal-onsite', 'meal-tickets', 'meal-tickets-pending', 'meal-stats', 'claims', 'cutoffs', 'cutoff-ready', 'points', 'death-points', 'points-ledger', 'points-export', 'points-ledger-export', 'members', 'lockers', 'characters', 'loot']);
 const ATTENDANCE_SEGMENTS = new Set(['attendance', 'attendance-claims', 'attendance-claims-by-kind', 'attendance-claims-export', 'attendance-groups', 'battles', 'stats', 'cta']);
 /** 有其中任意一种权限就能进 */
 const SHARED_SEGMENTS: Record<string, Permission[]> = { 'meal-deliver': ['regear', 'mealDispatch', 'mealPack'], dashboard: ['admin', 'regear', 'attendance', 'mealDispatch', 'mealPack'] };
@@ -230,7 +238,20 @@ export function permissionForAdminPath(path: string): Permission {
   return permissionsForAdminPath(path)[0];
 }
 
-export function permissionsForAdminPath(path: string): Permission[] {
+/**
+ * 个别接口跨页面用（按「方法 路径」匹配，优先于上面按第一段分）：
+ *   发饭票时分箱子（待发放页）、出勤官在成员统计页手动标在会、出勤官在 CTA 编辑器里新建配装模板
+ */
+const PATH_OVERRIDES: Array<{ method: string; pattern: RegExp; permissions: Permission[] }> = [
+  { method: 'GET', pattern: /^\/lockers\/next$/, permissions: ['regear', 'mealDispatch', 'mealPack'] },
+  { method: 'PUT', pattern: /^\/members\/[^/]+\/locker$/, permissions: ['regear', 'mealDispatch', 'mealPack'] },
+  { method: 'POST', pattern: /^\/characters\/[^/]+\/manual-guild$/, permissions: ['regear', 'attendance'] },
+  { method: 'POST', pattern: /^\/builds$/, permissions: ['admin', 'attendance'] },
+];
+
+export function permissionsForAdminPath(path: string, method = 'GET'): Permission[] {
+  const override = PATH_OVERRIDES.find(o => o.method === method.toUpperCase() && o.pattern.test(path));
+  if (override) return override.permissions;
   const segment = path.split('/')[1] ?? '';
   if (SHARED_SEGMENTS[segment]) return SHARED_SEGMENTS[segment];
   if (REGEAR_SEGMENTS.has(segment)) return ['regear'];
@@ -243,7 +264,7 @@ const PERMISSION_LABEL: Record<Permission, string> = { admin: '管理员', regea
 /** 管理后台：先要有任意一种管理权限，再按路径看具体权限 */
 export function requireAdminPath(req: Request, _res: Response, next: NextFunction): void {
   if (!req.member) return next(new HttpError(401, '请先登录'));
-  const permissions = permissionsForAdminPath(req.path);
+  const permissions = permissionsForAdminPath(req.path, req.method);
   if (!permissions.some(p => hasPermission(req.member!, p))) return next(forbidden(`需要${PERMISSION_LABEL[permissions[0]]}权限`));
   next();
 }

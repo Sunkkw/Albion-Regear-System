@@ -54,6 +54,8 @@ model Member {
   canAttendance   Boolean   @default(false) // 出勤统计权限：出勤批准、出勤、出勤分数、成员统计
   canMealDispatch Boolean   @default(false) // 饭票分发权限：把备好货的批次分成打包单、指派给 Regear officer
   canMealPack     Boolean   @default(false) // 饭票打包权限：只能进「饭票打包单」（领包、逐人发放）
+  grantRegear     Boolean   @default(false) // 管理员手动给的 Regear 权限（KOOK 身份组识别不到时用）；同步身份组时一直保留，要管理员关掉
+  grantAttendance Boolean   @default(false) // 管理员手动给的出勤统计权限，同上
   mealAssignable  Boolean   @default(false) // 饭票：成员能不能把申请指定给这个管理（管理自己在「饭票审批」里打开，默认关）
   mealHouse       String? // 已停用（以前 officer 放饭票的房子，现在饭票放成员自己的箱子）；保留旧数据
   isMember        Boolean   @default(true) // 是否还在 DC/KOOK 服务器、有成员身份组

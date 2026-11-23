@@ -33,4 +33,5 @@ COPY --from=web /app/web/out /app/web/out
 VOLUME ["/data"]
 EXPOSE 4000
 # 启动时同步表结构（SQLite，单实例）
-CMD ["sh", "-c", "npx prisma db push --skip-generate && node dist/index.js"]
+# exec：node 接管 PID 1，docker stop 的 SIGTERM 直接到 node（优雅退出，先断开机器人）
+CMD ["sh", "-c", "npx prisma db push --skip-generate && exec node dist/index.js"]

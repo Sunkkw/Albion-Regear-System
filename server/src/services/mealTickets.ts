@@ -11,7 +11,7 @@ import { assignMissingLockers, getLockerLayout, lockerSortKey } from './lockers'
 import { inBackground, noticeMealAssigned, noticeMealDelivered, noticeMealOnSite, noticeMealOnSiteVoided, noticeMealRejected, noticeMealReturned } from './notify';
 import { getSettings, ourGuilds } from './settings';
 import { gameName, MEMBER_WITH_CHARACTERS } from './members';
-import { guildIdsByMember } from './points';
+import { guildIdsByMember, unreversedDelta } from './points';
 import { walletSerial } from '../lib/serial';
 import { checkMealPaused, checkMealPerRequest, isCustomItem, isCustomOnMenu, mealItemLabels, mealManualPrices, mealMenuRestriction, returnMealStock, takeMealStock } from './mealMenu';
 
@@ -679,11 +679,14 @@ export async function deliverMeal(actor: Actor, memberId: string, rawTicketIds: 
 }
 
 /** 撤销发放：同一次发放的饭票一起冲正扣款，回到「待发放」 */
-export async function undeliverMeal(actor: Actor, ticketId: string) {
+export async function undeliverMeal(actor: Actor, ticketId: string, options: { canVoidOnSite: boolean }) {
   const first = await prisma.mealTicket.findUnique({ where: { id: ticketId } });
   if (!first || first.status !== 'delivered' || !first.deliveredAt) throw badRequest('这张饭票还没发放');
-  // 现场兑换没有「待发放」这一步：撤销 = 整单作废
-  if (first.onSite) return voidOnSiteExchange(actor, ticketId);
+  // 现场兑换没有「待发放」这一步：撤销 = 整单作废，和现场兑换页一样要 Regear 权限
+  if (first.onSite) {
+    if (!options.canVoidOnSite) throw forbidden('撤销现场兑换需要 Regear 权限');
+    return voidOnSiteExchange(actor, ticketId);
+  }
   assertNotSelfCredit(actor, first.memberId); // 撤销发放 = 退钱
   const memberId = first.memberId;
   const ids = await walletSerial(() => prisma.$transaction(async tx => {
@@ -691,14 +694,16 @@ export async function undeliverMeal(actor: Actor, ticketId: string) {
     if (tickets.length === 0) throw badRequest('这张饭票还没发放');
     for (const ledgerId of new Set(tickets.map(t => t.ledgerId).filter((v): v is string => Boolean(v)))) {
       const entry = await tx.pointsLedger.findUnique({ where: { id: ledgerId } });
-      if (!entry || (await tx.pointsLedger.findFirst({ where: { reversalOf: ledgerId } }))) continue;
-      // 同一次发放里有的饭票已经「未领取退回」退过钱了：只退还剩下这几张的份额
+      if (!entry) continue;
+      // 同一次发放里有的饭票已经「未领取退回」退过钱了：只退还剩下这几张的份额。
+      // 部分退款也挂在原流水上（reversalOf），之后在流水里冲正只能冲还没退的部分
+      const left = await unreversedDelta(tx, entry);
       const share = tickets.filter(t => t.ledgerId === ledgerId).reduce((sum, t) => sum + (t.amount ?? 0), 0);
       const whole = await tx.mealTicket.count({ where: { ledgerId, status: 'returned' } }) === 0;
-      const refund = whole ? -entry.delta : share;
+      const refund = whole ? left : Math.min(share, left);
       if (refund <= 0) continue;
       await tx.pointsLedger.create({
-        data: { memberId, delta: refund, kind: 'reversal', reversalOf: whole ? entry.id : null, mealTicketId: entry.mealTicketId, note: '撤销饭票发放', createdBy: actor.id },
+        data: { memberId, delta: refund, kind: 'reversal', reversalOf: entry.id, mealTicketId: entry.mealTicketId, note: '撤销饭票发放', createdBy: actor.id },
       });
     }
     await tx.mealTicket.updateMany({
@@ -729,15 +734,16 @@ export async function returnMealTicket(actor: Actor, ticketId: string) {
       if (!count) throw badRequest('这张饭票刚被别人处理过，请刷新');
       let refunded = 0;
       const entry = ticket.ledgerId ? await tx.pointsLedger.findUnique({ where: { id: ticket.ledgerId } }) : null;
-      // 整条流水已经被冲正过（撤销发放）就不再退
-      if (entry && !(await tx.pointsLedger.findFirst({ where: { reversalOf: entry.id } }))) {
+      // 只退这条流水还没冲正的部分（整条在流水里冲正过就不再退）
+      if (entry) {
+        const left = await unreversedDelta(tx, entry);
         const siblings = await tx.mealTicket.count({ where: { ledgerId: entry.id, id: { not: ticketId } } });
-        refunded = siblings === 0 ? -entry.delta : ticket.amount ?? 0;
+        refunded = siblings === 0 ? left : Math.min(ticket.amount ?? 0, left);
         if (refunded > 0) {
           await tx.pointsLedger.create({
-            data: { memberId: ticket.memberId, delta: refunded, kind: 'reversal', reversalOf: siblings === 0 ? entry.id : null, mealTicketId: ticket.id, note: '饭票未领取退回', createdBy: actor.id },
+            data: { memberId: ticket.memberId, delta: refunded, kind: 'reversal', reversalOf: entry.id, mealTicketId: ticket.id, note: '饭票未领取退回', createdBy: actor.id },
           });
-        }
+        } else refunded = 0;
       }
       // 东西回到公会手里：放回库存（发了多少退多少）
       await returnMealStock(tx, parseMealItems(ticket.itemsJson).map(i => ({ ...i, count: givenCount(i) })));
@@ -772,6 +778,32 @@ export async function skipMealRecipient(actor: Actor, memberId: string, rawTicke
  * 去掉批次 / 打包单以后（2026-11）：每次启动把旧流程里还没发的饭票收回「待发放」，没结束的打包单 / 批次结掉。
  * 已经发放的记录不动。没有旧数据时什么都不做。
  */
+/**
+ * 旧数据：以前部分退款（未领取退回其中一张 / 撤销其中几张）没挂 reversalOf，
+ * 在流水里还能把原来那条整条再冲一次。启动时补上（只处理还没挂的，重复跑没事）。
+ */
+export async function linkLegacyMealRefunds() {
+  const rows = await prisma.pointsLedger.findMany({ where: { kind: 'reversal', reversalOf: null, mealTicketId: { not: null }, note: { in: ['饭票未领取退回', '撤销饭票发放'] } } });
+  let linked = 0;
+  for (const row of rows) {
+    let ledgerId: string | null = null;
+    if (row.note === '饭票未领取退回') {
+      ledgerId = (await prisma.mealTicket.findUnique({ where: { id: row.mealTicketId! }, select: { ledgerId: true } }))?.ledgerId ?? null;
+    } else {
+      const entry = await prisma.pointsLedger.findFirst({
+        where: { memberId: row.memberId, mealTicketId: row.mealTicketId, kind: { not: 'reversal' }, createdAt: { lte: row.createdAt } },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true },
+      });
+      ledgerId = entry?.id ?? null;
+    }
+    if (!ledgerId) continue;
+    await prisma.pointsLedger.update({ where: { id: row.id }, data: { reversalOf: ledgerId } });
+    linked += 1;
+  }
+  if (linked) console.log(`[meal] 旧的饭票部分退款挂回原流水：${linked} 条`);
+}
+
 export async function retireMealPacks() {
   const now = new Date();
   const [tickets] = await prisma.$transaction([
@@ -917,11 +949,12 @@ export async function voidOnSiteExchange(actor: Actor, ticketId: string) {
       let refunded = 0;
       if (ticket.ledgerId) {
         const entry = await tx.pointsLedger.findUnique({ where: { id: ticket.ledgerId } });
-        if (entry && !(await tx.pointsLedger.findFirst({ where: { reversalOf: entry.id } }))) {
+        const left = entry ? await unreversedDelta(tx, entry) : 0;
+        if (entry && left > 0) {
           await tx.pointsLedger.create({
-            data: { memberId: ticket.memberId, delta: -entry.delta, kind: 'reversal', reversalOf: entry.id, mealTicketId: ticket.id, note: '撤销饭票现场兑换', createdBy: actor.id },
+            data: { memberId: ticket.memberId, delta: left, kind: 'reversal', reversalOf: entry.id, mealTicketId: ticket.id, note: '撤销饭票现场兑换', createdBy: actor.id },
           });
-          refunded = -entry.delta;
+          refunded = left;
         }
       }
       await returnMealStock(tx, parseMealItems(ticket.itemsJson));

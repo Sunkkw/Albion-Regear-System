@@ -10,7 +10,7 @@ import { reapplyRulesToOpenClaims } from './services/claims';
 import { getRuleSets } from './services/regearRules';
 import { lockDueEvents } from './services/cta';
 import { settleDueAuctions } from './services/auctions';
-import { retireMealPacks } from './services/mealTickets';
+import { retireMealPacks, linkLegacyMealRefunds } from './services/mealTickets';
 
 fs.mkdirSync(config.uploadsDir, { recursive: true });
 fs.mkdirSync(config.iconCacheDir, { recursive: true });
@@ -34,6 +34,7 @@ void initDb()
     void sweepUploadTmp(0);
     void seedFeedbackCategories().catch(error => console.warn('[feedback] 默认分类失败:', (error as Error).message));
     void retireMealPacks().catch(error => console.warn('[meal] 收回旧打包单失败:', (error as Error).message));
+    void linkLegacyMealRefunds().catch(error => console.warn('[meal] 旧饭票退款挂回原流水失败:', (error as Error).message));
     // 待审核申请的规则快照跟上当前规则（规则页加副手列之前提交的申请副手还跟着主手）
     void (async () => {
       for (const set of await getRuleSets()) await reapplyRulesToOpenClaims({ id: 'system', name: '系统' }, set);

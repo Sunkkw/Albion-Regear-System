@@ -18,9 +18,10 @@ import { getSettings, updateSettings } from './settings';
  *   菜单有东西 + 关掉「只能选菜单里的」→ 菜单只是快捷选择，还能搜整个目录。
  * 上限（stock）：每样东西可以设「还剩几个能申请」，默认没上限。
  *   成员提交申请就扣；扣到 0 后面的人就申请不了，直到管理员手动补货（改数字）。
- *   成员撤回会退回；驳回 / 批准时删减不退（缺货驳回的不该再放出来），要放出来就手动补货。
+ *   成员撤回、批准时改少、批准后改少、未领取退回、撤销现场兑换都会退回（发了多少退多少）；
+ *   驳回不退（缺货驳回的不该再放出来），要放出来就手动补货。
  * 自定义物品：物品目录里没有的东西，管理员自己写名字、传图片、填价格。
- *   itemId = CUSTOM_xxx，和游戏物品一样走审批 / 批次 / 打包单（名字、图标、价格在这里查）。
+ *   itemId = CUSTOM_xxx，和游戏物品一样走审批 / 发放（名字、图标、价格在这里查）。
  *   删掉只是藏起来（旧饭票还要显示名字和图片）。
  * 手动价格（price）：任何菜单物品都可以填，填了就不用价格库。
  * 单次上限（maxPerRequest）：一张饭票里这样东西最多要几个，默认不限。成员页不显示，提交超了才报错；管理员批准时改数量不受它限制。
@@ -246,7 +247,7 @@ export async function takeMealStock(tx: Prisma.TransactionClient, items: Array<{
   }
 }
 
-/** 撤回申请时退回上限（菜单里删掉了 / 改成没上限的就不管） */
+/** 东西回到公会手里时退回上限（菜单里删掉了 / 改成没上限的就不管） */
 export async function returnMealStock(tx: Prisma.TransactionClient, items: Array<{ itemId: string; count: number }>) {
   for (const item of items) {
     await tx.mealMenuItem.updateMany({ where: { itemId: item.itemId, stock: { not: null } }, data: { stock: { increment: item.count } } });

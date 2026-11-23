@@ -10,6 +10,9 @@ import { Empty, ErrorBox, Loading, PageHeader, Stat } from '@/components/ui';
 
 interface Ledger {
   balance: number;
+  /** 全部流水的合计（entries 只有最近 500 条） */
+  totalIn?: number;
+  totalRedeemed?: number;
   entries: Array<{ id: string; delta: number; kind: string; note: string | null; createdAt: string; createdByName: string | null; evidenceUrl: string | null }>;
 }
 
@@ -27,8 +30,8 @@ export default function MyPointsPage() {
         <>
           <div className="mb-5 grid gap-3 sm:grid-cols-3">
             <Stat label={tr('当前余额')} value={<span className="text-boar-400">{silver(data.balance)}</span>} />
-            <Stat label={tr('累计入账')} value={silver(data.entries.filter(e => e.delta > 0).reduce((s, e) => s + e.delta, 0))} />
-            <Stat label={tr('累计兑现')} value={silver(-data.entries.filter(e => e.kind === 'redeem').reduce((s, e) => s + e.delta, 0))} />
+            <Stat label={tr('累计入账')} value={silver(data.totalIn ?? data.entries.filter(e => e.delta > 0).reduce((s, e) => s + e.delta, 0))} />
+            <Stat label={tr('累计兑现')} value={silver(data.totalRedeemed ?? -data.entries.filter(e => e.kind === 'redeem').reduce((s, e) => s + e.delta, 0))} />
           </div>
           {data.entries.length === 0 ? (
             <Empty icon={<Coins className="h-10 w-10" />} title={tr('还没有BA币流水')} />

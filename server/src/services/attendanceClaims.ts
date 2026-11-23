@@ -251,6 +251,8 @@ export async function withdrawAttendanceClaim(member: Member, id: string) {
   const claim = await prisma.attendanceClaim.findUnique({ where: { id } });
   if (!claim || claim.memberId !== member.id) throw notFound('没有这条申请');
   if (claim.status !== 'pending') throw badRequest('只能撤回待批准的申请');
+  // 管理员写的记录（CTA 发分 / 缺勤扣分、组队整组批准、手动加减分）被退回待批准后，成员也不能自己删
+  if (claim.ctaEventId || claim.groupId || claim.kind === MANUAL_SCORE_KIND || claim.score < 0) throw badRequest('这条是管理员记的分，不能撤回，有问题请找出勤管理');
   // 带状态条件删：管理员同时批准了就不删
   const { count } = await prisma.attendanceClaim.deleteMany({ where: { id, memberId: member.id, status: 'pending' } });
   if (!count) throw badRequest('只能撤回待批准的申请');

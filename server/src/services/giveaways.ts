@@ -400,6 +400,8 @@ export async function revokeGiveawayWinner(actor: Actor, giveawayId: string, win
     if (!winner.creditId || !winner.entry.memberId) throw badRequest('这个中奖者没有发过 BA币');
     const credit = await prisma.pointsLedger.findUnique({ where: { id: winner.creditId } });
     if (!credit) throw badRequest('这个中奖者没有发过 BA币');
+    // 发的币已经在流水里冲正过了：再撤回就扣了两次
+    if (await prisma.pointsLedger.findFirst({ where: { reversalOf: credit.id } })) throw badRequest('这笔中奖发币已经在流水里冲正过了，不用再撤回');
     const debit = credit.delta * multiplier;
     const name = entryName(winner.entry);
     return prisma.$transaction(async tx => {

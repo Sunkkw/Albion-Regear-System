@@ -509,20 +509,26 @@ export async function listAuctions(viewer: Member, now = new Date()) {
   const enabled = await auctionsEnabled();
   await settleDueAuctions(now);
   const since = new Date(now.getTime() - 60 * 86400_000);
-  const rows = (await prisma.auction.findMany({
-    where: {
-      OR: [
-        { status: 'active' },
-        { endedAt: { gte: since } },
-        { sellerId: viewer.id },
-        { winnerId: viewer.id },
-        { bids: { some: { memberId: viewer.id } } },
-      ],
-    },
-    include: INCLUDE,
-    orderBy: { endTime: 'asc' },
-    take: 300,
-  })) as FullAuction[];
+  // 进行中的全部给；结束的（最近 60 天 + 自己卖的 / 买到的 / 出过价的）取最近 300 场。
+  // 不能一起按 endTime 升序截 300：场次多了以后最新的（含进行中）会被截掉
+  const [active, ended] = (await Promise.all([
+    prisma.auction.findMany({ where: { status: 'active' }, include: INCLUDE }),
+    prisma.auction.findMany({
+      where: {
+        status: { not: 'active' },
+        OR: [
+          { endedAt: { gte: since } },
+          { sellerId: viewer.id },
+          { winnerId: viewer.id },
+          { bids: { some: { memberId: viewer.id } } },
+        ],
+      },
+      include: INCLUDE,
+      orderBy: { endTime: 'desc' },
+      take: 300,
+    }),
+  ])) as [FullAuction[], FullAuction[]];
+  const rows = [...active, ...ended].sort((a, b) => a.endTime.getTime() - b.endTime.getTime());
   const auctions = rows.map(a => view(a, viewer, now, enabled));
   const labels = await mealItemLabels(auctions.flatMap(a => a.items.map(i => i.itemId)));
   return { balance: await balanceOf(viewer.id), auctions, labels, antiSnipeMinutes: ANTI_SNIPE_MS / 60_000 };

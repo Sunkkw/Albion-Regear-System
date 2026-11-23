@@ -1147,18 +1147,21 @@ export async function returnClaimsToPending(actor: Actor, ids: string[], reason:
     }
   }
   // Cut-off 里没剩待发的：发过一些 → 完成；一件没发 → 取消
-  for (const cutoffId of touchedCutoffs) {
-    const cutoff = await prisma.cutoff.findUnique({ where: { id: cutoffId } });
-    if (!cutoff || cutoff.status !== 'open') continue;
-    if (await prisma.claim.count({ where: { cutoffId, status: 'packed' } })) continue;
-    const delivered = await prisma.claim.count({ where: { cutoffId, status: 'delivered' } });
-    await prisma.cutoff.update({ where: { id: cutoffId }, data: { status: delivered ? 'done' : 'cancelled', completedAt: new Date() } });
-  }
+  for (const cutoffId of touchedCutoffs) await finishCutoffIfEmpty(cutoffId);
   await audit(actor, 'claim.return_pending', null, { ids, reason: note, results });
   const returned = results.filter(r => r.ok).map(r => r.id);
   if (returned.length) await syncCtaRegearTiers(actor, (await prisma.claim.findMany({ where: { id: { in: returned } }, select: { memberId: true } })).map(c => c.memberId));
   inBackground(() => noticeClaimsReturned(unrejected));
   return results;
+}
+
+async function finishCutoffIfEmpty(cutoffId: string) {
+  const [packed, delivered] = await Promise.all([
+    prisma.claim.count({ where: { cutoffId, status: 'packed' } }),
+    prisma.claim.count({ where: { cutoffId, status: 'delivered' } }),
+  ]);
+  if (packed > 0) return;
+  await prisma.cutoff.updateMany({ where: { id: cutoffId, status: 'open' }, data: { status: delivered > 0 ? 'done' : 'cancelled', completedAt: new Date() } });
 }
 
 /** 驳回。完成之前任何阶段都可以；已打包的会从 Cut-off 里移出 */
@@ -1184,6 +1187,8 @@ export async function rejectClaims(actor: Actor, ids: string[], reason: string, 
       results.push({ id, ok: false, error: '申请状态刚被改过，请刷新再试' });
       continue;
     }
+    // 从 Cut-off 里移出后没剩待发的：Cut-off 跟着结束（有发过的算完成，一个没发算取消），不然一直卡在进行中
+    if (claim.cutoffId) await finishCutoffIfEmpty(claim.cutoffId);
     results.push({ id, ok: true });
   }
   await audit(actor, 'claim.reject', null, { ids, reason, noResubmit: Boolean(options.noResubmit) });

@@ -20,6 +20,10 @@ interface MemberRow {
   username: string | null;
   isAdmin: boolean;
   isMember: boolean;
+  canRegear: boolean;
+  canAttendance: boolean;
+  grantRegear: boolean;
+  grantAttendance: boolean;
   lockerLabel: string | null;
   tags: string[];
   characters: Array<{ id: string; name: string; inGuild: boolean; guildId: string | null }>;
@@ -61,6 +65,16 @@ export default function MembersPage() {
       if (on) await put(`/admin/members/${m.id}/tags/${tag}`);
       else await del(`/admin/members/${m.id}/tags/${tag}`);
       update(m.id, { tags: on ? [...m.tags, tag] : m.tags.filter(t => t !== tag) });
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+
+  const toggleGrant = async (m: MemberRow, permission: 'regear' | 'attendance') => {
+    const on = !(permission === 'regear' ? m.grantRegear : m.grantAttendance);
+    try {
+      update(m.id, await put<Pick<MemberRow, 'grantRegear' | 'grantAttendance' | 'canRegear' | 'canAttendance'>>(`/admin/member-grants/${m.id}`, { permission, on }));
+      toast.ok(on ? tr('已手动给权限') : tr('已收回手动权限'));
     } catch (e) {
       toast.error(e);
     }
@@ -126,6 +140,25 @@ export default function MembersPage() {
                     <div className="text-[11px] text-slate-500">
                       {m.characters.length > 0 && m.displayName} {m.discordName && `DC: ${m.discordName}`} {m.kookName && `KOOK: ${m.kookName}`} {m.username && tr('账号：{0}', m.username)}
                     </div>
+                    {me.member.isAdmin && !m.isAdmin && m.isMember && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {(['regear', 'attendance'] as const).map(permission => {
+                          const granted = permission === 'regear' ? m.grantRegear : m.grantAttendance;
+                          const can = permission === 'regear' ? m.canRegear : m.canAttendance;
+                          const label = permission === 'regear' ? 'Regear' : tr('出勤统计');
+                          return (
+                            <button
+                              key={permission}
+                              onClick={() => void toggleGrant(m, permission)}
+                              title={granted ? tr('手动给的权限，点击收回') : can ? tr('身份组已经给了这个权限；点击再手动给一份，身份组识别不到时也保留') : tr('KOOK 识别不到身份组时，点击手动给这个权限')}
+                              className={`chip text-[11px] ${granted ? 'bg-amber-500/15 text-amber-300' : can ? 'bg-emerald-500/10 text-emerald-300' : 'border border-dashed border-white/20 text-slate-500 hover:text-slate-300'}`}
+                            >
+                              {granted ? tr('{0}（手动）', label) : can ? tr('{0}（身份组）', label) : `+ ${label}`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     {me.member.isAdmin && m.username && (
                       <button className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-boar-400" onClick={() => setResetting(m)}>
                         <KeyRound className="h-3 w-3" />

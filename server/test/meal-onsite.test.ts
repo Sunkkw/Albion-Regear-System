@@ -74,7 +74,7 @@ test('饭票现场兑换：选人选东西 → 直接已发放并扣款（扣库
 
   // 发放页的「撤销发放」碰到现场兑换也是整单作废（不会退回待发放）
   const r2 = await meal.createOnSiteExchange(admin, { memberId: m.id, items: [{ itemId: 'T8_MEAL_STEW', count: 1 }], amount: 100, note: '' });
-  await meal.undeliverMeal(admin, r2.id);
+  await meal.undeliverMeal(admin, r2.id, { canVoidOnSite: true });
   assert.equal((await prisma.mealTicket.findUniqueOrThrow({ where: { id: r2.id } })).status, 'rejected');
   assert.equal(await balance(m.id), 1000);
 });

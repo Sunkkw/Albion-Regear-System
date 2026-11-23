@@ -41,7 +41,7 @@ export async function balances() {
     prisma.pointsLedger.groupBy({ by: ['memberId'], _sum: { delta: true }, _count: true }),
     prisma.pointsLedger.groupBy({ by: ['memberId'], where: { kind: 'claim' }, _sum: { delta: true } }),
     prisma.pointsLedger.groupBy({ by: ['memberId'], where: { kind: 'redeem' }, _sum: { delta: true } }),
-    prisma.pointsLedger.groupBy({ by: ['memberId'], where: { kind: { in: ['manual', 'reversal'] } }, _sum: { delta: true } }),
+    prisma.pointsLedger.groupBy({ by: ['memberId'], where: { kind: { notIn: ['claim', 'redeem'] } }, _sum: { delta: true } }),
     prisma.pointsLedger.groupBy({ by: ['memberId'], _max: { createdAt: true } }),
   ]);
   const [members, guildsBy] = await Promise.all([
@@ -77,9 +77,12 @@ export async function balances() {
 }
 
 export async function memberLedger(memberId: string, limit = 500) {
-  const [rows, sum] = await Promise.all([
+  const [rows, sum, credited, redeemed] = await Promise.all([
     prisma.pointsLedger.findMany({ where: { memberId }, orderBy: { createdAt: 'desc' }, take: limit }),
     prisma.pointsLedger.aggregate({ where: { memberId }, _sum: { delta: true } }),
+    // 累计入账 / 累计兑现按全部流水算（列表只给最近 limit 条）
+    prisma.pointsLedger.aggregate({ where: { memberId, delta: { gt: 0 } }, _sum: { delta: true } }),
+    prisma.pointsLedger.aggregate({ where: { memberId, kind: 'redeem' }, _sum: { delta: true } }),
   ]);
   const enriched = await enrich(rows);
   // 每条之后的余额（从最新往回推）
@@ -89,21 +92,41 @@ export async function memberLedger(memberId: string, limit = 500) {
     running -= row.delta;
     return { ...row, balanceAfter: after };
   });
-  return { balance: sum._sum.delta ?? 0, entries };
+  return { balance: sum._sum.delta ?? 0, totalIn: credited._sum.delta ?? 0, totalRedeemed: -(redeemed._sum.delta ?? 0), entries };
+}
+
+type LedgerTx = Pick<typeof prisma, 'pointsLedger'>;
+
+/**
+ * 这条流水还剩多少没冲正（返回冲正那条该写的 delta，0 = 已经冲完）。
+ * 冲正可以分几次：饭票一次发好几张，退回其中一张只退那张的份额，reversalOf 都指向原来那条。
+ */
+export async function unreversedDelta(tx: LedgerTx, entry: { id: string; delta: number }): Promise<number> {
+  const done = (await tx.pointsLedger.aggregate({ where: { reversalOf: entry.id }, _sum: { delta: true } }))._sum.delta ?? 0;
+  const left = -entry.delta - done;
+  // 符号和整笔冲正一致才算剩余（防御：多冲了也当已冲完）
+  return Math.sign(left) === -Math.sign(entry.delta) ? left : 0;
 }
 
 /** 给流水补上：操作人名字、关联申请（角色 / 估价）、是否已被冲正 */
-async function enrich<T extends { id: string; createdBy: string | null; claimId: string | null; evidencePath: string | null }>(rows: T[]) {
+async function enrich<T extends { id: string; delta: number; createdBy: string | null; claimId: string | null; evidencePath: string | null }>(rows: T[]) {
   const actorIds = [...new Set(rows.map(r => r.createdBy).filter((id): id is string => Boolean(id)))];
   const claimIds = [...new Set(rows.map(r => r.claimId).filter((id): id is string => Boolean(id)))];
   const [actors, claims, reversals] = await Promise.all([
     prisma.member.findMany({ where: { id: { in: actorIds } } }),
     prisma.claim.findMany({ where: { id: { in: claimIds } }, select: { id: true, characterName: true, source: true, approvedValue: true, estValue: true, eventTime: true, deathEventId: true } }),
-    prisma.pointsLedger.findMany({ where: { reversalOf: { in: rows.map(r => r.id) } }, select: { id: true, reversalOf: true } }),
+    prisma.pointsLedger.findMany({ where: { reversalOf: { in: rows.map(r => r.id) } }, select: { id: true, reversalOf: true, delta: true } }),
   ]);
   const actorOf = new Map(actors.map(m => [m.id, m.displayName]));
   const claimOf = new Map(claims.map(c => [c.id, c]));
-  const reversedBy = new Map(reversals.map(r => [r.reversalOf!, r.id]));
+  // 只算冲完的：饭票只退了其中一部分时还能把剩下的冲掉
+  const reversedSum = new Map<string, { id: string; sum: number }>();
+  for (const r of reversals) {
+    const prev = reversedSum.get(r.reversalOf!);
+    reversedSum.set(r.reversalOf!, { id: r.id, sum: (prev?.sum ?? 0) + r.delta });
+  }
+  const deltaOf = new Map(rows.map(r => [r.id, r.delta]));
+  const reversedBy = new Map([...reversedSum].filter(([id, r]) => Math.abs(r.sum) >= Math.abs(deltaOf.get(id) ?? 0)).map(([id, r]) => [id, r.id]));
   return rows.map(row => ({
     ...row,
     createdByName: row.createdBy ? actorOf.get(row.createdBy) ?? null : null,
@@ -177,18 +200,23 @@ export async function reverseEntry(actor: Actor, entryId: string, note: string) 
   // 拍卖流水由「作废成交」统一退：单独冲正后再作废会退两次
   if (entry.kind === 'auction') throw badRequest('拍卖流水不能单独冲正，请在拍卖里「作废成交」');
   if (entry.delta < 0) assertNotSelfCredit(actor, entry.memberId);
+  // 抽奖发币 / 撤回扣币由「撤回中奖」管：撤回过的再单独冲正会扣两次 / 退两次
+  if (entry.kind === 'giveaway' && (await prisma.giveawayWinner.findFirst({ where: { OR: [{ creditId: entry.id }, { revokeLedgerId: entry.id }], revokedAt: { not: null } } }))) {
+    throw badRequest('这个中奖已经撤回过了，不能再单独冲正');
+  }
   // 查过没冲正 + 查余额 + 写入在钱包队列里做：同时点两次只会冲一次
   const reversal = await walletSerial(async () => {
-    const existing = await prisma.pointsLedger.findFirst({ where: { reversalOf: entry.id } });
-    if (existing) throw badRequest('这条已经冲正过了');
-    if (entry.delta > 0) {
+    // 饭票部分退款（未领取退回 / 撤销其中几张）也挂在这条上：只冲还没退的部分
+    const delta = await unreversedDelta(prisma, entry);
+    if (delta === 0) throw badRequest('这条已经冲正过了');
+    if (delta < 0) {
       const sum = await prisma.pointsLedger.aggregate({ where: { memberId: entry.memberId }, _sum: { delta: true } });
-      if ((sum._sum.delta ?? 0) - entry.delta < 0) throw badRequest('冲正后余额会变成负数（可能已经兑现过了）');
+      if ((sum._sum.delta ?? 0) + delta < 0) throw badRequest('冲正后余额会变成负数（可能已经兑现过了）');
     }
     return prisma.pointsLedger.create({
       data: {
         memberId: entry.memberId,
-        delta: -entry.delta,
+        delta,
         kind: 'reversal',
         claimId: entry.claimId,
         lootDueId: entry.lootDueId,
@@ -198,7 +226,7 @@ export async function reverseEntry(actor: Actor, entryId: string, note: string) 
       },
     });
   });
-  await audit(actor, 'points.reversal', entry.memberId, { entryId, delta: -entry.delta, note });
+  await audit(actor, 'points.reversal', entry.memberId, { entryId, delta: reversal.delta, note });
   return reversal;
 }
 

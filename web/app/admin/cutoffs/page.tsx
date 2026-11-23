@@ -374,7 +374,7 @@ function CutoffModal({ id, onClose }: { id: string; onClose: () => void }) {
                 {!data.assigneeId && (
                   <button className="btn-primary btn-sm" onClick={() => act(() => post(`/admin/cutoffs/${id}/take`), tr('已领取'))}>{tr('领取任务')}</button>
                 )}
-                {data.assigneeId && (
+                {data.assigneeId && (mine || me.member.isAdmin) && (
                   <button className="btn-ghost btn-sm text-rose-300" onClick={() => act(() => post(`/admin/cutoffs/${id}/untake`), tr('已撤销领取'))}>
                     <Undo2 className="h-3.5 w-3.5" />{' '}{tr('撤销领取')}</button>
                 )}
@@ -443,7 +443,7 @@ function CutoffModal({ id, onClose }: { id: string; onClose: () => void }) {
                             <span className="flex items-center gap-1 text-xs text-emerald-300">
                               <CheckCircle2 className="h-4 w-4" />{' '}{tr('已发货 ·')}{' '}{r.deliveredBy}
                             </span>
-                            {open && (
+                            {open && (mine || me.member.isAdmin) && (
                               <button className="btn-ghost btn-sm" onClick={() => act(() => post(`/admin/cutoffs/${id}/deliver`, { memberId: r.memberId, delivered: false }))}>{tr('撤销')}</button>
                             )}
                           </>

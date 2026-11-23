@@ -189,7 +189,7 @@ export default function AdminPointsPage() {
       <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Stat label={tr('未兑现余额合计')} value={<span className="text-boar-400">{silver(totals.balance)}</span>} hint={tr('{0} 人有余额', totals.holders)} />
         <Stat label={tr('补装入账累计')} value={silver(totals.credited)} />
-        <Stat label={tr('手动调整 / 冲正净额')} value={silver(totals.manual)} />
+        <Stat label={tr('其他净额（手动 / 冲正 / 拍卖 / loot / 抽奖）')} value={silver(totals.manual)} />
         <Stat label={tr('累计兑现')} value={silver(totals.redeemed)} />
         <Stat label={tr('钱包数')} value={data ? inGuild.length : '—'} />
       </div>
