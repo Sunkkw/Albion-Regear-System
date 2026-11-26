@@ -8,6 +8,7 @@ import { useMemo, useState } from 'react';
 import { qs, useApi } from '@/lib/api';
 import { useSeasonRange } from '@/components/season-range';
 import { Empty, ErrorBox, Loading, PageHeader, Stat } from '@/components/ui';
+import { AttendanceTabs } from '@/components/attendance-tabs';
 import { ScoreBreakdownModal } from '@/components/score-breakdown';
 
 interface ScoresResponse {
@@ -35,6 +36,7 @@ export default function AttendanceScoresPage() {
 
   return (
     <>
+      <AttendanceTabs />
       <PageHeader
         title={tr('出勤分数')}
         subtitle={

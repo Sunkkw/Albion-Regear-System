@@ -1,7 +1,9 @@
 'use client';
 
 import { tr } from '@/lib/i18n';
-import { ImagePlus, PackageCheck, Trash2, X } from 'lucide-react';
+import { FileUp, ImagePlus, PackageCheck, Trash2, X } from 'lucide-react';
+import Link from 'next/link';
+import { useMe } from '@/components/shell';
 import { useEffect, useRef, useState } from 'react';
 import { del, post, useApi } from '@/lib/api';
 import { getLang } from '@/lib/i18n';
@@ -220,11 +222,20 @@ export default function MyLootPage() {
     }
   };
 
+  const canUpload = Boolean(useMe().loot?.canUpload);
   return (
     <>
       <PageHeader
         title={tr('我的 loot')}
         subtitle={tr('loot 交易给了 looter、或者有别的情况，可以先在这里交截图，管理查 loot 时会在你那一条里看到。管理查完点了催交之后，你还没交到公会箱子的 loot 也会显示在这里；每一条下面都可以和查 loot 的管理留言。')}
+        actions={
+          // looter 才有：上传拾取日志（原来侧边栏单独一项，并到这里）
+          canUpload ? (
+            <Link href="/loot-upload" className="btn-ghost">
+              <FileUp className="h-4 w-4" /> {tr('上传 loot 日志')}
+            </Link>
+          ) : undefined
+        }
       />
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}

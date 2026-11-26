@@ -8,6 +8,7 @@ import { qs, useApi } from '@/lib/api';
 import { utc } from '@/lib/format';
 import { useSeasonRange } from '@/components/season-range';
 import { Empty, ErrorBox, Loading, PageHeader, Stat } from '@/components/ui';
+import { AttendanceTabs } from '@/components/attendance-tabs';
 
 interface ScoreRow {
   id: string;
@@ -41,6 +42,7 @@ export default function MyAttendancePage() {
 
   return (
     <>
+      <AttendanceTabs />
       <PageHeader
         title={tr('我的出勤')}
         subtitle={

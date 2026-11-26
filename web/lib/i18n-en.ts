@@ -2972,4 +2972,5 @@ export const EN: Record<string, string> = {
   "分钟后刷": "min until spawn",
   "不填就是现在": "Leave empty for now",
   "还有多久：小时填 0-24，分钟填 0-59": "Spawns in: hours 0-24, minutes 0-59",
+  "出勤分数排行": "Score ranking",
 };

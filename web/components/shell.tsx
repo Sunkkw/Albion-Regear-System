@@ -46,7 +46,8 @@ import {
   CalendarRange,
   LayoutDashboard,
   PackageSearch,
-  FileUp,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, post, put, useApi } from '@/lib/api';
@@ -72,7 +73,19 @@ interface AdminCounts {
   feedback: number | null;
 }
 
-type NavItem = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number };
+/** also：这些路径也算这一项（合并进来的页面，如 /attendance-scores 算「我的出勤」） */
+type NavItem = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number; also?: string[] };
+type NavGroup = { id: string; title: string; items: NavItem[] };
+
+const COLLAPSED_KEY = 'br_nav_collapsed';
+function readCollapsed(): Set<string> {
+  try {
+    const list = JSON.parse(window.localStorage.getItem(COLLAPSED_KEY) ?? '[]') as unknown;
+    return new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
 type Permission = 'admin' | 'regear' | 'attendance' | 'mealDispatch' | 'mealPack';
 
 /** 管理页需要哪种权限（和后端 permissionForAdminPath 一致） */
@@ -119,6 +132,24 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
   });
 
   useEffect(() => setOpen(false), [pathname]);
+
+  // 侧边栏一次只显示一边：成员 / 管理。打开管理页时自动切到管理，打开成员页时切回成员
+  const [mode, setMode] = useState<'member' | 'admin'>(admin ? 'admin' : 'member');
+  useEffect(() => setMode(admin ? 'admin' : 'member'), [admin, pathname]);
+  // 折叠了哪些分组（记在浏览器里）
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => (typeof window === 'undefined' ? new Set() : readCollapsed()));
+  const toggleGroup = (id: string) =>
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        window.localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
+      } catch {
+        /* 隐私模式存不了：只在这次有效 */
+      }
+      return next;
+    });
 
   // 右上角的语言切换：先存到账号（换设备也跟着走），再刷新页面
   const [langBusy, setLangBusy] = useState(false);
@@ -214,52 +245,65 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
     );
   }
 
-  const memberNav: NavItem[] = [
-    { href: '/dashboard', label: tr('概览'), icon: LayoutDashboard },
-    { href: '/deaths', label: tr('我的死亡'), icon: Skull },
-    { href: '/claims', label: tr('我的申请'), icon: ScrollText },
-    { href: '/points', label: tr('我的BA币'), icon: Coins },
-    { href: '/attendance', label: tr('我的出勤'), icon: CalendarCheck },
-    { href: '/cta', label: tr('CTA 报名'), icon: Users },
-    { href: '/meal-tickets', label: tr('饭票申请'), icon: Utensils },
-    { href: '/loot', label: tr('我的 loot'), icon: PackageSearch, badge: pathname === '/loot' ? 0 : me.loot?.unreadMessages ?? 0 },
-    ...(me.loot?.canUpload ? [{ href: '/loot-upload', label: tr('上传 loot 日志'), icon: FileUp }] : []),
-    ...(me.settings.auctionsEnabled || me.member.isAdmin ? [{ href: '/auctions', label: tr('拍卖'), icon: Gavel }] : []),
-    ...(me.attendanceCharacterIds.length
-      ? [
-          { href: '/attendance-apply', label: tr('出勤申请'), icon: CalendarPlus },
-          { href: '/resources', label: tr('资源表'), icon: MapPinned },
-          { href: '/attendance-groups', label: tr('球风组队'), icon: UsersRound },
-          { href: '/attendance-scores', label: tr('出勤分数'), icon: Trophy },
-        ]
-      : []),
-    { href: '/battles', label: tr('战报'), icon: Flame },
-    { href: '/builds', label: tr('配装'), icon: Swords },
-    { href: '/polls', label: tr('投票'), icon: Vote },
-    { href: '/feedback', label: tr('需求反馈'), icon: MessageSquareText },
-    { href: '/me', label: tr('账号与角色'), icon: UserRound },
-  ];
-  // 每一项可以单独要权限（不写 = 用分组的权限）；分组里一项都看不到就整组不显示
-  const adminNav: Array<{ title: string; permission: Permission; items: Array<NavItem & { permissions?: Permission[] }> }> = [
+  const canAttend = me.attendanceCharacterIds.length > 0;
+  const memberTop: NavItem = { href: '/dashboard', label: tr('概览'), icon: LayoutDashboard };
+  const memberNav: NavGroup[] = [
     {
-      title: tr('看板'),
-      permission: 'admin',
-      items: [{ href: '/admin', label: tr('管理看板'), icon: LayoutDashboard, permissions: ['admin', 'regear', 'attendance', 'mealDispatch', 'mealPack'] }],
+      id: 'm-regear',
+      title: tr('补装'),
+      items: [
+        { href: '/deaths', label: tr('我的死亡'), icon: Skull },
+        { href: '/claims', label: tr('我的申请'), icon: ScrollText },
+        { href: '/points', label: tr('我的BA币'), icon: Coins },
+        { href: '/meal-tickets', label: tr('饭票申请'), icon: Utensils },
+        // 上传 loot 日志并进「我的 loot」页里的按钮
+        { href: '/loot', label: tr('我的 loot'), icon: PackageSearch, badge: pathname === '/loot' ? 0 : me.loot?.unreadMessages ?? 0, also: ['/loot-upload'] },
+      ],
     },
     {
+      id: 'm-attendance',
+      title: tr('出勤'),
+      items: [
+        { href: '/cta', label: tr('CTA 报名'), icon: Users },
+        ...(canAttend
+          ? [
+              { href: '/attendance-apply', label: tr('出勤申请'), icon: CalendarPlus },
+              { href: '/resources', label: tr('资源表'), icon: MapPinned },
+              { href: '/attendance-groups', label: tr('球风组队'), icon: UsersRound },
+            ]
+          : []),
+        // 出勤分数（排行）并进「我的出勤」，页面顶上切换
+        { href: '/attendance', label: tr('我的出勤'), icon: CalendarCheck, also: canAttend ? ['/attendance-scores'] : [] },
+      ],
+    },
+    {
+      id: 'm-guild',
+      title: tr('公会'),
+      items: [
+        { href: '/battles', label: tr('战报'), icon: Flame },
+        { href: '/builds', label: tr('配装'), icon: Swords },
+        ...(me.settings.auctionsEnabled || me.member.isAdmin ? [{ href: '/auctions', label: tr('拍卖'), icon: Gavel }] : []),
+        { href: '/polls', label: tr('投票'), icon: Vote },
+        { href: '/feedback', label: tr('需求反馈'), icon: MessageSquareText },
+      ],
+    },
+  ];
+  // 每一项可以单独要权限（不写 = 用分组的权限）；分组里一项都看不到就整组不显示
+  const adminNavAll: Array<{ id: string; title: string; permission: Permission; items: Array<NavItem & { permissions?: Permission[] }> }> = [
+    {
+      id: 'a-regear',
       title: 'Regear',
       permission: 'regear',
       items: [
         { href: '/admin/review', label: tr('审核申请'), icon: ClipboardCheck, badge: counts.pending },
         { href: '/admin/cutoffs', label: tr('Cut-off 任务'), icon: PackageCheck, badge: counts.ready },
+        { href: '/admin/loot', label: tr('查 loot'), icon: PackageSearch, badge: counts.loot },
         { href: '/admin/points', label: tr('BA币钱包'), icon: Coins },
         { href: '/admin/death-points', label: tr('死亡补装BA币'), icon: BarChart3 },
-        { href: '/admin/members', label: tr('成员 · 箱子 · 标签'), icon: Boxes },
-        { href: '/admin/lockers', label: tr('箱子管理'), icon: Warehouse },
-        { href: '/admin/loot', label: tr('查 loot'), icon: PackageSearch, badge: counts.loot },
       ],
     },
     {
+      id: 'a-meal',
       title: tr('饭票'),
       permission: 'regear',
       items: [
@@ -271,46 +315,77 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
       ],
     },
     {
-      title: tr('数据'),
+      id: 'a-attendance',
+      title: tr('出勤'),
       permission: 'attendance',
       items: [
         { href: '/admin/attendance-claims', label: tr('出勤批准'), icon: ClipboardList, badge: counts.attendance },
         { href: '/admin/attendance-groups', label: tr('组队审批'), icon: UsersRound, badge: counts.attendanceGroups },
         { href: '/admin/attendance', label: tr('出勤'), icon: CalendarCheck },
         { href: '/admin/scores', label: tr('出勤分数'), icon: Trophy },
-        { href: '/admin/stats', label: tr('成员统计'), icon: BarChart3 },
         { href: '/admin/cta', label: tr('CTA 报名'), icon: CalendarRange },
       ],
     },
     {
+      id: 'a-members',
+      title: tr('成员'),
+      permission: 'regear',
+      items: [
+        { href: '/admin/members', label: tr('成员 · 箱子 · 标签'), icon: Boxes, permissions: ['regear'] },
+        { href: '/admin/lockers', label: tr('箱子管理'), icon: Warehouse, permissions: ['regear'] },
+        { href: '/admin/stats', label: tr('成员统计'), icon: BarChart3, permissions: ['attendance'] },
+        { href: '/admin/guild-log', label: tr('进出公会记录'), icon: DoorOpen, permissions: ['admin'] },
+      ],
+    },
+    {
+      id: 'a-bot',
       title: tr('机器人'),
       permission: 'admin',
       items: [
         { href: '/admin/giveaways', label: tr('抽奖'), icon: Gift },
         { href: '/admin/tickets', label: 'Ticket', icon: TicketIcon },
         { href: '/admin/bridge', label: tr('消息互通'), icon: ArrowLeftRight },
+        { href: '/admin/servers', label: tr('服务器与身份组'), icon: KeyRound },
       ],
     },
     {
-      title: tr('其他'),
+      id: 'a-settings',
+      title: tr('设置'),
       permission: 'admin',
       items: [
         { href: '/admin/prices', label: tr('装备价格库'), icon: Tags },
         { href: '/admin/regear-rules', label: tr('补装规则'), icon: Scale },
         { href: '/admin/builds', label: tr('配装模板'), icon: Shield },
-        { href: '/admin/siphon', label: tr('虹吸统计'), icon: Droplets },
-        { href: '/admin/feedback', label: tr('需求反馈'), icon: MessageSquareText, badge: counts.feedback },
-        { href: '/admin/guild-log', label: tr('进出公会记录'), icon: DoorOpen },
-        { href: '/admin/audit', label: tr('操作审计'), icon: History },
-        { href: '/admin/servers', label: tr('服务器与身份组'), icon: KeyRound },
         { href: '/admin/settings', label: tr('系统设置'), icon: Settings },
       ],
     },
+    {
+      id: 'a-other',
+      title: tr('其他'),
+      permission: 'admin',
+      items: [
+        { href: '/admin/feedback', label: tr('需求反馈'), icon: MessageSquareText, badge: counts.feedback },
+        { href: '/admin/siphon', label: tr('虹吸统计'), icon: Droplets },
+        { href: '/admin/audit', label: tr('操作审计'), icon: History },
+      ],
+    },
   ];
+  const adminNav: NavGroup[] = adminNavAll
+    .map(group => ({ id: group.id, title: group.title, items: group.items.filter(item => (item.permissions ?? [group.permission]).some(p => can(me.member, p))) }))
+    .filter(group => group.items.length > 0);
+  const adminTop: NavItem = { href: '/admin', label: tr('管理看板'), icon: LayoutDashboard };
+  const hasAdmin = adminNav.length > 0 || ['admin', 'regear', 'attendance', 'mealDispatch', 'mealPack'].some(p => can(me.member, p as Permission));
+  const adminBadgeTotal = adminNav.reduce((sum, g) => sum + g.items.reduce((a, i) => a + (i.badge ?? 0), 0), 0);
+  const showAdmin = hasAdmin && mode === 'admin';
+
+  const isActive = (item: NavItem) =>
+    // 管理看板 /admin 只在自己这一页亮，不跟着所有管理页亮
+    item.href === '/admin'
+      ? pathname === '/admin' || pathname === '/admin/'
+      : [item.href, ...(item.also ?? [])].some(h => pathname === h || pathname.startsWith(`${h}/`));
 
   const link = (item: NavItem) => {
-    // 管理看板 /admin 只在自己这一页亮，不跟着所有管理页亮
-    const active = item.href === '/admin' ? pathname === '/admin' || pathname === '/admin/' : pathname === item.href || pathname.startsWith(`${item.href}/`);
+    const active = isActive(item);
     const Icon = item.icon;
     return (
       <Link
@@ -329,6 +404,32 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
     );
   };
 
+  /** 可折叠的分组：当前页所在的组总是展开；折起来时标题后面显示组里待办数之和 */
+  const group = (g: NavGroup) => {
+    const hasActive = g.items.some(isActive);
+    const folded = collapsed.has(g.id) && !hasActive;
+    const badge = g.items.reduce((sum, i) => sum + (i.badge ?? 0), 0);
+    const Chevron = folded ? ChevronRight : ChevronDown;
+    return (
+      <div key={g.id} className="mt-3">
+        <button
+          type="button"
+          onClick={() => toggleGroup(g.id)}
+          disabled={hasActive}
+          aria-expanded={!folded}
+          className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 transition-colors hover:text-slate-300 disabled:cursor-default disabled:hover:text-slate-500"
+        >
+          <Chevron className="h-3.5 w-3.5" />
+          <span className="flex-1 text-left">{g.title}</span>
+          {folded && badge > 0 && <span className="font-mono text-boar-300">{badge > 99 ? '99+' : badge}</span>}
+          {folded && !badge && <span className="text-slate-600">{g.items.length}</span>}
+        </button>
+        {!folded && <div className="mt-0.5 flex flex-col gap-0.5">{g.items.map(link)}</div>}
+      </div>
+    );
+  };
+
+  const meActive = pathname === '/me' || pathname.startsWith('/me/');
   const sidebar = (
     <nav className="flex h-full flex-col">
       <Link href="/dashboard" className="flex shrink-0 items-center gap-3 px-5 pb-4 pt-5">
@@ -339,35 +440,52 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
           <div className="text-xs text-slate-500">{tr('Regear · 亚服')}</div>
         </div>
       </Link>
-      <div className="flex-1 overflow-y-auto px-3 pb-4 [scrollbar-width:thin]">
-      <div className="mt-1">
-        <div className="px-2 pb-1 text-xs text-slate-500">{tr('我的')}</div>
-        <div className="flex flex-col gap-0.5">{memberNav.map(link)}</div>
-      </div>
-      {adminNav
-        .map(group => ({ ...group, items: group.items.filter(item => (item.permissions ?? [group.permission]).some(p => can(me.member, p))) }))
-        .filter(group => group.items.length > 0)
-        .map(group => (
-          <div key={group.title} className="mt-5">
-            <div className="px-2 pb-1 text-xs text-slate-500">{tr('管理 · {0}', group.title)}</div>
-            <div className="flex flex-col gap-0.5">{group.items.map(link)}</div>
-          </div>
-        ))}
-      </div>
-      <div className="flex shrink-0 items-center gap-2.5 border-t border-white/[0.10] px-4 py-3">
-        {me.member.avatarUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={me.member.avatarUrl} alt="" className="h-8 w-8 shrink-0 rounded-full" />
-        ) : (
-          <div className="avatar h-8 w-8">{me.member.displayName.slice(0, 1)}</div>
-        )}
-        <div className="min-w-0 flex-1 leading-tight">
-          <div className="truncate text-sm text-slate-100">{me.member.displayName}</div>
-          <div className="truncate text-xs text-slate-500">
-            {me.member.isAdmin ? tr('管理员') : [me.member.canRegear && 'Regear', me.member.canAttendance && tr('出勤统计'), me.member.canMealDispatch && tr('饭票分发'), me.member.canMealPack && tr('饭票打包')].filter(Boolean).join(' · ') || tr('成员')}
-            {me.member.lockerLabel ? tr(' · 箱子 {0}', me.member.lockerLabel) : ''}
-          </div>
+      {hasAdmin && (
+        <div className="mx-3 mb-2 grid shrink-0 grid-cols-2 gap-1 rounded-lg bg-ink-900 p-1 text-sm" role="tablist">
+          {(['member', 'admin'] as const).map(m => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={mode === m}
+              onClick={() => setMode(m)}
+              className={clsx('flex items-center justify-center gap-1.5 rounded-md py-1.5 transition-colors', mode === m ? 'bg-ink-700 text-slate-100' : 'text-slate-500 hover:text-slate-200')}
+            >
+              {m === 'member' ? tr('成员') : tr('管理')}
+              {m === 'admin' && mode !== 'admin' && adminBadgeTotal > 0 && <span className="font-mono text-xs text-boar-300">{adminBadgeTotal > 99 ? '99+' : adminBadgeTotal}</span>}
+            </button>
+          ))}
         </div>
+      )}
+      <div className="flex-1 overflow-y-auto px-3 pb-4 [scrollbar-width:thin]">
+        <div className="flex flex-col gap-0.5">{link(showAdmin ? adminTop : memberTop)}</div>
+        {(showAdmin ? adminNav : memberNav).filter(g => g.items.length > 0).map(group)}
+      </div>
+      <div className="flex shrink-0 items-center gap-1 border-t border-white/[0.10] px-2 py-2">
+        {/* 账号与角色：点头像 / 名字进去 */}
+        <Link
+          href="/me"
+          title={tr('账号与角色')}
+          aria-current={meActive ? 'page' : undefined}
+          className={clsx('flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors', meActive ? 'bg-ink-700' : 'hover:bg-ink-800')}
+        >
+          {me.member.avatarUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={me.member.avatarUrl} alt="" className="h-8 w-8 shrink-0 rounded-full" />
+          ) : (
+            <div className="avatar h-8 w-8">{me.member.displayName.slice(0, 1)}</div>
+          )}
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="flex items-center gap-1 truncate text-sm text-slate-100">
+              <span className="truncate">{me.member.displayName}</span>
+              <UserRound className="h-3 w-3 shrink-0 text-slate-500" />
+            </div>
+            <div className="truncate text-xs text-slate-500">
+              {me.member.isAdmin ? tr('管理员') : [me.member.canRegear && 'Regear', me.member.canAttendance && tr('出勤统计'), me.member.canMealDispatch && tr('饭票分发'), me.member.canMealPack && tr('饭票打包')].filter(Boolean).join(' · ') || tr('成员')}
+              {me.member.lockerLabel ? tr(' · 箱子 {0}', me.member.lockerLabel) : ''}
+            </div>
+          </div>
+        </Link>
         <button
           title={tr('退出登录')}
           aria-label={tr('退出登录')}

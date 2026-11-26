@@ -336,6 +336,7 @@ function Resources() {
 
       {reporting && data && (
         <ReportModal
+          defaultZone={zoneFilter && zones.some(z => z.name === zoneFilter && z.type !== 'CITY') ? zoneFilter : ''}
           kinds={data.kinds}
           zones={zones}
           onClose={() => setReporting(false)}
@@ -383,10 +384,11 @@ function Resources() {
 const HOURS_24 = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
 const MINUTES_60 = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
 
-function ReportModal({ kinds, zones, onClose, onDone }: { kinds: ListResponse['kinds']; zones: BlackZone[]; onClose: () => void; onDone: () => void }) {
+/** defaultZone = 左边地图上选中的那张图（城市不算），打开就填好 */
+function ReportModal({ kinds, zones, defaultZone, onClose, onDone }: { kinds: ListResponse['kinds']; zones: BlackZone[]; defaultZone: string; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [kind, setKind] = useState(kinds[0]?.name ?? '');
-  const [zone, setZone] = useState('');
+  const [zone, setZone] = useState(defaultZone);
   // 刷新时间两种填法：「还有多久」（默认，几小时几分钟后）或 UTC 时间（左边日期、右边时间，和游戏右下角一致）
   const [mode, setMode] = useState<'in' | 'at'>('in');
   const [inH, setInH] = useState('');
