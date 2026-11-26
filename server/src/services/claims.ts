@@ -1033,8 +1033,10 @@ export async function editClaimItems(actor: Actor, claimId: string, edits: unkno
 
 /**
  * 批准。补装备 → approved（等 Cut-off 打包）；发积分 → 直接入账（points_credited）。
+ * flatPrice：统一价格批准（便宜装备统一发）——每条都按这个价入账，不看逐件估价 / 比例 / 有没有报价，只支持发BA币的申请。
  */
-export async function approveClaims(actor: Actor, ids: string[]) {
+export async function approveClaims(actor: Actor, ids: string[], flatPrice?: number) {
+  if (flatPrice !== undefined && (!Number.isInteger(flatPrice) || flatPrice < 0 || flatPrice > 2_000_000_000)) throw badRequest('统一价格必须是 0 或正整数');
   const results: Array<{ id: string; ok: boolean; error?: string }> = [];
   const credited: Array<{ memberId: string; characterName: string; points: number }> = [];
   for (const id of ids) {
@@ -1044,10 +1046,11 @@ export async function approveClaims(actor: Actor, ids: string[]) {
         if (!claim) throw badRequest('没有这条申请');
         if (claim.status !== 'pending') throw badRequest('不是待审核状态');
         const items = parseItems(claim.itemsJson);
-        const value = claimValue(items);
+        if (flatPrice !== undefined && claim.mode !== 'points') throw badRequest('补装备的申请不能统一价格批准');
+        const value = flatPrice ?? claimValue(items);
         const active = items.filter(item => !item.excluded);
-        if (active.length === 0) throw badRequest('所有装备都标了「不补」，请直接驳回');
-        if (active.some(item => item.unpriced && typeof item.override !== 'number') && claim.mode === 'points') {
+        if (active.length === 0 && flatPrice === undefined) throw badRequest('所有装备都标了「不补」，请直接驳回');
+        if (flatPrice === undefined && active.some(item => item.unpriced && typeof item.override !== 'number') && claim.mode === 'points') {
           throw badRequest('有装备没有价格，请先改价或标「不补」');
         }
 
@@ -1058,10 +1061,10 @@ export async function approveClaims(actor: Actor, ids: string[]) {
           if (!count) throw badRequest('不是待审核状态');
         };
         if (claim.mode === 'points') {
-          const points = pointsFor(value, claim.pointsRate);
+          const points = flatPrice ?? pointsFor(value, claim.pointsRate);
           await transition({ status: 'points_credited', approvedValue: value, points, reviewedBy: actor.name, reviewedAt: now });
           await tx.pointsLedger.create({
-            data: { memberId: claim.memberId, delta: points, kind: 'claim', claimId: id, note: `补装 ${claim.characterName}`, createdBy: actor.id },
+            data: { memberId: claim.memberId, delta: points, kind: 'claim', claimId: id, note: `补装 ${claim.characterName}${flatPrice !== undefined ? '（统一价格）' : ''}`, createdBy: actor.id },
           });
           return { memberId: claim.memberId, characterName: claim.characterName, points };
         }
@@ -1074,7 +1077,7 @@ export async function approveClaims(actor: Actor, ids: string[]) {
       results.push({ id, ok: false, error: (error as Error).message });
     }
   }
-  await audit(actor, 'claim.approve', null, { ids, results });
+  await audit(actor, flatPrice !== undefined ? 'claim.approve_flat' : 'claim.approve', null, { ids, results, ...(flatPrice !== undefined ? { flatPrice } : {}) });
   for (const c of credited) inBackground(() => noticePointsCredited(c.memberId, c.characterName, c.points));
   return results;
 }

@@ -179,7 +179,11 @@ router.patch(
   })
 );
 
-router.post('/claims/approve', route(async req => ({ results: await approveClaims(actorOf(req), strArray(req.body?.ids, 'ids', 200)) })));
+router.post('/claims/approve', route(async req => {
+  const raw = req.body?.flatPrice;
+  const flatPrice = raw === undefined || raw === null || raw === '' ? undefined : Number(raw);
+  return { results: await approveClaims(actorOf(req), strArray(req.body?.ids, 'ids', 200), flatPrice) };
+}));
 router.post(
   '/claims/return',
   route(async req => ({ results: await returnClaimsToPending(actorOf(req), strArray(req.body?.ids, 'ids', 200), str(req.body?.reason, '退回原因', { max: 200 })) }))

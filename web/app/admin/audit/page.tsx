@@ -139,6 +139,7 @@ const ACTIONS: Record<string, string> = {
   'claim.create_ocb': tr('提交 OCB 申报'),
   'claim.withdraw': tr('撤回补装申请'),
   'claim.approve': tr('批准补装'),
+  'claim.approve_flat': tr('统一价格批准补装'),
   'claim.reject': tr('驳回补装'),
   'claim.return_pending': tr('补装退回审批池'),
   'regear_rules.update': tr('修改补装规则'),

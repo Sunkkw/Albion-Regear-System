@@ -73,14 +73,15 @@ export default function ReviewPage() {
     `/admin/claims${qs({ status: TAB_STATUS[tab], source, role, mode, tag, guild, q, ...time, page, pageSize: 24 })}`
   );
 
-  const approve = async (ids: string[]) => {
+  const approve = async (ids: string[], flatPrice?: number) => {
     setBusy(true);
     try {
-      const { results } = await post<{ results: Array<{ id: string; ok: boolean; error?: string }> }>('/admin/claims/approve', { ids });
+      const { results } = await post<{ results: Array<{ id: string; ok: boolean; error?: string }> }>('/admin/claims/approve', { ids, flatPrice });
       const failed = results.filter(r => !r.ok);
       if (failed.length) toast.error(tr('{0} 条失败：{1}', failed.length, failed[0].error));
       if (results.length - failed.length) toast.ok(tr('已批准 {0} 条', results.length - failed.length));
       setSelected(new Set());
+      setFlatting(null);
       void reload();
     } catch (e) {
       toast.error(e);
@@ -88,6 +89,8 @@ export default function ReviewPage() {
       setBusy(false);
     }
   };
+  // 统一价格批准：便宜装备每条按同一个价发BA币
+  const [flatting, setFlatting] = useState<string[] | null>(null);
 
   const [repricing, setRepricing] = useState(false);
   const reprice = async () => {
@@ -198,6 +201,8 @@ export default function ReviewPage() {
           <span className="text-sm">{tr('已选 {0} 条', selected.size)}</span>
           <button className="btn-success btn-sm" disabled={busy} onClick={() => approve([...selected])}>
             {busy ? <Spinner /> : <Check className="h-3.5 w-3.5" />}{' '}{tr('批量批准')}</button>
+          <button className="btn-ghost btn-sm" disabled={busy} onClick={() => setFlatting([...selected])} title={tr('便宜装备：每条按同一个价格发BA币')}>
+            <Check className="h-3.5 w-3.5" />{' '}{tr('统一价格批准')}</button>
           <button className="btn-danger btn-sm" onClick={() => setRejecting([...selected])}>
             <X className="h-3.5 w-3.5" />{' '}{tr('批量驳回')}</button>
           <button className="ml-auto text-xs text-slate-400 hover:text-slate-100" onClick={() => setSelected(new Set())}>{tr('取消选择')}</button>
@@ -270,6 +275,15 @@ export default function ReviewPage() {
           }}
         />
       )}
+      {flatting && (
+        <FlatPriceModal
+          count={flatting.length}
+          itemsMode={data?.claims.filter(c => flatting.includes(c.id) && c.mode !== 'points').length ?? 0}
+          busy={busy}
+          onClose={() => setFlatting(null)}
+          onSubmit={price => void approve(flatting, price)}
+        />
+      )}
       {rejecting && (
         <RejectModal
           count={rejecting.length}
@@ -293,6 +307,44 @@ export default function ReviewPage() {
         />
       )}
     </>
+  );
+}
+
+function FlatPriceModal({ count, itemsMode, busy, onClose, onSubmit }: { count: number; itemsMode: number; busy: boolean; onClose: () => void; onSubmit: (price: number) => void }) {
+  const [price, setPrice] = useState('');
+  const amount = price === '' ? null : Number(price);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={tr('统一价格批准')}
+      footer={
+        <>
+          <button className="btn-ghost" onClick={onClose}>{tr('取消')}</button>
+          <button className="btn-success" disabled={busy || amount === null} onClick={() => amount !== null && onSubmit(amount)}>
+            {busy && <Spinner />} {tr('批准 {0} 条', count)}
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        <p className="text-slate-300">{tr('选中的每条申请都按这个价格发BA币，不看逐件估价和比例（用于很便宜的装备统一发放）。')}</p>
+        <label className="block">
+          <span className="mb-1 block text-xs text-slate-400">{tr('每条价格')}</span>
+          <input
+            autoFocus
+            className="input w-48 text-right font-mono"
+            inputMode="numeric"
+            placeholder={tr('价格')}
+            value={price}
+            onChange={e => setPrice(e.target.value.replace(/[^\d]/g, ''))}
+            onKeyDown={e => e.key === 'Enter' && amount !== null && !busy && onSubmit(amount)}
+          />
+        </label>
+        {amount !== null && <p className="text-slate-300">{tr('{0} 条 × {1} = 共 {2}', count, silver(amount), silver(amount * count))}</p>}
+        {itemsMode > 0 && <p className="text-amber-300">{tr('其中 {0} 条是补装备的申请，不能统一价格，会跳过', itemsMode)}</p>}
+      </div>
+    </Modal>
   );
 }
 

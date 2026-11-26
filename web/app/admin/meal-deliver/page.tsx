@@ -178,6 +178,29 @@ function GivenInput({ item, busy, onSave }: { item: MealItem; busy: boolean; onS
   );
 }
 
+interface MergedItem {
+  item: MealItem;
+  sources: Array<{ ticketId: string; index: number; item: MealItem }>;
+}
+
+function mergeItems(tickets: Recipient['tickets']): MergedItem[] {
+  const byKey = new Map<string, MergedItem>();
+  tickets.forEach(t =>
+    t.items.forEach((item, index) => {
+      const key = `${item.itemId}|${item.quality}`;
+      const row = byKey.get(key) ?? { item: { ...item, count: 0 }, sources: [] };
+      row.sources.push({ ticketId: t.id, index, item });
+      byKey.set(key, row);
+    })
+  );
+  return [...byKey.values()].map(row => {
+    const count = row.sources.reduce((sum, s) => sum + s.item.count, 0);
+    const given = row.sources.reduce((sum, s) => sum + givenOf(s.item), 0);
+    const item: MealItem = { ...row.item, count, missing: given === 0 && count > 0 ? true : undefined, given: given > 0 && given < count ? given : undefined };
+    return { ...row, item };
+  });
+}
+
 function RecipientCard({
   recipient: r,
   labels,
@@ -205,6 +228,16 @@ function RecipientCard({
   const tooMuch = amount !== null && amount > r.balance;
   const canEdit = !r.delivered;
   const ticketIds = r.tickets.map(t => t.id);
+  // 同一个人好几张饭票：同样的物品（同品质）合成一行，数量相加；改实发时按顺序分回每张票
+  const merged = useMemo(() => mergeItems(r.tickets), [r.tickets]);
+  const saveGiven = async (row: MergedItem, total: number) => {
+    let left = total;
+    for (const src of row.sources) {
+      const want = Math.min(src.item.count, left);
+      left -= want;
+      if (want !== givenOf(src.item)) await post('/admin/meal-deliver/given', { ticketId: src.ticketId, index: src.index, given: want });
+    }
+  };
   const run = async (fn: () => Promise<unknown>, ok?: string) => {
     setBusy(true);
     try {
@@ -230,31 +263,31 @@ function RecipientCard({
         <span className="ml-auto text-xs text-slate-500">{tr('余额 {0}', silver(r.balance))}</span>
       </div>
       <div className="mt-2 space-y-2">
-        {r.tickets.map(t => (
-          <div key={t.id} className="flex gap-3">
-            <div className="min-w-0 flex-1 space-y-1">
-              <MealItemList
-                items={t.items}
-                labels={labels}
-                right={
-                  canEdit
-                    ? (item, index) => (
-                        <GivenInput item={item} busy={busy} onSave={given => run(() => post('/admin/meal-deliver/given', { ticketId: t.id, index, given }))} />
-                      )
-                    : undefined
-                }
-              />
-              {t.request && <div className="whitespace-pre-wrap rounded-lg bg-amber-500/10 p-2 text-sm text-amber-100">{t.request}</div>}
-              {t.adminNote && <div className="text-xs text-sky-300">{tr('备注：{0}', t.adminNote)}</div>}
-            </div>
-            {t.evidenceUrl && (
-              <button onClick={() => onView(t.evidenceUrl!)} className="shrink-0" title={tr('点击放大')}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img loading="lazy" src={t.evidenceUrl} alt={tr('截图')} className="max-h-28 max-w-[152px] rounded-lg border border-white/[0.12] hover:border-boar-500" />
-              </button>
+        <MealItemList
+          items={merged.map(m => m.item)}
+          labels={labels}
+          right={canEdit ? (_item, index) => <GivenInput item={merged[index].item} busy={busy} onSave={given => run(() => saveGiven(merged[index], given))} /> : undefined}
+        />
+        {r.tickets.some(t => t.request || t.adminNote || t.evidenceUrl) && (
+          <div className="flex flex-wrap gap-3">
+            {r.tickets.map(t =>
+              t.request || t.adminNote || t.evidenceUrl ? (
+                <div key={t.id} className="flex min-w-0 flex-1 basis-60 gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    {t.request && <div className="whitespace-pre-wrap rounded-lg bg-amber-500/10 p-2 text-sm text-amber-100">{t.request}</div>}
+                    {t.adminNote && <div className="text-xs text-sky-300">{tr('备注：{0}', t.adminNote)}</div>}
+                  </div>
+                  {t.evidenceUrl && (
+                    <button onClick={() => onView(t.evidenceUrl!)} className="shrink-0" title={tr('点击放大')}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img loading="lazy" src={t.evidenceUrl} alt={tr('截图')} className="max-h-28 max-w-[152px] rounded-lg border border-white/[0.12] hover:border-boar-500" />
+                    </button>
+                  )}
+                </div>
+              ) : null
             )}
           </div>
-        ))}
+        )}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.08] pt-3">
         <span className="text-[11px] text-slate-500">

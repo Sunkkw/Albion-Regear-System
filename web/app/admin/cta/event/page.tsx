@@ -66,9 +66,9 @@ function AwardModal({ board, check, onClose, onDone }: { board: AdminBoard; chec
   // 绑定了战斗：每个人出现了几场（没绑定 = null，照旧）
   const checked = check && check.battles.length > 0 ? check : null;
   const seenOf = (p: AwardPerson) => checked?.signups[p.memberId]?.seen ?? 0;
-  /** 有位置、没在战斗里出现的普通成员（BS 豁免） */
-  const unseen = (p: AwardPerson) => Boolean(checked && p.slotRole && !seenOf(p) && !p.bs.length);
-  // 右键标记过的按标记；否则有位置默认「到了」（绑了战斗、没出现的普通成员默认「不发不扣」），待定 / 待安排默认「不发不扣」
+  /** 有位置、没在战斗里出现的人（BS 也一样，不豁免） */
+  const unseen = (p: AwardPerson) => Boolean(checked && p.slotRole && !seenOf(p));
+  // 右键标记过的按标记；否则有位置默认「到了」（绑了战斗、没出现的人默认「不发不扣」），待定 / 待安排默认「不发不扣」
   const [state, setState] = useState<Record<string, AwardState>>(() =>
     Object.fromEntries(people.map(p => [p.memberId, p.mark === 'absent' ? 'absent' : p.mark === 'skip' ? 'skip' : p.slotRole && !unseen(p) ? 'present' : 'skip']))
   );
@@ -165,7 +165,7 @@ function AwardModal({ board, check, onClose, onDone }: { board: AdminBoard; chec
       </div>
       {checked && (
         <p className="mt-2 text-xs text-slate-400">
-          {tr('已按 {0} 场绑定的战斗核对：没出现的普通成员默认「不发不扣」（黄色），BS 豁免默认「到了」；待定 / 待安排里参战了的标蓝。', checked.battles.length)}
+          {tr('已按 {0} 场绑定的战斗核对：没出现的人（包括 BS）默认「不发不扣」（黄色）；待定 / 待安排里参战了的标蓝。', checked.battles.length)}
         </p>
       )}
       <div className="mt-2 grid max-h-[46vh] gap-1 overflow-y-auto pr-1">

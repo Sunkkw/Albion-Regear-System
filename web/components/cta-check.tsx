@@ -306,8 +306,8 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
   const bound = check && check.battles.length > 0;
   const seenCount = bound ? seated.filter(p => (check.signups[p.memberId]?.seen ?? 0) > 0).length : 0;
   const missing = bound ? seated.filter(p => !check.signups[p.memberId]?.seen) : [];
-  const missingNormal = missing.filter(p => !p.bs?.length);
-  const missingBs = missing.filter(p => p.bs?.length);
+  // BS 不豁免：没在战斗里出现就和普通成员一样标黄
+  const missingNormal = missing;
   const outsidersNormal = check?.outsiders.filter(o => !o.bs.length) ?? [];
   const outsidersBs = check?.outsiders.filter(o => o.bs.length) ?? [];
   const unslottedSeen = bound ? [...board.pending, ...board.tentative].filter(p => p.memberId && check.signups[p.memberId]?.seen) : [];
@@ -357,7 +357,6 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
           <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[13px]">
             <span className="text-emerald-300">{tr('已参战 {0}', seenCount)}</span>
             <span className={missingNormal.length ? 'text-amber-300' : 'text-slate-400'}>{tr('未见参战 {0}', missingNormal.length)}</span>
-            {missingBs.length > 0 && <span className="text-slate-400">{tr('BS 未见 {0}（豁免，默认到了）', missingBs.length)}</span>}
             <span className="text-slate-300">{tr('未报名参战 {0}', outsidersNormal.length)}</span>
             {outsidersBs.length > 0 && <span className="text-orange-200">{tr('BS 未报名 {0}', outsidersBs.length)}</span>}
             {check.otherCta > 0 && <span className="text-xs text-slate-500">{tr('另一场 CTA 的 {0} 人已排除', check.otherCta)}</span>}
@@ -366,7 +365,7 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
             <div className="flex flex-wrap gap-1.5">
               {missingNormal.map(p => (
                 <span key={p.memberId} className="rounded-lg border border-amber-400/40 bg-amber-500/[0.08] px-2 py-0.5 text-[13px] text-amber-100">
-                  {p.where} {p.name}
+                  {p.where} {p.name} {p.bs?.map(g => <BsChip key={g} group={g} />)}
                 </span>
               ))}
             </div>
@@ -374,13 +373,6 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
           {unslottedSeen.length > 0 && (
             <div className="text-xs text-sky-300">{tr('待定 / 待安排里参战了：{0}（发分时选职责）', unslottedSeen.map(p => p.name).join('、'))}</div>
           )}
-          <Fold title={tr('BS 未见参战（豁免）')} count={missingBs.length}>
-            {missingBs.map(p => (
-              <span key={p.memberId} className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] px-2 py-0.5 text-[13px] text-slate-300">
-                {p.where} {p.name} {p.bs?.map(g => <BsChip key={g} group={g} />)}
-              </span>
-            ))}
-          </Fold>
           <Fold title={tr('未报名参战（点 + 加入待安排）')} count={outsidersNormal.length}>
             {outsidersNormal.map(outsiderChip)}
           </Fold>
