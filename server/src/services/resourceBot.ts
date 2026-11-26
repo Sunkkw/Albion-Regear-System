@@ -22,8 +22,8 @@ import { formatAt } from './timeCalc';
  *
  * 不想记格式的：
  *   - Discord：原生斜杠命令 /res，类型 / 地图必填（边打字边出候选），分钟必填，小时、备注选填
- *   - KOOK（没有原生命令）：只发 /res → 只有自己看得到的一张卡片，上面一排类型、一排「多久后刷」，
- *     再在频道回复地图名；三样顺序随便，齐了就申报（5 分钟内有效，地图名模糊匹配，对上好几个就给按钮选）。
+ *   - KOOK（没有原生命令，卡片里也放不了输入框）：只发 /res → 只有自己看得到的一张卡片，点类型，
+ *     再在频道回复「地图名 小时 分钟」（`northstrand du 1 20`）；顺序随便，齐了就申报（5 分钟内有效，地图名模糊匹配，对上好几个就给按钮选）。
  *     卡片上也有「取消」和「去网页申报」。
  */
 
@@ -50,16 +50,16 @@ const T = {
   },
   plain: { zh: '查看资源表：{0}', en: 'Resource board: {0}', ko: '자원 표 보기: {0}' },
   card: {
-    zh: '📍 **申报资源**：点**类型**、点**多久后刷**，再在这个频道直接回复**地图名**（英文，写开头就行，比如 `northstrand du`），顺序随便。5 分钟内有效，回复「取消」放弃。',
-    en: '📍 **Report a resource**: tap the **type** and **when it spawns**, and reply in this channel with the **zone name** (English, the start is enough, e.g. `northstrand du`) — any order. Valid for 5 minutes; reply "cancel" to give up.',
-    ko: '📍 **자원 신고**: **종류**와 **생성 시간**을 누르고, 이 채널에 **지역 이름**을 답장하세요 (영어, 앞부분만, 예: `northstrand du`). 순서는 상관없고 5분 안에 유효, 「취소」라고 하면 취소됩니다.',
+    zh: '📍 **申报资源**：先点**类型**，再在这个频道直接回复「**地图名 小时 分钟**」，顺序随便。\n例：`northstrand du 1 20`（1 小时 20 分钟后刷）· `northstrand du 20`（20 分钟后）· `northstrand du 0`（现在）· `northstrand du 18:40`（UTC 时间）\n地图名英文写开头就行。5 分钟内有效，回复「取消」放弃。',
+    en: '📍 **Report a resource**: tap the **type**, then reply in this channel with "**zone hours minutes**" — any order.\nE.g. `northstrand du 1 20` (spawns in 1h 20m) · `northstrand du 20` (in 20 min) · `northstrand du 0` (now) · `northstrand du 18:40` (UTC)\nThe start of the English zone name is enough. Valid for 5 minutes; reply "cancel" to give up.',
+    ko: '📍 **자원 신고**: **종류**를 누르고, 이 채널에 「**지역 시간 분**」을 답장하세요. 순서는 상관없습니다.\n예: `northstrand du 1 20` (1시간 20분 후) · `northstrand du 20` (20분 후) · `northstrand du 0` (지금) · `northstrand du 18:40` (UTC)\n지역 이름은 영어 앞부분만. 5분 안에 유효, 「취소」라고 하면 취소됩니다.',
   },
   rowKind: { zh: '**类型**', en: '**Type**', ko: '**종류**' },
   rowTime: { zh: '**多久后刷**（UTC 时间请用文字命令 `/res 类型 地图 18:40`）', en: '**Spawns in** (for a UTC time use `/res type zone 18:40`)', ko: '**생성까지** (UTC 시간은 `/res 종류 지역 18:40`)' },
   status: { zh: '已选：{0} · {1} · {2}', en: 'Selected: {0} · {1} · {2}', ko: '선택: {0} · {1} · {2}' },
   noKind: { zh: '还没选类型', en: 'no type yet', ko: '종류 미선택' },
-  noTime: { zh: '还没选时间', en: 'no time yet', ko: '시간 미선택' },
-  noZone: { zh: '请回复地图名', en: 'reply with the zone name', ko: '지역 이름을 답장하세요' },
+  noTime: { zh: '还没填时间（回复「地图名 小时 分钟」）', en: 'no time yet (reply "zone hours minutes")', ko: '시간 미입력 (「지역 시간 분」으로 답장)' },
+  noZone: { zh: '还没填地图名', en: 'no zone yet', ko: '지역 미입력' },
   spawnAt: { zh: '刷新 UTC {0}', en: 'spawns UTC {0}', ko: '생성 UTC {0}' },
   zoneMiss: { zh: '❌ 没找到地图「{0}」，请重新回复地图名（英文）', en: '❌ No zone matches "{0}", reply with the zone name again (English)', ko: '❌ 「{0}」에 맞는 지역이 없습니다. 지역 이름을 다시 답장하세요 (영어)' },
   zonePick: { zh: '「{0}」对得上好几个地图，选一个：', en: '"{0}" matches several zones, pick one:', ko: '「{0}」에 맞는 지역이 여러 개입니다. 하나를 고르세요:' },
@@ -205,8 +205,6 @@ export function clearPendingForTest() {
   pending.clear();
 }
 
-const TIME_CHOICES = [0, 10, 20, 30, 45, 60];
-
 /** 按钮上的类型名：中文界面只留中文部分（「蓝/绿风/bluegreenvortex」→「蓝/绿风」），其他语言用全名 */
 export function kindLabel(name: string, lang: Lang) {
   if (lang !== 'zh') return name;
@@ -214,9 +212,7 @@ export function kindLabel(name: string, lang: Lang) {
   return zh.length ? zh.join('/') : name;
 }
 
-const timeLabel = (m: number, lang: Lang) => (m === 0 ? T.now[lang] : m === 60 ? T.inHour[lang] : fill(T.inMin[lang], String(m)));
-
-/** 一张卡片：说明 + 类型一排 + 时间一排 + 网页链接（KOOK 每组最多 4 个按钮） */
+/** 一张卡片：说明 + 类型按钮 + 取消 / 网页链接（KOOK 每组最多 4 个按钮；卡片里放不了输入框，时间跟地图名一起回复） */
 export function reportCard(kinds: string[], lang: Lang) {
   const group = (buttons: Array<{ value?: string; label: string; url?: string; theme?: string }>) => {
     const out: unknown[] = [];
@@ -238,8 +234,6 @@ export function reportCard(kinds: string[], lang: Lang) {
       { type: 'divider' },
       { type: 'section', text: { type: 'kmarkdown', content: T.rowKind[lang] } },
       ...group(kinds.map((name, i) => ({ value: `rs:k:${i}`, label: kindLabel(name, lang) }))),
-      { type: 'section', text: { type: 'kmarkdown', content: T.rowTime[lang] } },
-      ...group(TIME_CHOICES.map(m => ({ value: `rs:t:${m}`, label: timeLabel(m, lang), theme: m === 0 ? 'secondary' : 'info' }))),
       { type: 'divider' },
       ...group([
         { value: 'rs:x', label: T.cancelBtn[lang], theme: 'danger' },
@@ -280,7 +274,7 @@ async function advance(platform: 'kook' | 'discord', channelId: string, userId: 
   else await announce(platform, channelId, result.text);
 }
 
-/** 按钮：rs:k:<类型序号> 选类型；rs:t:<分钟> 选时间；rs:z:<序号> 选候选地图；rs:x 取消 */
+/** 按钮：rs:k:<类型序号> 选类型；rs:z:<序号> 选候选地图；rs:x 取消 */
 export async function handleResourceButton(click: ButtonClick) {
   const lang = await langOf(click.platform, click.userId, click.guildId);
   const [, action, a] = click.value.split(':');
@@ -297,12 +291,6 @@ export async function handleResourceButton(click: ButtonClick) {
     if (!kind) return click.reply(T.stale[lang]);
     return advance(click.platform, click.channelId, click.userId, click.guildId, key, { ...p, kind }, tell);
   }
-  if (action === 't') {
-    const minutes = Number(a);
-    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 24 * 60) return click.reply(T.stale[lang]);
-    const spawnTime = new Date(Math.floor((Date.now() + minutes * 60_000) / 60_000) * 60_000);
-    return advance(click.platform, click.channelId, click.userId, click.guildId, key, { ...p, spawnTime }, tell);
-  }
   if (action === 'z') {
     const zone = p.candidates?.[Number(a)];
     if (!zone) return click.reply(T.stale[lang]);
@@ -310,7 +298,34 @@ export async function handleResourceButton(click: ButtonClick) {
   }
 }
 
-/** 等着的人发了消息：当成地图名（对不上 / 对上好几个就提示） */
+/**
+ * 回复里拆出地图名和时间：「地图名 小时 分钟」（`northstrand du 1 20`）、「地图名 分钟」（`… 20`），
+ * 也认 1h20m / 1小时20分 / 20m / 18:40（UTC）。只写时间、只写地图名都行（另一样之前填过就用之前的）。
+ */
+export function parseZoneReply(text: string, now = new Date()): { zone: string; spawnTime: Date | null } {
+  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  const after = (minutes: number) => new Date(Math.floor((now.getTime() + minutes * 60_000) / 60_000) * 60_000);
+  const isNum = (t?: string) => Boolean(t && /^\d{1,4}$/.test(t));
+  const n = tokens.length;
+  if (n >= 2 && isNum(tokens[n - 2]) && isNum(tokens[n - 1])) {
+    const h = Number(tokens[n - 2]);
+    const m = Number(tokens[n - 1]);
+    if (h <= 24 && m < 60) return { zone: tokens.slice(0, -2).join(' '), spawnTime: after(h * 60 + m) };
+  }
+  if (n >= 1 && isNum(tokens[n - 1]) && Number(tokens[n - 1]) <= 24 * 60) return { zone: tokens.slice(0, -1).join(' '), spawnTime: after(Number(tokens[n - 1])) };
+  // 「1小时 20分」分开写的：最后两个词拼起来试（黑区地图名里没有数字，带数字的词才可能是时间）
+  if (n >= 2 && /\d/.test(tokens[n - 2])) {
+    const two = parseSpawnToken(`${tokens[n - 2]}${tokens[n - 1]}`, now);
+    if (two) return { zone: tokens.slice(0, -2).join(' '), spawnTime: two };
+  }
+  if (n >= 1) {
+    const one = parseSpawnToken(tokens[n - 1], now);
+    if (one) return { zone: tokens.slice(0, -1).join(' '), spawnTime: one };
+  }
+  return { zone: tokens.join(' '), spawnTime: null };
+}
+
+/** 等着的人发了消息：拆出地图名 + 时间（地图名对不上 / 对上好几个就提示） */
 async function handlePendingZone(message: ChatMessage, p: Pending, key: string) {
   const lang = await langOf(message.platform, message.authorId, message.guildId);
   const text = message.text.trim();
@@ -323,15 +338,20 @@ async function handlePendingZone(message: ChatMessage, p: Pending, key: string) 
     pending.delete(key);
     return tell(T.cancelled[lang]);
   }
-  const m = matchZone(text);
+  const parsed = parseZoneReply(text);
+  const next: Pending = { ...p, ...(parsed.spawnTime ? { spawnTime: parsed.spawnTime } : {}) };
+  if (!parsed.zone) return advance(message.platform, message.channelId, message.authorId, message.guildId, key, next, tell, message);
+  const m = matchZone(parsed.zone);
   if (!('zone' in m)) {
+    // 时间先记下，地图名再选 / 再回复
     if (m.candidates.length) {
-      pending.set(key, { ...p, candidates: m.candidates, expires: Date.now() + PENDING_MS });
-      return tell(fill(T.zonePick[lang], text), m.candidates.map((z, i) => ({ value: `rs:z:${i}`, label: z })));
+      pending.set(key, { ...next, candidates: m.candidates, expires: Date.now() + PENDING_MS });
+      return tell(fill(T.zonePick[lang], parsed.zone), m.candidates.map((z, i) => ({ value: `rs:z:${i}`, label: z })));
     }
-    return tell(fill(T.zoneMiss[lang], text));
+    pending.set(key, { ...next, expires: Date.now() + PENDING_MS });
+    return tell(fill(T.zoneMiss[lang], parsed.zone));
   }
-  return advance(message.platform, message.channelId, message.authorId, message.guildId, key, { ...p, zone: m.zone, candidates: undefined }, tell, message);
+  return advance(message.platform, message.channelId, message.authorId, message.guildId, key, { ...next, zone: m.zone, candidates: undefined }, tell, message);
 }
 
 /* ------------------------------ 文字命令 ------------------------------ */

@@ -205,7 +205,7 @@ function Resources() {
         <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>
           {tr('也可以用机器人申报：Discord 输入')} <code className="text-slate-200">/res</code> {tr('按提示选类型、地图、几分钟后刷；KOOK 发')} <code className="text-slate-200">/res</code>{' '}
-          {tr('点按钮选类型和时间，再回复地图名。熟练了也可以一句话写完：')} <code className="text-slate-200">/res 金球 Northstrand Dunes 20m</code>{' '}
+          {tr('点按钮选类型，再回复「地图名 小时 分钟」，比如 northstrand du 1 20。熟练了也可以一句话写完：')} <code className="text-slate-200">/res 金球 Northstrand Dunes 20m</code>{' '}
           {tr('（UTC 时间写 18:40，地图名写开头就行）')}
         </span>
       </div>

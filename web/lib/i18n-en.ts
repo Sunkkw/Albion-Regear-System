@@ -2979,4 +2979,5 @@ export const EN: Record<string, string> = {
   "按提示选类型、地图、几分钟后刷；KOOK 发": "and pick the type, zone and minutes from the prompts; on KOOK send",
   "点按钮选类型和时间，再回复地图名。熟练了也可以一句话写完：": "then tap the type and time buttons and reply with the zone name. Or write it in one line:",
   "（UTC 时间写 18:40，地图名写开头就行）": "(UTC time as 18:40; the start of the zone name is enough)",
+  "点按钮选类型，再回复「地图名 小时 分钟」，比如 northstrand du 1 20。熟练了也可以一句话写完：": "tap the type button, then reply with \"zone hours minutes\", e.g. northstrand du 1 20. Or write it in one line:",
 };
