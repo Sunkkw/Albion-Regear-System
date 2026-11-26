@@ -18,7 +18,7 @@ const ERRORS: ErrorTable = {
   "请填写黑区地图名": "Enter the black zone name",
   "请填写刷新时间（UTC）": "Enter the spawn time (UTC)",
   "刷新时间最多填 24 小时以内": "Spawn time must be within 24 hours",
-  "刷新时间已经过了 {0} 小时": "The spawn time is more than {0} hours ago",
+  "刷新时间已经过了 30 分钟，不用再报了": "That spawn was more than 30 minutes ago, no need to report it",
   "没有这条资源申报": "Resource report not found",
   "这个资源不开组队": "This resource has no group",
   "已经开了组队，请直接进组队": "A group is already open, join it directly",

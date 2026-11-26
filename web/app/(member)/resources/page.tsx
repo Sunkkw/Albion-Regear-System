@@ -59,6 +59,9 @@ const STATUS: Record<ResourceRow['status'], { label: string; cls: string }> = {
 };
 
 /** 刷新时间离现在：「12 分钟后」/「刷了 5 分钟」 */
+/** 刷新过了多久算结束（跟服务器一致） */
+const LIVE_MS = 30 * 60_000;
+
 function countdown(spawn: string, now: number) {
   const minutes = Math.round((new Date(spawn).getTime() - now) / 60_000);
   const abs = Math.abs(minutes);
@@ -110,18 +113,19 @@ function Resources() {
     if (!data || !linked || autoOpened) return;
     setAutoOpened(true);
     const row = data.reports.find(r => r.code === linked);
-    if (row && row.status !== 'active' && row.status !== 'grouped') setShowEnded(true);
+    if (row && !live(row)) setShowEnded(true);
     setTimeout(() => document.getElementById(`res-${linked}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
   }, [data, linked, autoOpened]);
 
-  const live = (r: ResourceRow) => r.status === 'active' || r.status === 'grouped';
+  // 刷新过了 30 分钟就算结束（服务器 30 秒内也会把它标成过期 / 组队自动提交）
+  const live = (r: ResourceRow) => (r.status === 'active' || r.status === 'grouped') && new Date(r.spawnTime).getTime() > now - LIVE_MS;
   const rows = useMemo(
     () =>
       (data?.reports ?? [])
         .filter(r => showEnded || live(r))
         .filter(r => !kindFilter.length || kindFilter.includes(r.kind))
         .filter(r => !zoneFilter || r.zone === zoneFilter),
-    [data, showEnded, kindFilter, zoneFilter]
+    [data, showEnded, kindFilter, zoneFilter, now]
   );
   // 地图上：按类型筛过的、还有效的（不受地图选中影响，不然点了一张图别的标记就没了）
   const markers = useMemo(() => {
@@ -131,7 +135,7 @@ function Resources() {
       by.set(r.zone, [...(by.get(r.zone) ?? []), r.kind]);
     }
     return [...by].map(([zone, kinds]) => ({ zone, kinds }));
-  }, [data, kindFilter]);
+  }, [data, kindFilter, now]);
 
   const act = (fn: () => Promise<unknown>, ok: string) => async () => {
     try {

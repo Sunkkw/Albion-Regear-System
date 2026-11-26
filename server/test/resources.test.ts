@@ -174,15 +174,33 @@ test('申报 → 报名 → 转成组队（报名的人自动进组）→ 组队
   assert.equal((await prisma.resourceReport.findUnique({ where: { code } }))?.status, 'active');
 });
 
-test('84 不开组；过期', async () => {
+test('84 不开组；刷新过了 30 分钟就结束，转成的组队自动提交', async () => {
   const { default: prisma } = await import('../src/db');
   const r = await import('../src/services/resources');
+  const g = await import('../src/services/attendanceGroups');
   const p = await player('Gatherer');
   const node = await r.createResourceReport(p, { kind: '8.4', zone: 'Timbertop Wood', spawnTime: ago(0) });
   assert.equal(node.report.kind, '84');
   await assert.rejects(r.signupResource(p, node.report.code, { characterId: 'char-Gatherer', role: 'DPS' }), /不开组队/);
-  // 刷新 4 小时前的 84 → 过期
-  await prisma.resourceReport.update({ where: { code: node.report.code }, data: { spawnTime: new Date(Date.now() - 4 * 3600_000) } });
+  await assert.rejects(r.createResourceReport(p, { kind: '金球', zone: 'Timbertop Wood', spawnTime: ago(31) }), /30 分钟/);
+  const recent = await r.createResourceReport(p, { kind: '金球', zone: 'Timbertop Wood', spawnTime: ago(20) });
+
+  // 一条开了组队（还在收人）
+  const q = await player('Quester');
+  const orb = await r.createResourceReport(q, { kind: '紫球', zone: 'Timbertop Wood', spawnTime: ago(0) });
+  const opened = await r.openGroupFromResource(q, orb.report.code, { characterId: 'char-Quester', role: 'DPS', count: 1, captain: 'Quester', time: ago(0), note: '', evidencePath: 'attendance/t/orb.png' });
+  assert.equal((await g.memberGroup(q, opened.code)).status, 'open');
+
+  // 都推到 31 分钟前 → 84 / 金球过期；紫球的组队自动提交审批
+  const old = new Date(Date.now() - 31 * 60_000);
+  await prisma.resourceReport.updateMany({ where: { code: { in: [node.report.code, recent.report.code, orb.report.code] } }, data: { spawnTime: old } });
   await r.expireResources();
-  assert.equal((await prisma.resourceReport.findUnique({ where: { code: node.report.code } }))?.status, 'expired');
+  const status = async (code: string) => (await prisma.resourceReport.findUnique({ where: { code } }))?.status;
+  assert.equal(await status(node.report.code), 'expired');
+  assert.equal(await status(recent.report.code), 'expired');
+  assert.equal(await status(orb.report.code), 'grouped');
+  const group = await g.memberGroup(q, opened.code);
+  assert.equal(group.status, 'pending', '组队自动提交审批');
+  // 再跑一次不会出错
+  await r.expireResources();
 });

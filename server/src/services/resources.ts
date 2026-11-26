@@ -20,13 +20,15 @@ import { hasPermission } from '../auth/session';
  *   - 没勾「可填数量」的（如金风、8.4）只进表格和地图，不开组（球风组队本来就不收这些类型）。
  *     出勤类型里没有 8.4 时，额外给一个「84」只进表格。
  *   - 同地图同类型 ±30 分钟已经有人报过：只提示，不拦截。
- *   - 过期：开组的过了申请时限（刷新时间 + claimWindowHours）还没开组 → 过期；不开组的刷新后 3 小时过期。
+ *   - 刷新时间过了 30 分钟：资源结束，不再显示（还没开组的 → 过期）；
+ *     已经转成组队、还在收人的组队自动提交审批（不用等发起人点「提交」）。
  */
 
 /** 出勤类型里没有 8.4 时额外给的（只进表格） */
 export const FALLBACK_NODE_KIND = '84';
 const DUPLICATE_WINDOW_MS = 30 * 60_000;
-const PLAIN_EXPIRE_MS = 3 * 3600_000;
+/** 刷新时间过了多久算结束 */
+export const RESOURCE_LIVE_MS = 30 * 60_000;
 const MAX_AHEAD_MS = 24 * 3600_000;
 const NOTE_MAX = 200;
 
@@ -87,16 +89,20 @@ function parseSpawnTime(raw: unknown, now = new Date()) {
   return floorMinute(date);
 }
 
-/** 过期：开组的过了申请时限没开组；只进表格的刷新后 3 小时 */
-export async function expireResources(settings?: Settings) {
-  const s = settings ?? (await getSettings());
-  const now = Date.now();
-  const plain = resourceKinds(s).filter(k => !k.grouped).map(k => k.name);
-  await prisma.resourceReport.updateMany({
-    where: { status: 'active', kind: { notIn: plain }, spawnTime: { lt: new Date(now - s.claimWindowHours * 3600_000) } },
-    data: { status: 'expired' },
-  });
-  await prisma.resourceReport.updateMany({ where: { status: 'active', kind: { in: plain }, spawnTime: { lt: new Date(now - PLAIN_EXPIRE_MS) } }, data: { status: 'expired' } });
+/**
+ * 刷新时间过了 30 分钟：还没开组的申报 → 过期；转成了组队、组队还在收人的 → 自动提交审批。
+ * 服务启动后每 30 秒跑一次，打开资源页 / 操作申报时也顺手跑。
+ */
+export async function expireResources() {
+  const cutoff = new Date(Date.now() - RESOURCE_LIVE_MS);
+  await prisma.resourceReport.updateMany({ where: { status: 'active', spawnTime: { lt: cutoff } }, data: { status: 'expired' } });
+  const due = await prisma.resourceReport.findMany({ where: { status: 'grouped', spawnTime: { lt: cutoff }, groupId: { not: null } }, select: { id: true, code: true, groupId: true } });
+  if (!due.length) return;
+  const groups = await prisma.attendanceGroup.findMany({ where: { id: { in: due.map(r => r.groupId!) }, status: 'open' }, select: { id: true, code: true } });
+  for (const g of groups) {
+    const { count } = await prisma.attendanceGroup.updateMany({ where: { id: g.id, status: 'open' }, data: { status: 'pending', submittedAt: new Date() } });
+    if (count) await audit({ id: 'system', name: '系统' }, 'attendanceGroup.submit', g.id, { code: g.code, auto: 'resource-ended', resource: due.find(r => r.groupId === g.id)?.code });
+  }
 }
 
 /* ------------------------------ 申报 ------------------------------ */
@@ -131,7 +137,7 @@ async function normalizeInput(input: ReportInput) {
   const zoneMatch = matchZone(String(input.zone ?? ''));
   if (!('zone' in zoneMatch)) throw badRequest(zoneMatch.candidates.length ? `地图名不对，是不是：${zoneMatch.candidates.join(' / ')}` : '请填写黑区地图名');
   const spawnTime = parseSpawnTime(input.spawnTime);
-  if (Date.now() - spawnTime.getTime() > settings.claimWindowHours * 3600_000) throw badRequest(`刷新时间已经过了 ${settings.claimWindowHours} 小时`);
+  if (Date.now() - spawnTime.getTime() > RESOURCE_LIVE_MS) throw badRequest('刷新时间已经过了 30 分钟，不用再报了');
   const note = typeof input.note === 'string' ? input.note.trim().slice(0, NOTE_MAX) || null : null;
   return { settings, kind, zone: zoneMatch.zone, spawnTime, note };
 }
@@ -245,7 +251,7 @@ export async function openGroupFromResource(member: Member, code: string, input:
  */
 export async function listResources(viewer: Member) {
   const settings = await getSettings();
-  await expireResources(settings);
+  await expireResources();
   const since = new Date(Date.now() - 24 * 3600_000);
   const rows = await prisma.resourceReport.findMany({
     where: { OR: [{ status: 'active' }, { spawnTime: { gte: since } }] },
