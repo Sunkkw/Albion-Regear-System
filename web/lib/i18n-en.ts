@@ -2973,4 +2973,6 @@ export const EN: Record<string, string> = {
   "不填就是现在": "Leave empty for now",
   "还有多久：小时填 0-24，分钟填 0-59": "Spawns in: hours 0-24, minutes 0-59",
   "出勤分数排行": "Score ranking",
+  "球 / 风 / 84 在哪、几点刷。能组队的球 / 风申报后自动开预约组：要去的先报名，打完后有人传截图开组队，报名的人自动进组，一个资源只开一个表；金风、84 这类只进表格。": "Where orbs / vortexes / 8.4 nodes are and when they spawn. Orb / vortex types that can be grouped open a signup group: sign up first; afterwards someone uploads the screenshot to open the group and everyone signed up joins automatically — one group per resource. Types like gold vortex and 8.4 only go on the board.",
+  "这个类型只进资源表，不开组队": "This type only goes on the board, no group",
 };

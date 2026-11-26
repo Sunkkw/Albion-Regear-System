@@ -13,16 +13,18 @@ import { hasPermission } from '../auth/session';
  * 资源申报（球 / 风 / 84）：成员在网站或机器人里报「什么资源、哪张黑区地图、几点刷」。
  *
  *   - 资源页左边是黑区地图（标出现在还有效的申报），右边是按时间排的表，可以按类型筛。
- *   - 球 / 风（出勤类型里可填数量的）自带一个「预约组」：其他人先报名（选角色 + 位置），
+ *   - 能报的类型 = 出勤类型里名字是球 / 风 / 8.4 的（不管有没有勾「可填数量」）。
+ *     勾了「可填数量」的自带一个「预约组」：其他人先报名（选角色 + 位置），
  *     打完后任何报名的人（或申报人）传球 / 风截图，就转成正式的球风组队（走原来的组队 → 提交 → 审批），
  *     报了名的人自动进组。一个资源只能转一个组队，解决同一个资源两三个人开表。
- *   - 84 只进表格和地图，不开组。
+ *   - 没勾「可填数量」的（如金风、8.4）只进表格和地图，不开组（球风组队本来就不收这些类型）。
+ *     出勤类型里没有 8.4 时，额外给一个「84」只进表格。
  *   - 同地图同类型 ±30 分钟已经有人报过：只提示，不拦截。
- *   - 过期：球 / 风过了申请时限（刷新时间 + claimWindowHours）还没开组 → 过期；84 刷新后 3 小时过期。
+ *   - 过期：开组的过了申请时限（刷新时间 + claimWindowHours）还没开组 → 过期；不开组的刷新后 3 小时过期。
  */
 
-/** 不开组的资源类型（不算出勤分） */
-export const PLAIN_RESOURCE_KINDS = ['84'];
+/** 出勤类型里没有 8.4 时额外给的（只进表格） */
+export const FALLBACK_NODE_KIND = '84';
 const DUPLICATE_WINDOW_MS = 30 * 60_000;
 const PLAIN_EXPIRE_MS = 3 * 3600_000;
 const MAX_AHEAD_MS = 24 * 3600_000;
@@ -38,36 +40,44 @@ async function uniqueCode() {
   throw new Error('生成短码失败');
 }
 
-/** 能申报的类型：出勤类型里的球 / 风（开组）+ 84（不开组） */
-export function resourceKinds(settings: Settings) {
-  const grouped = settings.attendanceTypes.filter(t => typeCountable(t)).map(t => ({ name: t.name, grouped: true }));
-  return [...grouped, ...PLAIN_RESOURCE_KINDS.filter(k => !grouped.some(g => g.name === k)).map(name => ({ name, grouped: false }))];
+/**
+ * 类型名 → 它代表什么：thing = 球 / 风 / 84，colors = 名字里出现的颜色（金紫蓝绿）。
+ * 设置里的名字可能是「金球」「金球/gold core」「蓝/绿风/bluegreenvortex」，中英文混着写，都认。
+ */
+const COLORS: Array<[string, RegExp]> = [
+  ['金', /金|gold|yellow|금|노랑/i],
+  ['紫', /紫|purple|보라/i],
+  ['蓝', /蓝|blue|파랑/i],
+  ['绿', /绿|green|초록/i],
+];
+export function kindSignature(text: string): { thing: '球' | '风' | '84' | null; colors: Set<string> } {
+  const t = text.toLowerCase();
+  const thing = /8\s*\.?\s*4/.test(t) ? '84' : /风|vortex|소용돌이/.test(t) ? '风' : /球|core|orb|구슬|코어/.test(t) ? '球' : null;
+  return { thing, colors: new Set(COLORS.filter(([, re]) => re.test(t)).map(([c]) => c)) };
 }
 
-const COLOR_ALIAS: Record<string, string> = { gold: '金', yellow: '金', purple: '紫', blue: '蓝', green: '绿', 금: '金', 보라: '紫', 파랑: '蓝', 초록: '绿' };
-const THING_ALIAS: Record<string, string> = { orb: '球', orbs: '球', core: '球', cores: '球', vortex: '风', 구슬: '球', 코어: '球', 소용돌이: '风' };
+/** 能申报的类型：出勤类型里名字是球 / 风 / 8.4 的；勾了「可填数量」的开组，其余只进表格 */
+export function resourceKinds(settings: Settings) {
+  const kinds = settings.attendanceTypes.filter(t => kindSignature(t.name).thing).map(t => ({ name: t.name, grouped: typeCountable(t) }));
+  if (!kinds.some(k => kindSignature(k.name).thing === '84')) kinds.push({ name: FALLBACK_NODE_KIND, grouped: false });
+  return kinds;
+}
 
-/** 把「金球」「蓝球」「gold orb」「8.4」之类认成设置里的类型名 */
+/** 把「金球」「蓝球」「gold orb」「8.4」「金风」之类认成设置里的类型名 */
 export function matchKind(settings: Settings, raw: string): string | null {
   const kinds = resourceKinds(settings).map(k => k.name);
   const text = raw.trim().toLowerCase();
   if (!text) return null;
-  const exact = kinds.find(k => k.toLowerCase() === text);
+  const exact = kinds.find(k => k.toLowerCase() === text || k.toLowerCase().split('/').map(x => x.trim()).includes(text));
   if (exact) return exact;
-  if (/^8\.?4$/.test(text)) return kinds.find(k => k === '84') ?? null;
-  // 英文 / 韩文：gold orb、goldorb、blue vortex
-  let zh = text;
-  for (const [k, v] of Object.entries(COLOR_ALIAS)) zh = zh.replace(new RegExp(k, 'g'), v);
-  for (const [k, v] of Object.entries(THING_ALIAS)) zh = zh.replace(new RegExp(`${k}\\b`, 'g'), v);
-  zh = zh.replace(/[\s_-]+/g, '');
-  // 「绿/蓝球」= 绿球 或 蓝球
-  for (const kind of kinds) {
-    const m = kind.match(/^(.+?)([球风])$/);
-    if (!m) continue;
-    const colors = m[1].split('/');
-    if (colors.some(c => `${c}${m[2]}` === zh)) return kind;
-  }
-  return null;
+  const want = kindSignature(text);
+  if (!want.thing) return null;
+  const candidates = kinds.filter(k => kindSignature(k).thing === want.thing);
+  if (want.thing === '84') return candidates[0] ?? null;
+  // 颜色要对上：「蓝球」找名字里有蓝的球；「绿/蓝球」两种颜色都认
+  if (!want.colors.size) return null;
+  const hit = candidates.filter(k => [...want.colors].every(c => kindSignature(k).colors.has(c)));
+  return hit.length === 1 ? hit[0] : hit.find(k => kindSignature(k).colors.size === want.colors.size) ?? hit[0] ?? null;
 }
 
 function parseSpawnTime(raw: unknown, now = new Date()) {
@@ -77,15 +87,16 @@ function parseSpawnTime(raw: unknown, now = new Date()) {
   return floorMinute(date);
 }
 
-/** 过期：球 / 风过了申请时限没开组；84 刷新后 3 小时 */
+/** 过期：开组的过了申请时限没开组；只进表格的刷新后 3 小时 */
 export async function expireResources(settings?: Settings) {
   const s = settings ?? (await getSettings());
   const now = Date.now();
+  const plain = resourceKinds(s).filter(k => !k.grouped).map(k => k.name);
   await prisma.resourceReport.updateMany({
-    where: { status: 'active', kind: { notIn: PLAIN_RESOURCE_KINDS }, spawnTime: { lt: new Date(now - s.claimWindowHours * 3600_000) } },
+    where: { status: 'active', kind: { notIn: plain }, spawnTime: { lt: new Date(now - s.claimWindowHours * 3600_000) } },
     data: { status: 'expired' },
   });
-  await prisma.resourceReport.updateMany({ where: { status: 'active', kind: { in: PLAIN_RESOURCE_KINDS }, spawnTime: { lt: new Date(now - PLAIN_EXPIRE_MS) } }, data: { status: 'expired' } });
+  await prisma.resourceReport.updateMany({ where: { status: 'active', kind: { in: plain }, spawnTime: { lt: new Date(now - PLAIN_EXPIRE_MS) } }, data: { status: 'expired' } });
 }
 
 /* ------------------------------ 申报 ------------------------------ */

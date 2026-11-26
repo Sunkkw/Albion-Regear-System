@@ -67,6 +67,57 @@ test('机器人命令：类型别名、地图名、相对 / UTC 时间', async (
   assert.equal(parseResourceCommand('随便聊天', kindOf, now), null);
 });
 
+test('线上的类型名（中英混写、金风 / 8.4 没勾可填数量）：都能报，金风和 8.4 只进表格', async () => {
+  const { matchKind, resourceKinds } = await import('../src/services/resources');
+  const { getSettings } = await import('../src/services/settings');
+  const base = await getSettings();
+  const t = (name: string, countable: boolean) => ({ name, score: 1, countable });
+  const settings = {
+    ...base,
+    attendanceTypes: [
+      t('ZVZ', false),
+      t('城堡/castle Main Timer', false),
+      t('8.4', false),
+      t('金风/gold vortex', false),
+      t('紫风/purple vortex', true),
+      t('蓝/绿风/bluegreenvortex', true),
+      t('金球/gold core', true),
+      t('紫球/purple core', true),
+      t('蓝球/blue core', true),
+      t('绿球/green core', true),
+    ],
+  };
+  const kinds = resourceKinds(settings);
+  assert.deepEqual(
+    kinds.map(k => [k.name, k.grouped]),
+    [
+      ['8.4', false],
+      ['金风/gold vortex', false],
+      ['紫风/purple vortex', true],
+      ['蓝/绿风/bluegreenvortex', true],
+      ['金球/gold core', true],
+      ['紫球/purple core', true],
+      ['蓝球/blue core', true],
+      ['绿球/green core', true],
+    ],
+    '有 8.4 类型就不再额外加 84；ZVZ / 城堡不算资源'
+  );
+  const kindOf = (raw: string) => matchKind(settings, raw);
+  assert.equal(kindOf('金风'), '金风/gold vortex');
+  assert.equal(kindOf('gold vortex'), '金风/gold vortex');
+  assert.equal(kindOf('金球'), '金球/gold core');
+  assert.equal(kindOf('gold orb'), '金球/gold core');
+  assert.equal(kindOf('蓝球'), '蓝球/blue core');
+  assert.equal(kindOf('绿球'), '绿球/green core');
+  assert.equal(kindOf('蓝风'), '蓝/绿风/bluegreenvortex');
+  assert.equal(kindOf('绿风'), '蓝/绿风/bluegreenvortex');
+  assert.equal(kindOf('purple vortex'), '紫风/purple vortex');
+  assert.equal(kindOf('84'), '8.4');
+  assert.equal(kindOf('8.4'), '8.4');
+  assert.equal(kindOf('ZVZ'), null);
+  assert.equal(kindOf('银球'), null);
+});
+
 test('申报 → 报名 → 转成组队（报名的人自动进组）→ 组队取消后申报可以重开', async () => {
   const { default: prisma } = await import('../src/db');
   const r = await import('../src/services/resources');

@@ -194,7 +194,7 @@ function Resources() {
     <>
       <PageHeader
         title={tr('资源表')}
-        subtitle={tr('球 / 风 / 84 在哪、几点刷。球 / 风申报后自动开预约组：要去的先报名，打完后有人传截图开组队，报名的人自动进组，一个资源只开一个表。')}
+        subtitle={tr('球 / 风 / 84 在哪、几点刷。能组队的球 / 风申报后自动开预约组：要去的先报名，打完后有人传截图开组队，报名的人自动进组，一个资源只开一个表；金风、84 这类只进表格。')}
         actions={
           <button className="btn-primary" onClick={() => setReporting(true)}>
             <Plus className="h-4 w-4" /> {tr('申报资源')}
@@ -464,7 +464,7 @@ function ReportModal({ kinds, zones, defaultZone, onClose, onDone }: { kinds: Li
               </button>
             ))}
           </div>
-          {kinds.find(k => k.name === kind && !k.grouped) && <div className="mt-1 text-xs text-slate-500">{tr('84 只进资源表，不开组队')}</div>}
+          {kinds.find(k => k.name === kind && !k.grouped) && <div className="mt-1 text-xs text-slate-500">{tr('这个类型只进资源表，不开组队')}</div>}
         </div>
         <Field label={tr('黑区地图名')} hint={tr('游戏里的英文名，写开头会自动补全')}>
           <input className="input" list="black-zone-names" value={zone} onChange={e => setZone(e.target.value)} placeholder="Northstrand Dunes" autoComplete="off" />

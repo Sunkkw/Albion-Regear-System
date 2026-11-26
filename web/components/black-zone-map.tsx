@@ -47,7 +47,7 @@ export function kindColor(kind: string) {
   if (/紫|purple/i.test(kind)) return '#a78bfa';
   if (/蓝|blue/i.test(kind)) return '#38bdf8';
   if (/绿|green/i.test(kind)) return '#34d399';
-  if (/84/.test(kind)) return '#f472b6';
+  if (/8\.?4/.test(kind)) return '#f472b6';
   return '#e2e8f0';
 }
 

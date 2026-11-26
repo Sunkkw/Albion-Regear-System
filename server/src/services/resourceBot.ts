@@ -81,9 +81,13 @@ export function parseResourceCommand(text: string, kindOf: (raw: string) => stri
   if (!match) return null;
   const tokens = match[2].trim().split(/\s+/).filter(Boolean);
   if (!tokens.length) return { usage: true as const };
-  let kind = tokens.length > 1 ? kindOf(`${tokens[0]} ${tokens[1]}`) : null;
-  let rest = kind ? tokens.slice(2) : tokens.slice(1);
-  if (!kind) kind = kindOf(tokens[0]);
+  // 先试第一个词（金球 / 8.4），认不出来再试前两个词（gold orb）
+  let kind = kindOf(tokens[0]);
+  let rest = tokens.slice(1);
+  if (!kind && tokens.length > 1) {
+    kind = kindOf(`${tokens[0]} ${tokens[1]}`);
+    rest = tokens.slice(2);
+  }
   if (!kind) return { badKind: tokens[0] };
   let spawnTime = now;
   if (rest.length > 1 || (rest.length === 1 && parseSpawnToken(rest[0], now))) {
