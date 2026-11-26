@@ -95,7 +95,7 @@ function click(value: string) {
 
 const lastKookContent = () => String(kk[kk.length - 1]?.body?.content ?? '');
 
-test('KOOK：/res → 按钮选类型 → 选 20 分钟后 → 回复地图名 → 申报成功', async () => {
+test('KOOK：/res → 一张卡片点类型、点 20 分钟后 → 回复地图名 → 申报成功', async () => {
   const { default: prisma } = await import('../src/db');
   const bot = await import('../src/services/resourceBot');
   const { resourceKinds } = await import('../src/services/resources');
@@ -104,25 +104,28 @@ test('KOOK：/res → 按钮选类型 → 选 20 分钟后 → 回复地图名 �
   const gold = kinds.indexOf('金球');
   assert.ok(gold >= 0);
 
-  // 不带参数的 /res：只给本人看的卡片（temp_target_id），有类型按钮和网页链接
+  // 不带参数的 /res：只给本人看的一张卡片（temp_target_id），类型和时间按钮都在上面，还有取消和网页链接
   await bot.handleResourceMessage(kookMsg('/res'));
   const card = kk[kk.length - 1].body;
   assert.equal(card.type, 10);
   assert.equal(card.temp_target_id, 'k-scout');
-  assert.match(card.content, /rs:k:\d/);
+  assert.match(card.content, new RegExp(`rs:k:${gold}`));
+  assert.match(card.content, /rs:t:20/);
+  assert.match(card.content, /rs:x/);
   assert.match(card.content, /\/resources/);
 
   const pickKind = click(`rs:k:${gold}`);
   await bot.handleResourceButton(pickKind.click);
-  assert.match(pickKind.replies[0].text, /金球/);
-  assert.ok(pickKind.replies[0].buttons?.some(b => b.value === `rs:k:${gold}`.replace('k', 't') + ':20'));
-
+  assert.match(pickKind.replies[0].text, /金球.*还没选时间.*请回复地图名/);
+  // 点错了再点一次就改
   const before = Date.now();
-  const pickTime = click(`rs:t:${gold}:20`);
+  const pickTime = click('rs:t:30');
   await bot.handleResourceButton(pickTime.click);
-  assert.match(pickTime.replies[0].text, /地图名/);
+  const pickTime2 = click('rs:t:20');
+  await bot.handleResourceButton(pickTime2.click);
+  assert.match(pickTime2.replies[0].text, /金球.*刷新 UTC.*请回复地图名/);
 
-  // 普通聊天里别人说话不影响；本人回复地图名就申报
+  // 别人说话不影响；本人回复地图名就申报
   await bot.handleResourceMessage({ ...kookMsg('哈哈'), authorId: 'someone-else' });
   assert.equal(await prisma.resourceReport.count(), 0);
   await bot.handleResourceMessage(kookMsg('northstrand du'));
@@ -134,37 +137,46 @@ test('KOOK：/res → 按钮选类型 → 选 20 分钟后 → 回复地图名 �
   assert.ok(minutes > 18 && minutes <= 20, `刷新时间约 20 分钟后（${minutes}）`);
   assert.match(lastKookContent(), /已申报/);
 
-  // 申报完就不再等地图名了：再说一句不会多报一条
+  // 申报完就不再等了：再说一句不会多报一条，按钮也过期
   await bot.handleResourceMessage(kookMsg('Timbertop Wood'));
   assert.equal(await prisma.resourceReport.count(), 1);
+  const late = click(`rs:k:${gold}`);
+  await bot.handleResourceButton(late.click);
+  assert.match(late.replies[0].text, /过期/);
 });
 
-test('KOOK：地图名对上好几个 → 按钮选；回复「取消」放弃', async () => {
+test('KOOK：顺序随便（先回复地图名再点按钮）；地图名对上好几个 → 按钮选；取消', async () => {
   const { default: prisma } = await import('../src/db');
   const bot = await import('../src/services/resourceBot');
   bot.clearPendingForTest();
-  await bot.handleResourceButton(click('rs:t:0:0').click);
+  const count = await prisma.resourceReport.count();
 
+  // 先回复地图名（对上好几个 → 候选按钮），选了候选，再点时间、类型
+  await bot.handleResourceMessage(kookMsg('/res'));
   await bot.handleResourceMessage(kookMsg('zzzzqqq'));
   assert.match(lastKookContent(), /没找到/);
   await bot.handleResourceMessage(kookMsg('northstrand'));
   const pick = kk[kk.length - 1].body;
   assert.equal(pick.type, 10);
   assert.match(pick.content, /rs:z:0/);
-  const before = await prisma.resourceReport.count();
-  const chosen = click('rs:z:0');
-  await bot.handleResourceButton(chosen.click);
-  assert.equal(await prisma.resourceReport.count(), before + 1);
-  assert.match(lastKookContent(), /已申报/, '选完在频道里公开发一条');
+  const zone = click('rs:z:0');
+  await bot.handleResourceButton(zone.click);
+  assert.match(zone.replies[0].text, /还没选类型.*还没选时间.*Northstrand/);
+  await bot.handleResourceButton(click('rs:t:0').click);
+  assert.equal(await prisma.resourceReport.count(), count, '还差类型，不申报');
+  const last = click('rs:k:0');
+  await bot.handleResourceButton(last.click);
+  assert.equal(await prisma.resourceReport.count(), count + 1);
+  assert.match(lastKookContent(), /已申报/, '三样齐了在频道里公开发一条');
 
-  await bot.handleResourceButton(click('rs:t:0:10').click);
-  await bot.handleResourceMessage(kookMsg('取消'));
+  // 取消：按钮或者回复「取消」
+  await bot.handleResourceMessage(kookMsg('/res'));
+  await bot.handleResourceButton(click('rs:x').click);
   await bot.handleResourceMessage(kookMsg('Timbertop Wood'));
-  assert.equal(await prisma.resourceReport.count(), before + 1);
-  // 过期的按钮
-  const stale = click('rs:z:0');
-  await bot.handleResourceButton(stale.click);
-  assert.match(stale.replies[0].text, /过期/);
+  await bot.handleResourceMessage(kookMsg('/res'));
+  await bot.handleResourceMessage(kookMsg('取消'));
+  await bot.handleResourceButton(click('rs:k:0').click);
+  assert.equal(await prisma.resourceReport.count(), count + 1);
 });
 
 test('KOOK 按钮上的类型名', async () => {

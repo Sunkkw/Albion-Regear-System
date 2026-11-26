@@ -1,5 +1,5 @@
 import { discordSend } from '../bot/discordRest';
-import { kookReplyCard, kookSend } from '../bot/kookRest';
+import { kookCard, kookReplyCard, kookSend } from '../bot/kookRest';
 import type { ButtonClick, ChatMessage, ReplyButton, SlashCommand } from '../bot/events';
 import { config } from '../config';
 import type { Lang } from '../lib/lang';
@@ -22,8 +22,9 @@ import { formatAt } from './timeCalc';
  *
  * 不想记格式的：
  *   - Discord：原生斜杠命令 /res，类型 / 地图必填（边打字边出候选），分钟必填，小时、备注选填
- *   - KOOK（没有原生命令）：只发 /res → 只有自己看得到的卡片，按钮选类型、选多久后刷，
- *     然后直接在频道回复地图名（5 分钟内有效，模糊匹配；对不上多个就给按钮选）。卡片上也有「去网页申报」。
+ *   - KOOK（没有原生命令）：只发 /res → 只有自己看得到的一张卡片，上面一排类型、一排「多久后刷」，
+ *     再在频道回复地图名；三样顺序随便，齐了就申报（5 分钟内有效，地图名模糊匹配，对上好几个就给按钮选）。
+ *     卡片上也有「取消」和「去网页申报」。
  */
 
 const COMMAND = /^[\/!！.。](res|resource|资源|报资源|자원)(?=\s|$)\s*(.*)$/i;
@@ -48,17 +49,18 @@ const T = {
     ko: '예약 그룹이 열렸습니다. 사이트에서 신청하세요: {0}',
   },
   plain: { zh: '查看资源表：{0}', en: 'Resource board: {0}', ko: '자원 표 보기: {0}' },
-  pickKind: { zh: '📍 申报资源：先选类型', en: '📍 Report a resource: pick the type', ko: '📍 자원 신고: 종류를 고르세요' },
-  pickTime: {
-    zh: '已选 **{0}**。多久后刷？（要填 UTC 时间就用文字命令：`/res 类型 地图 18:40`）',
-    en: 'Picked **{0}**. When does it spawn? (For a UTC time use the text command: `/res type zone 18:40`)',
-    ko: '**{0}** 선택. 언제 생성되나요? (UTC 시간은 텍스트 명령으로: `/res 종류 지역 18:40`)',
+  card: {
+    zh: '📍 **申报资源**：点**类型**、点**多久后刷**，再在这个频道直接回复**地图名**（英文，写开头就行，比如 `northstrand du`），顺序随便。5 分钟内有效，回复「取消」放弃。',
+    en: '📍 **Report a resource**: tap the **type** and **when it spawns**, and reply in this channel with the **zone name** (English, the start is enough, e.g. `northstrand du`) — any order. Valid for 5 minutes; reply "cancel" to give up.',
+    ko: '📍 **자원 신고**: **종류**와 **생성 시간**을 누르고, 이 채널에 **지역 이름**을 답장하세요 (영어, 앞부분만, 예: `northstrand du`). 순서는 상관없고 5분 안에 유효, 「취소」라고 하면 취소됩니다.',
   },
-  askZone: {
-    zh: '已选 **{0}** · 刷新 UTC `{1}`。\n请在这个频道直接**回复地图名**（英文，写开头就行，比如 `northstrand du`），5 分钟内有效；回复「取消」放弃。',
-    en: 'Picked **{0}** · spawns UTC `{1}`.\nNow **reply with the zone name** in this channel (English, the start is enough, e.g. `northstrand du`) within 5 minutes; reply "cancel" to give up.',
-    ko: '**{0}** · 생성 UTC `{1}` 선택.\n이 채널에 **지역 이름을 답장**하세요 (영어, 앞부분만, 예: `northstrand du`). 5분 안에 유효, 「취소」라고 하면 취소됩니다.',
-  },
+  rowKind: { zh: '**类型**', en: '**Type**', ko: '**종류**' },
+  rowTime: { zh: '**多久后刷**（UTC 时间请用文字命令 `/res 类型 地图 18:40`）', en: '**Spawns in** (for a UTC time use `/res type zone 18:40`)', ko: '**생성까지** (UTC 시간은 `/res 종류 지역 18:40`)' },
+  status: { zh: '已选：{0} · {1} · {2}', en: 'Selected: {0} · {1} · {2}', ko: '선택: {0} · {1} · {2}' },
+  noKind: { zh: '还没选类型', en: 'no type yet', ko: '종류 미선택' },
+  noTime: { zh: '还没选时间', en: 'no time yet', ko: '시간 미선택' },
+  noZone: { zh: '请回复地图名', en: 'reply with the zone name', ko: '지역 이름을 답장하세요' },
+  spawnAt: { zh: '刷新 UTC {0}', en: 'spawns UTC {0}', ko: '생성 UTC {0}' },
   zoneMiss: { zh: '❌ 没找到地图「{0}」，请重新回复地图名（英文）', en: '❌ No zone matches "{0}", reply with the zone name again (English)', ko: '❌ 「{0}」에 맞는 지역이 없습니다. 지역 이름을 다시 답장하세요 (영어)' },
   zonePick: { zh: '「{0}」对得上好几个地图，选一个：', en: '"{0}" matches several zones, pick one:', ko: '「{0}」에 맞는 지역이 여러 개입니다. 하나를 고르세요:' },
   cancelBtn: { zh: '取消', en: 'Cancel', ko: '취소' },
@@ -175,12 +177,16 @@ export async function botReport(platform: 'kook' | 'discord', userId: string, gu
 
 /* ------------------------------ KOOK 按钮流程 ------------------------------ */
 
-/** 选完类型和时间、等回复地图名的人（按 平台:频道:用户），5 分钟有效 */
+/**
+ * 发了不带参数的 /res 的人（按 平台:频道:用户）：一张卡片上点类型、点时间，回复地图名，顺序随便，三样齐了就申报。5 分钟有效。
+ */
 interface Pending {
-  kind: string;
-  spawnTime: Date;
-  expires: number;
+  kind?: string;
+  spawnTime?: Date;
+  zone?: string;
+  /** 地图名对上好几个时给的候选（按钮 rs:z:<序号>） */
   candidates?: string[];
+  expires: number;
 }
 const PENDING_MS = 5 * 60_000;
 const pending = new Map<string, Pending>();
@@ -204,85 +210,128 @@ const TIME_CHOICES = [0, 10, 20, 30, 45, 60];
 /** 按钮上的类型名：中文界面只留中文部分（「蓝/绿风/bluegreenvortex」→「蓝/绿风」），其他语言用全名 */
 export function kindLabel(name: string, lang: Lang) {
   if (lang !== 'zh') return name;
-  const zh = name.split('/').map(p => p.trim()).filter(p => /[\u4e00-\u9fff]/.test(p));
+  const zh = name.split('/').map(p => p.trim()).filter(p => /[一-鿿]/.test(p));
   return zh.length ? zh.join('/') : name;
 }
 
-function kindButtons(kinds: string[], lang: Lang): ReplyButton[] {
-  return [
-    ...kinds.map((name, i) => ({ value: `rs:k:${i}`, label: kindLabel(name, lang) })),
-    { value: '', label: T.web[lang], url: `${config.publicUrl}/resources` },
-  ];
+const timeLabel = (m: number, lang: Lang) => (m === 0 ? T.now[lang] : m === 60 ? T.inHour[lang] : fill(T.inMin[lang], String(m)));
+
+/** 一张卡片：说明 + 类型一排 + 时间一排 + 网页链接（KOOK 每组最多 4 个按钮） */
+export function reportCard(kinds: string[], lang: Lang) {
+  const group = (buttons: Array<{ value?: string; label: string; url?: string; theme?: string }>) => {
+    const out: unknown[] = [];
+    for (let i = 0; i < buttons.length; i += 4)
+      out.push({
+        type: 'action-group',
+        elements: buttons.slice(i, i + 4).map(b => ({
+          type: 'button',
+          theme: b.theme ?? 'primary',
+          ...(b.url ? { click: 'link', value: b.url } : { click: 'return-val', value: b.value }),
+          text: { type: 'plain-text', content: b.label.slice(0, 40) },
+        })),
+      });
+    return out;
+  };
+  return kookCard(
+    [
+      { type: 'section', text: { type: 'kmarkdown', content: T.card[lang] } },
+      { type: 'divider' },
+      { type: 'section', text: { type: 'kmarkdown', content: T.rowKind[lang] } },
+      ...group(kinds.map((name, i) => ({ value: `rs:k:${i}`, label: kindLabel(name, lang) }))),
+      { type: 'section', text: { type: 'kmarkdown', content: T.rowTime[lang] } },
+      ...group(TIME_CHOICES.map(m => ({ value: `rs:t:${m}`, label: timeLabel(m, lang), theme: m === 0 ? 'secondary' : 'info' }))),
+      { type: 'divider' },
+      ...group([
+        { value: 'rs:x', label: T.cancelBtn[lang], theme: 'danger' },
+        { label: T.web[lang], url: `${config.publicUrl}/resources`, theme: 'secondary' },
+      ]),
+    ],
+    'info'
+  );
 }
 
-/** KOOK 发了不带参数的 /res：给本人一张选类型的卡片 */
+function statusLine(p: Pending, lang: Lang) {
+  return fill(
+    T.status[lang],
+    p.kind ? `**${kindLabel(p.kind, lang)}**` : T.noKind[lang],
+    p.spawnTime ? fill(T.spawnAt[lang], `\`${formatAt(p.spawnTime, 0, lang).slice(-5)}\``) : T.noTime[lang],
+    p.zone ? `**${p.zone}**` : T.noZone[lang]
+  );
+}
+
+/** 发了不带参数的 /res：给本人一张卡片，开始等 */
 async function startKookFlow(message: ChatMessage, lang: Lang) {
   const kinds = resourceKinds(await getSettings()).map(k => k.name);
-  await kookSend(message.channelId, 10, kookReplyCard(T.pickKind[lang], kindButtons(kinds, lang)), { tempTargetId: message.authorId });
+  pending.set(pendingKey(message.platform, message.channelId, message.authorId), { expires: Date.now() + PENDING_MS });
+  await kookSend(message.channelId, 10, reportCard(kinds, lang), { tempTargetId: message.authorId });
 }
 
-function timeButtons(kindIdx: number, lang: Lang): ReplyButton[] {
-  return TIME_CHOICES.map(m => ({ value: `rs:t:${kindIdx}:${m}`, label: m === 0 ? T.now[lang] : m === 60 ? T.inHour[lang] : fill(T.inMin[lang], String(m)), secondary: m === 0 }));
+/** 三样齐了就申报（频道里公开发结果），否则告诉本人还差什么 */
+async function advance(platform: 'kook' | 'discord', channelId: string, userId: string, guildId: string | null, key: string, p: Pending, tell: (text: string, buttons?: ReplyButton[]) => Promise<void>, quote?: ChatMessage) {
+  const lang = await langOf(platform, userId, guildId);
+  if (!p.kind || !p.spawnTime || !p.zone) {
+    pending.set(key, { ...p, expires: Date.now() + PENDING_MS });
+    return tell(statusLine(p, lang));
+  }
+  pending.delete(key);
+  const result = await botReport(platform, userId, guildId, { kind: p.kind, zone: p.zone, spawnTime: p.spawnTime });
+  if (!result.ok) return tell(result.text);
+  if (quote) await reply(quote, result.text);
+  else await announce(platform, channelId, result.text);
 }
 
-/** 按钮：rs:k:<类型> → 选时间；rs:t:<类型>:<分钟> → 等回复地图名；rs:z:<序号> → 选候选地图；rs:x → 取消 */
+/** 按钮：rs:k:<类型序号> 选类型；rs:t:<分钟> 选时间；rs:z:<序号> 选候选地图；rs:x 取消 */
 export async function handleResourceButton(click: ButtonClick) {
   const lang = await langOf(click.platform, click.userId, click.guildId);
-  const [, action, a, b] = click.value.split(':');
-  const kinds = resourceKinds(await getSettings()).map(k => k.name);
+  const [, action, a] = click.value.split(':');
   const key = pendingKey(click.platform, click.channelId, click.userId);
-  if (action === 'k' || action === 't') {
-    const kind = kinds[Number(a)];
-    if (!kind) return click.reply(T.stale[lang]);
-    if (action === 'k') return click.reply(fill(T.pickTime[lang], kind), timeButtons(Number(a), lang));
-    const minutes = Number(b);
-    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 24 * 60) return click.reply(T.stale[lang]);
-    const spawnTime = new Date(Math.floor((Date.now() + minutes * 60_000) / 60_000) * 60_000);
-    pending.set(key, { kind, spawnTime, expires: Date.now() + PENDING_MS });
-    return click.reply(fill(T.askZone[lang], kind, formatAt(spawnTime, 0, lang)), [{ value: 'rs:x', label: T.cancelBtn[lang], secondary: true }]);
-  }
   if (action === 'x') {
     pending.delete(key);
     return click.reply(T.cancelled[lang]);
   }
+  const p = takePending(key);
+  if (!p) return click.reply(T.stale[lang]);
+  const tell = (text: string, buttons?: ReplyButton[]) => click.reply(text, buttons);
+  if (action === 'k') {
+    const kind = resourceKinds(await getSettings()).map(k => k.name)[Number(a)];
+    if (!kind) return click.reply(T.stale[lang]);
+    return advance(click.platform, click.channelId, click.userId, click.guildId, key, { ...p, kind }, tell);
+  }
+  if (action === 't') {
+    const minutes = Number(a);
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 24 * 60) return click.reply(T.stale[lang]);
+    const spawnTime = new Date(Math.floor((Date.now() + minutes * 60_000) / 60_000) * 60_000);
+    return advance(click.platform, click.channelId, click.userId, click.guildId, key, { ...p, spawnTime }, tell);
+  }
   if (action === 'z') {
-    const p = takePending(key);
-    const zone = p?.candidates?.[Number(a)];
-    if (!p || !zone) return click.reply(T.stale[lang]);
-    pending.delete(key);
-    const result = await botReport(click.platform, click.userId, click.guildId, { kind: p.kind, zone, spawnTime: p.spawnTime });
-    if (!result.ok) return click.reply(result.text);
-    await announce(click.platform, click.channelId, result.text);
-    return click.reply('✅');
+    const zone = p.candidates?.[Number(a)];
+    if (!zone) return click.reply(T.stale[lang]);
+    return advance(click.platform, click.channelId, click.userId, click.guildId, key, { ...p, zone, candidates: undefined }, tell);
   }
 }
 
-/** 等着回复地图名的人发了消息：对地图名 */
+/** 等着的人发了消息：当成地图名（对不上 / 对上好几个就提示） */
 async function handlePendingZone(message: ChatMessage, p: Pending, key: string) {
   const lang = await langOf(message.platform, message.authorId, message.guildId);
   const text = message.text.trim();
-  const tempTo = message.platform === 'kook' ? { tempTargetId: message.authorId } : {};
-  const say = async (body: string, buttons?: ReplyButton[]) => {
-    if (message.platform === 'kook') {
-          if (buttons?.length) await kookSend(message.channelId, 10, kookReplyCard(body, buttons), tempTo);
-      else await kookSend(message.channelId, 9, body, tempTo);
-    } else await reply(message, body);
+  const tell = async (body: string, buttons?: ReplyButton[]) => {
+    if (message.platform !== 'kook') return reply(message, body);
+    if (buttons?.length) await kookSend(message.channelId, 10, kookReplyCard(body, buttons), { tempTargetId: message.authorId });
+    else await kookSend(message.channelId, 9, body, { tempTargetId: message.authorId });
   };
   if (/^(取消|cancel|취소)$/i.test(text)) {
     pending.delete(key);
-    return say(T.cancelled[lang]);
+    return tell(T.cancelled[lang]);
   }
   const m = matchZone(text);
   if (!('zone' in m)) {
     if (m.candidates.length) {
       pending.set(key, { ...p, candidates: m.candidates, expires: Date.now() + PENDING_MS });
-      return say(fill(T.zonePick[lang], text), m.candidates.map((z, i) => ({ value: `rs:z:${i}`, label: z })));
+      return tell(fill(T.zonePick[lang], text), m.candidates.map((z, i) => ({ value: `rs:z:${i}`, label: z })));
     }
-    return say(fill(T.zoneMiss[lang], text));
+    return tell(fill(T.zoneMiss[lang], text));
   }
-  pending.delete(key);
-  const result = await botReport(message.platform, message.authorId, message.guildId, { kind: p.kind, zone: m.zone, spawnTime: p.spawnTime });
-  await reply(message, result.text);
+  return advance(message.platform, message.channelId, message.authorId, message.guildId, key, { ...p, zone: m.zone, candidates: undefined }, tell, message);
 }
 
 /* ------------------------------ 文字命令 ------------------------------ */
