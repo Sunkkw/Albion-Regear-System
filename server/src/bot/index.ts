@@ -4,7 +4,7 @@ import { handleTicketButton } from '../services/tickets';
 import { handleCtaButton } from '../services/ctaBot';
 import { handleBridgeMessage } from '../services/bridge';
 import { handleTimeMessage } from '../services/timeCalc';
-import { handleResourceMessage } from '../services/resourceBot';
+import { handleResourceButton, handleResourceMessage, resourceSlashCommand } from '../services/resourceBot';
 import { botStatus, type BotHandlers } from './events';
 import { startDiscord, stopDiscord } from './discordGateway';
 import { startKook, stopKook } from './kookGateway';
@@ -22,8 +22,10 @@ export const handlers: BotHandlers = {
     gw: async click => click.reply(await joinGiveaway(click)),
     tk: handleTicketButton,
     cta: handleCtaButton,
+    rs: handleResourceButton,
   },
   messages: [handleBridgeMessage, handleTimeMessage, handleResourceMessage],
+  slash: { res: resourceSlashCommand },
 };
 
 let drawTimer: NodeJS.Timeout | null = null;

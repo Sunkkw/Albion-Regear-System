@@ -1,7 +1,8 @@
-import { Client, Events, GatewayIntentBits, MessageFlags, Options, type ButtonInteraction, type Message } from 'discord.js';
+import { Client, Events, GatewayIntentBits, MessageFlags, Options, type AutocompleteInteraction, type ButtonInteraction, type ChatInputCommandInteraction, type Guild, type Message } from 'discord.js';
 import { config } from '../config';
 import { discordButtons } from './discordRest';
 import { botStatus, dispatchButton, dispatchMessage, type BotHandlers } from './events';
+import { translateError } from '../lib/i18nErrors';
 
 /**
  * Discord Gateway：只用来「收」——按钮点击、频道消息。发消息一律走 REST（discordRest.ts）。
@@ -73,6 +74,54 @@ async function onButton(handlers: BotHandlers, interaction: ButtonInteraction) {
   }
 }
 
+
+/** 把斜杠命令注册到这个服务器（服务器命令马上生效；全局命令要等最多一小时） */
+async function registerSlash(handlers: BotHandlers, guild: Guild) {
+  const defs = Object.values(handlers.slash ?? {}).map(c => c.definition);
+  if (!defs.length) return;
+  try {
+    await guild.commands.set(defs as never);
+  } catch (error) {
+    // 机器人进服务器时没给 applications.commands 权限：斜杠命令用不了，文字命令照常
+    console.warn(`[bot:discord] 注册斜杠命令失败（${guild.name}）:`, (error as Error).message);
+  }
+}
+
+async function onAutocomplete(handlers: BotHandlers, interaction: AutocompleteInteraction) {
+  const command = handlers.slash?.[interaction.commandName];
+  const focused = interaction.options.getFocused(true);
+  const choices = command?.autocomplete ? await command.autocomplete(focused.name, String(focused.value ?? ''), { userId: interaction.user.id, guildId: interaction.guildId }).catch(() => []) : [];
+  await interaction.respond(choices.slice(0, 25).map(c => ({ name: c.name.slice(0, 100), value: c.value.slice(0, 100) }))).catch(() => undefined);
+}
+
+async function onSlash(handlers: BotHandlers, interaction: ChatInputCommandInteraction) {
+  const command = handlers.slash?.[interaction.commandName];
+  if (!command) return;
+  const options: Record<string, string | number | boolean | undefined> = {};
+  for (const o of interaction.options.data) options[o.name] = o.value as string | number | boolean | undefined;
+  try {
+    await command.run({
+      userId: interaction.user.id,
+      guildId: interaction.guildId,
+      channelId: interaction.channelId,
+      options,
+      reply: async (text, pub, buttons) => {
+        const payload = {
+          content: text,
+          components: buttons?.length ? discordButtons(buttons.map(b => ({ customId: b.value, url: b.url, label: b.label, style: b.danger ? 4 : b.secondary ? 2 : 1 }))) : [],
+          allowedMentions: { parse: [] },
+        };
+        if (interaction.replied || interaction.deferred) await interaction.followUp({ ...payload, ephemeral: !pub } as never);
+        else await interaction.reply({ ...payload, ephemeral: !pub } as never);
+      },
+    });
+  } catch (error) {
+    const text = `❌ ${translateError((error as Error).message || '出错了，稍后再试', 'zh')}`;
+    if (interaction.replied || interaction.deferred) await interaction.followUp({ content: text, ephemeral: true }).catch(() => undefined);
+    else await interaction.reply({ content: text, ephemeral: true }).catch(() => undefined);
+  }
+}
+
 function onMessage(handlers: BotHandlers, message: Message) {
   if (!message.guildId || message.author.bot || message.webhookId || message.system) return;
   void dispatchMessage(handlers, {
@@ -95,12 +144,16 @@ export async function startDiscord(handlers: BotHandlers): Promise<void> {
     const c = makeClient(withContent);
     c.on(Events.InteractionCreate, interaction => {
       if (interaction.isButton()) void onButton(handlers, interaction).catch(error => console.error('[bot:discord] 按钮处理失败:', (error as Error).message));
+      else if (interaction.isAutocomplete()) void onAutocomplete(handlers, interaction);
+      else if (interaction.isChatInputCommand()) void onSlash(handlers, interaction).catch(error => console.error('[bot:discord] 斜杠命令处理失败:', (error as Error).message));
     });
     c.on(Events.MessageCreate, message => onMessage(handlers, message));
     c.on(Events.ClientReady, ready => {
       botStatus.discord = { connected: true, user: ready.user.tag, messageContent: withContent, error: withContent ? null : '没有 Message Content 权限：消息互通收不到 DC 文字', since: new Date() };
       console.log(`[bot:discord] 已连接：${ready.user.tag}${withContent ? '' : '（无 Message Content）'}`);
+      for (const guild of ready.guilds.cache.values()) void registerSlash(handlers, guild);
     });
+    c.on(Events.GuildCreate, guild => void registerSlash(handlers, guild));
     c.on(Events.ShardDisconnect, () => (botStatus.discord.connected = false));
     c.on(Events.ShardResume, () => (botStatus.discord.connected = true));
     c.on(Events.Error, error => (botStatus.discord.error = error.message));

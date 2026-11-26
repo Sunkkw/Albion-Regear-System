@@ -2975,4 +2975,8 @@ export const EN: Record<string, string> = {
   "出勤分数排行": "Score ranking",
   "球 / 风 / 84 在哪、几点刷。能组队的球 / 风申报后自动开预约组：要去的先报名，打完后有人传截图开组队，报名的人自动进组，一个资源只开一个表；金风、84 这类只进表格。": "Where orbs / vortexes / 8.4 nodes are and when they spawn. Orb / vortex types that can be grouped open a signup group: sign up first; afterwards someone uploads the screenshot to open the group and everyone signed up joins automatically — one group per resource. Types like gold vortex and 8.4 only go on the board.",
   "这个类型只进资源表，不开组队": "This type only goes on the board, no group",
+  "也可以用机器人申报：Discord 输入": "You can also report with the bot: on Discord type",
+  "按提示选类型、地图、几分钟后刷；KOOK 发": "and pick the type, zone and minutes from the prompts; on KOOK send",
+  "点按钮选类型和时间，再回复地图名。熟练了也可以一句话写完：": "then tap the type and time buttons and reply with the zone name. Or write it in one line:",
+  "（UTC 时间写 18:40，地图名写开头就行）": "(UTC time as 18:40; the start of the zone name is enough)",
 };

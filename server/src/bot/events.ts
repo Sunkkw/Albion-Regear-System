@@ -55,10 +55,31 @@ export interface ChatMessage {
   attachments: ChatAttachment[];
 }
 
+/** Discord 斜杠命令（KOOK 没有原生命令）：Bot 连上后注册到每个服务器（服务器命令马上生效） */
+export interface SlashInvocation {
+  userId: string;
+  guildId: string | null;
+  channelId: string;
+  /** 选项值（按选项的英文 name） */
+  options: Record<string, string | number | boolean | undefined>;
+  /** 回复：pub = 频道里大家都看得到，否则只有发命令的人看得到 */
+  reply(text: string, pub?: boolean, buttons?: ReplyButton[]): Promise<void>;
+}
+
+export interface SlashCommand {
+  /** Discord API 的命令定义（RESTPostAPIApplicationCommandsJSONBody） */
+  definition: Record<string, unknown>;
+  /** 自动补全：正在填的选项名 + 已经打的字 → 候选（最多 25 个） */
+  autocomplete?(option: string, value: string, ctx: { userId: string; guildId: string | null }): Promise<Array<{ name: string; value: string }>>;
+  run(invocation: SlashInvocation): Promise<void>;
+}
+
 export interface BotHandlers {
   /** 按按钮值的前缀分发，如 "gw" → 抽奖 */
   buttons: Record<string, (click: ButtonClick) => Promise<void>>;
   messages: Array<(message: ChatMessage) => Promise<void>>;
+  /** Discord 斜杠命令，按命令名 */
+  slash?: Record<string, SlashCommand>;
 }
 
 export async function dispatchButton(handlers: BotHandlers, click: ButtonClick): Promise<boolean> {
