@@ -52,7 +52,7 @@ export async function autoLockGroups(settings?: Settings) {
 }
 
 /** 角色能不能用来交出勤：自己的、还在会里、公会统计出勤 */
-async function ownCharacter(member: Member, characterId: unknown) {
+export async function ownCharacter(member: Member, characterId: unknown) {
   const character = await prisma.character.findUnique({ where: { id: String(characterId ?? '') } });
   if (!character || character.memberId !== member.id) throw badRequest('请选择你绑定的角色');
   if (!character.inGuild) throw forbidden(`「${character.name}」已离会，不能再申请出勤`);
@@ -195,6 +195,8 @@ export async function cancelAttendanceGroup(member: Member, code: string) {
   if (group.status !== 'open' && group.status !== 'pending') throw badRequest('已经审批过的组队不能取消');
   const { count } = await prisma.attendanceGroup.deleteMany({ where: { id: group.id, status: { in: ['open', 'pending'] } } });
   if (!count) throw badRequest('已经审批过的组队不能取消');
+  // 从资源申报开的组：申报退回「有效」，可以重新开
+  await prisma.resourceReport.updateMany({ where: { groupId: group.id }, data: { status: 'active', groupId: null } });
   await Promise.all([unlinkUpload(group.evidencePath), unlinkUpload(group.teamEvidencePath), ...group.entries.map(e => unlinkUpload(e.evidencePath))]);
   await audit({ id: member.id, name: member.displayName }, 'attendanceGroup.cancel', group.id, { code: group.code });
 }

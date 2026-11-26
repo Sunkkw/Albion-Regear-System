@@ -4,6 +4,7 @@ import { handleTicketButton } from '../services/tickets';
 import { handleCtaButton } from '../services/ctaBot';
 import { handleBridgeMessage } from '../services/bridge';
 import { handleTimeMessage } from '../services/timeCalc';
+import { handleResourceMessage } from '../services/resourceBot';
 import { botStatus, type BotHandlers } from './events';
 import { startDiscord, stopDiscord } from './discordGateway';
 import { startKook, stopKook } from './kookGateway';
@@ -13,6 +14,7 @@ import { startKook, stopKook } from './kookGateway';
  *   - DC Gateway + KOOK WebSocket：收按钮点击（抽奖 / Ticket / CTA 报名）和频道消息（消息互通）
  *   - 每 30 秒检查一次到时间的抽奖，自动开奖
  *   - 时间计算器：任何频道发「/time 3h20m」回复那时的 UTC / 当地时间
+ *   - 资源申报：「/res 金球 地图名 20m」（见 resourceBot.ts）
  */
 
 export const handlers: BotHandlers = {
@@ -21,7 +23,7 @@ export const handlers: BotHandlers = {
     tk: handleTicketButton,
     cta: handleCtaButton,
   },
-  messages: [handleBridgeMessage, handleTimeMessage],
+  messages: [handleBridgeMessage, handleTimeMessage, handleResourceMessage],
 };
 
 let drawTimer: NodeJS.Timeout | null = null;

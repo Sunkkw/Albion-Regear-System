@@ -11,6 +11,7 @@ import {
   CalendarPlus,
   HandCoins,
   UsersRound,
+  MapPinned,
   ClipboardCheck,
   ClipboardList,
   Coins,
@@ -227,6 +228,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
     ...(me.attendanceCharacterIds.length
       ? [
           { href: '/attendance-apply', label: tr('出勤申请'), icon: CalendarPlus },
+          { href: '/resources', label: tr('资源表'), icon: MapPinned },
           { href: '/attendance-groups', label: tr('球风组队'), icon: UsersRound },
           { href: '/attendance-scores', label: tr('出勤分数'), icon: Trophy },
         ]

@@ -72,6 +72,7 @@ model Member {
   tags             MemberTag[]
   attendanceClaims AttendanceClaim[]
   attendanceGroups AttendanceGroup[]
+  resourceReports  ResourceReport[]
   mealTickets      MealTicket[]
   feedbacks        Feedback[]
   auctionsSold     Auction[]         @relation("AuctionSeller")
@@ -142,26 +143,26 @@ model MemberTag {
 
 // 本公会成员的死亡（后台自动同步，与是否绑定无关）
 model Death {
-  eventId         Int      @id
-  timestamp       DateTime
-  victimId        String
-  victimName      String
-  victimGuildId   String? // 死者所在的自家公会
-  victimIp        Int      @default(0)
-  killerId        String
-  killerName      String
-  killerGuild     String?
-  killerAlliance  String?
-  killerIp        Int      @default(0)
-  battleId        Int?
-  killArea        String?
-  fame            Int      @default(0)
-  participants    Int      @default(0)
-  victimEquipJson String
-  killerEquipJson String
+  eventId             Int      @id
+  timestamp           DateTime
+  victimId            String
+  victimName          String
+  victimGuildId       String? // 死者所在的自家公会
+  victimIp            Int      @default(0)
+  killerId            String
+  killerName          String
+  killerGuild         String?
+  killerAlliance      String?
+  killerIp            Int      @default(0)
+  battleId            Int?
+  killArea            String?
+  fame                Int      @default(0)
+  participants        Int      @default(0)
+  victimEquipJson     String
+  killerEquipJson     String
   victimInventoryJson String? // 死的时候背包里的东西 [{Type,Count}]；null = 这条存的时候还没存背包（2026-11-16 前）
-  archived        Boolean  @default(false) // 成员自己归档（不想申请）
-  syncedAt        DateTime @default(now())
+  archived            Boolean  @default(false) // 成员自己归档（不想申请）
+  syncedAt            DateTime @default(now())
 
   @@index([victimId, timestamp])
   @@index([timestamp])
@@ -484,6 +485,41 @@ model AttendanceGroupEntry {
   @@unique([groupId, memberId])
   @@unique([groupId, characterId])
   @@index([characterId])
+}
+
+// 资源申报（球 / 风 / 84）：谁在哪张黑区地图看到了什么、什么时候刷。
+// 球 / 风会带一个「预约组」：大家先报名（ResourceSignup），打完后有人传球 / 风截图转成正式组队（groupId），报名的人自动进组。
+model ResourceReport {
+  id         String           @id @default(cuid())
+  code       String           @unique // 链接短码
+  kind       String // 资源类型（出勤类型名，如 金球；或 84）
+  zone       String // 地图名（游戏里的英文名）
+  spawnTime  DateTime // 刷新时间（UTC，精确到分钟）
+  note       String?
+  reporterId String
+  source     String           @default("web") // web | kook | discord
+  status     String           @default("active") // active | grouped 已转组队 | cancelled 取消 | expired 过期没人开
+  groupId    String?          @unique // 转成的正式组队
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  reporter   Member           @relation(fields: [reporterId], references: [id])
+  signups    ResourceSignup[]
+
+  @@index([status, spawnTime])
+  @@index([zone, kind, spawnTime])
+}
+
+model ResourceSignup {
+  id            String         @id @default(cuid())
+  reportId      String
+  memberId      String
+  characterId   String
+  characterName String
+  role          String
+  createdAt     DateTime       @default(now())
+  report        ResourceReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, memberId])
 }
 
 // 公会成员名单快照（成员统计 / 当前成员与历史成员）
@@ -1147,31 +1183,31 @@ model LootProof {
 }
 
 model LootDue {
-  id             String    @id @default(cuid())
+  id             String        @id @default(cuid())
   dayId          String
   player         String // 小写角色名
   displayName    String // 日志里的原样
   memberId       String?
-  missingCount   Int       @default(0)
-  missingValue   Int       @default(0)
-  waivedAll      Boolean   @default(false)
+  missingCount   Int           @default(0)
+  missingValue   Int           @default(0)
+  waivedAll      Boolean       @default(false)
   waivedItems    String? // JSON：豁免的 item_id 列表
   waiveNote      String?
   memberDoneAt   DateTime? // 成员点了「我已交」
   disputeNote    String? // 成员申诉
   disputeImages  String? // JSON：申诉截图（uploads 相对路径）
   disputedAt     DateTime?
-  doneAll        Boolean   @default(false) // 管理手动标「这个人已交」
+  doneAll        Boolean       @default(false) // 管理手动标「这个人已交」
   doneItems      String? // JSON：管理手动标「已交」的 item_id 列表
-  noDeathOffset  Boolean   @default(false) // 管理关掉「死亡掉落」抵扣（背包里的是他自己的东西）
-  notifyCount    Int       @default(0)
+  noDeathOffset  Boolean       @default(false) // 管理关掉「死亡掉落」抵扣（背包里的是他自己的东西）
+  notifyCount    Int           @default(0)
   lastNotifiedAt DateTime?
-  deductTarget   Int       @default(0) // 要扣的 BA币（可以手动改）；已扣 = 流水里 lootDueId 的合计
-  staffUnread    Boolean   @default(false) // 留言：成员发了、还没有管理打开看
-  memberUnread   Boolean   @default(false) // 留言：管理发了、成员还没看
+  deductTarget   Int           @default(0) // 要扣的 BA币（可以手动改）；已扣 = 流水里 lootDueId 的合计
+  staffUnread    Boolean       @default(false) // 留言：成员发了、还没有管理打开看
+  memberUnread   Boolean       @default(false) // 留言：管理发了、成员还没看
   lastMessageAt  DateTime?
-  updatedAt      DateTime  @updatedAt
-  day            LootDay   @relation(fields: [dayId], references: [id], onDelete: Cascade)
+  updatedAt      DateTime      @updatedAt
+  day            LootDay       @relation(fields: [dayId], references: [id], onDelete: Cascade)
   messages       LootMessage[]
 
   @@unique([dayId, player])

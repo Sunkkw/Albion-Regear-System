@@ -25,8 +25,13 @@ function imagesOf(json: string | null): string[] {
   }
 }
 
-export function messageView(m: MessageRow) {
-  return { id: m.id, authorName: m.authorName, staff: m.staff, text: m.text, images: imagesOf(m.images).map(uploadUrl), createdAt: m.createdAt };
+/**
+ * forMember = 成员端（网站「我的 loot」）看：管理发的不显示是谁发的（只写「管理」），免得找人记恨。
+ * 管理端照常显示名字，所有管理都能看到其他管理发了什么。
+ */
+export function messageView(m: MessageRow, forMember = false) {
+  const authorName = forMember && m.staff ? '' : m.authorName;
+  return { id: m.id, authorName, staff: m.staff, text: m.text, images: imagesOf(m.images).map(uploadUrl), createdAt: m.createdAt };
 }
 
 function cleanText(text: unknown, images: string[]) {
@@ -42,13 +47,13 @@ async function nameOf(memberId: string) {
 }
 
 /** 一批记录的留言（按时间正序） */
-export async function messagesByDue(dueIds: string[]) {
+export async function messagesByDue(dueIds: string[], forMember = false) {
   const out = new Map<string, ReturnType<typeof messageView>[]>();
   if (!dueIds.length) return out;
   const rows = await prisma.lootMessage.findMany({ where: { dueId: { in: dueIds } }, orderBy: { createdAt: 'asc' } });
   for (const row of rows) {
     const list = out.get(row.dueId) ?? [];
-    list.push(messageView(row));
+    list.push(messageView(row, forMember));
     out.set(row.dueId, list);
   }
   return out;
@@ -90,9 +95,9 @@ export async function postStaffLootMessage(staff: Member, dueId: string, text: u
   const memberId = due.memberId;
   inBackground(() =>
     notifyMember(memberId, {
-      zh: `📦 查 loot（${due.day.date}，${due.displayName}）：${authorName} 给你留言${preview ? `\n${preview}` : ''}${pics ? `\n[${pics} 张截图]` : ''}\n请到网站「我的 loot」查看和回复。`,
-      en: `📦 Loot check (${due.day.date}, ${due.displayName}): ${authorName} left you a message${preview ? `\n${preview}` : ''}${pics ? `\n[${pics} screenshot(s)]` : ''}\nView and reply under "My loot" on the site.`,
-      ko: `📦 루트 확인 (${due.day.date}, ${due.displayName}): ${authorName} 님이 메시지를 남겼습니다${preview ? `\n${preview}` : ''}${pics ? `\n[스크린샷 ${pics}장]` : ''}\n사이트의 "내 루트"에서 확인하고 답장해 주세요.`,
+      zh: `📦 查 loot（${due.day.date}，${due.displayName}）：管理给你留言${preview ? `\n${preview}` : ''}${pics ? `\n[${pics} 张截图]` : ''}\n请到网站「我的 loot」查看和回复。`,
+      en: `📦 Loot check (${due.day.date}, ${due.displayName}): an officer left you a message${preview ? `\n${preview}` : ''}${pics ? `\n[${pics} screenshot(s)]` : ''}\nView and reply under "My loot" on the site.`,
+      ko: `📦 루트 확인 (${due.day.date}, ${due.displayName}): 관리자가 메시지를 남겼습니다${preview ? `\n${preview}` : ''}${pics ? `\n[스크린샷 ${pics}장]` : ''}\n사이트의 "내 루트"에서 확인하고 답장해 주세요.`,
     })
   );
   return { message: messageView(message) };
@@ -122,7 +127,7 @@ export async function postMemberLootMessage(member: Member, dueId: string, text:
     data: { dueId: due.id, authorId: member.id, authorName: await nameOf(member.id), staff: false, text: clean, images: imagePaths.length ? JSON.stringify(imagePaths) : null, createdAt: now },
   });
   await prisma.lootDue.update({ where: { id: due.id }, data: { staffUnread: true, memberUnread: false, lastMessageAt: now } });
-  return { message: messageView(message) };
+  return { message: messageView(message, true) };
 }
 
 export async function markMemberLootRead(member: Member, dueId: string) {

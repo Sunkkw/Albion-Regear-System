@@ -1,0 +1,137 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+
+// 资源申报：申报 → 报名预约组 → 打完补截图转成正式组队；84 不开组；同地图同类型只提示
+const dbFile = path.join(__dirname, 'resources.db');
+process.env.DATABASE_URL = `file:${dbFile}`;
+
+before(() => {
+  fs.rmSync(dbFile, { force: true });
+  execSync('npx prisma db push --skip-generate', { cwd: path.join(__dirname, '..'), env: { ...process.env }, stdio: 'ignore' });
+});
+
+after(async () => {
+  const { default: prisma } = await import('../src/db');
+  await prisma.$disconnect();
+  fs.rmSync(dbFile, { force: true });
+});
+
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+async function player(name: string) {
+  const { default: prisma } = await import('../src/db');
+  const member = await prisma.member.create({ data: { displayName: name, discordId: `dev-${name}`, isMember: true } });
+  await prisma.character.create({ data: { id: `char-${name}`, name, memberId: member.id } });
+  return member;
+}
+
+test('地图名模糊匹配：完全一致 / 前缀 / 每个词开头；对不上给候选', async () => {
+  const { matchZone, blackZones } = await import('../src/lib/blackZones');
+  assert.ok(blackZones().length > 250, '黑区地图数据要在');
+  assert.deepEqual(matchZone('northstrand dunes'), { zone: 'Northstrand Dunes' });
+  assert.deepEqual(matchZone('NorthstrandDunes'), { zone: 'Northstrand Dunes' });
+  assert.deepEqual(matchZone('northstrand du'), { zone: 'Northstrand Dunes' });
+  const unclear = matchZone('northstrand');
+  assert.ok('candidates' in unclear && unclear.candidates.length >= 2);
+  assert.ok('candidates' in matchZone('zzzz'));
+});
+
+test('机器人命令：类型别名、地图名、相对 / UTC 时间', async () => {
+  const { parseResourceCommand, parseSpawnToken } = await import('../src/services/resourceBot');
+  const { matchKind } = await import('../src/services/resources');
+  const { getSettings } = await import('../src/services/settings');
+  const settings = await getSettings();
+  const kindOf = (raw: string) => matchKind(settings, raw);
+  assert.equal(kindOf('蓝球'), '绿/蓝球');
+  assert.equal(kindOf('gold orb'), '金球');
+  assert.equal(kindOf('purple vortex'), '紫风');
+  assert.equal(kindOf('8.4'), '84');
+  assert.equal(kindOf('ZVZ'), null, '不是资源的出勤类型不认');
+
+  const now = new Date('2026-11-26T10:00:00Z');
+  assert.equal(parseSpawnToken('20m', now)?.toISOString(), '2026-11-26T10:20:00.000Z');
+  assert.equal(parseSpawnToken('1h20m', now)?.toISOString(), '2026-11-26T11:20:00.000Z');
+  assert.equal(parseSpawnToken('09:30', now)?.toISOString(), '2026-11-26T09:30:00.000Z');
+  assert.equal(parseSpawnToken('23:50', now)?.toISOString(), '2026-11-25T23:50:00.000Z', '超过 12 小时以后的算昨天');
+  assert.equal(parseSpawnToken('Dunes', now), null);
+
+  const a = parseResourceCommand('/res 金球 Northstrand Dunes 20m', kindOf, now);
+  assert.deepEqual(a, { kind: '金球', zone: 'Northstrand Dunes', spawnTime: new Date('2026-11-26T10:20:00Z') });
+  const b = parseResourceCommand('/资源 gold orb northstrand du', kindOf, now);
+  assert.deepEqual(b, { kind: '金球', zone: 'northstrand du', spawnTime: now }, '不写时间 = 现在');
+  assert.deepEqual(parseResourceCommand('/res', kindOf, now), { usage: true });
+  assert.deepEqual(parseResourceCommand('/res 银球 x', kindOf, now), { badKind: '银球' });
+  assert.equal(parseResourceCommand('随便聊天', kindOf, now), null);
+});
+
+test('申报 → 报名 → 转成组队（报名的人自动进组）→ 组队取消后申报可以重开', async () => {
+  const { default: prisma } = await import('../src/db');
+  const r = await import('../src/services/resources');
+  const g = await import('../src/services/attendanceGroups');
+  const [scout, a, b, outsider] = await Promise.all(['Scout', 'Alpha', 'Bravo', 'Outsider'].map(player));
+
+  await assert.rejects(r.createResourceReport(scout, { kind: '金球', zone: 'nowhere land', spawnTime: ago(-10) }), /地图名/);
+  await assert.rejects(r.createResourceReport(scout, { kind: 'ZVZ', zone: 'Northstrand Dunes', spawnTime: ago(-10) }), /资源类型/);
+  await assert.rejects(r.createResourceReport(scout, { kind: '金球', zone: 'Northstrand Dunes', spawnTime: ago(-60 * 30) }), /24 小时/);
+
+  const first = await r.createResourceReport(scout, { kind: '金球', zone: 'northstrand dunes', spawnTime: ago(-10) });
+  assert.equal(first.report.zone, 'Northstrand Dunes');
+  assert.equal(first.duplicates.length, 0);
+  // 同地图同类型 ±30 分钟：只提示，照样能报
+  const dup = await r.createResourceReport(a, { kind: '金球', zone: 'Northstrand Dunes', spawnTime: ago(-25) });
+  assert.equal(dup.duplicates.length, 1);
+  assert.equal(dup.duplicates[0].code, first.report.code);
+  assert.equal((await r.checkResourceReport({ kind: '金球', zone: 'Northstrand Dunes', spawnTime: ago(-10) })).duplicates.length, 2);
+  // 别的类型不算重复
+  assert.equal((await r.createResourceReport(a, { kind: '紫球', zone: 'Northstrand Dunes', spawnTime: ago(-10) })).duplicates.length, 0);
+  await r.cancelResource(a, dup.report.code);
+  await assert.rejects(r.cancelResource(b, first.report.code), /只有申报人/);
+
+  const code = first.report.code;
+  await r.signupResource(a, code, { characterId: 'char-Alpha', role: 'Healer' });
+  await r.signupResource(b, code, { characterId: 'char-Bravo', role: 'DPS' });
+  await r.signupResource(a, code, { characterId: 'char-Alpha', role: 'Support' }); // 改位置
+  await assert.rejects(r.signupResource(a, code, { characterId: 'char-Bravo', role: 'DPS' }), /你绑定的角色/);
+
+  // 没报名的人不能开；开组队要球 / 风截图
+  const groupInput = { characterId: 'char-Alpha', role: 'Support', count: 2, captain: 'Alpha', time: ago(5), note: '打完了', evidencePath: 'attendance/t/orb.png' };
+  await assert.rejects(r.openGroupFromResource(outsider, code, { ...groupInput, characterId: 'char-Outsider' }), /先报名/);
+  await assert.rejects(r.openGroupFromResource(a, code, { ...groupInput, evidencePath: null }), /截图/);
+  const opened = await r.openGroupFromResource(a, code, groupInput);
+  assert.equal(opened.added, 1, 'Bravo 自动进组（开组的 Alpha 自己是发起人）');
+  const group = await g.memberGroup(a, opened.code);
+  assert.equal(group.kind, '金球');
+  assert.equal(group.count, 2);
+  assert.match(group.note ?? '', /Northstrand Dunes.*打完了/);
+  assert.deepEqual(group.entries.map(e => [e.characterName, e.role]).sort(), [['Alpha', 'Support'], ['Bravo', 'DPS']]);
+  // 一个资源只能开一个组
+  await r.signupResource(scout, code, { characterId: 'char-Scout', role: 'DPS' }).catch(() => undefined);
+  await assert.rejects(r.openGroupFromResource(scout, code, { ...groupInput, characterId: 'char-Scout', captain: 'Scout' }), /已经有人开了组队/);
+
+  const list = await r.listResources(b);
+  const row = list.reports.find(x => x.code === code)!;
+  assert.equal(row.status, 'grouped');
+  assert.equal(row.group?.code, opened.code);
+  assert.equal(row.group?.members, 2);
+  assert.ok(list.kinds.some(k => k.name === '84' && !k.grouped));
+
+  // 组队取消 → 申报退回有效，可以重新开
+  await g.cancelAttendanceGroup(a, opened.code);
+  assert.equal((await prisma.resourceReport.findUnique({ where: { code } }))?.status, 'active');
+});
+
+test('84 不开组；过期', async () => {
+  const { default: prisma } = await import('../src/db');
+  const r = await import('../src/services/resources');
+  const p = await player('Gatherer');
+  const node = await r.createResourceReport(p, { kind: '8.4', zone: 'Timbertop Wood', spawnTime: ago(0) });
+  assert.equal(node.report.kind, '84');
+  await assert.rejects(r.signupResource(p, node.report.code, { characterId: 'char-Gatherer', role: 'DPS' }), /不开组队/);
+  // 刷新 4 小时前的 84 → 过期
+  await prisma.resourceReport.update({ where: { code: node.report.code }, data: { spawnTime: new Date(Date.now() - 4 * 3600_000) } });
+  await r.expireResources();
+  assert.equal((await prisma.resourceReport.findUnique({ where: { code: node.report.code } }))?.status, 'expired');
+});

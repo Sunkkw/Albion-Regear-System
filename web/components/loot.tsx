@@ -197,7 +197,8 @@ export function LootThread({ messages, staffView, onSend, hint }: { messages: Lo
               <div key={m.id} className={clsx('flex', mine ? 'justify-end' : 'justify-start')}>
                 <div className={clsx('max-w-[85%] rounded-lg px-3 py-2 text-sm', mine ? 'bg-boar-500/15 text-slate-100' : 'bg-white/[0.06] text-slate-200')}>
                   <div className="mb-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                    <span className="font-medium text-slate-300">{m.authorName}</span>
+                    {/* 成员端看管理的留言：后端不给名字，只显示「管理」 */}
+                    {m.authorName && <span className="font-medium text-slate-300">{m.authorName}</span>}
                     {m.staff && <span className="chip bg-boar-500/15 px-1 py-0 text-[10px] text-boar-300">{tr('管理')}</span>}
                     <span>{utc(m.createdAt)}</span>
                   </div>

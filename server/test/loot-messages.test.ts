@@ -65,6 +65,10 @@ test('管理留言 → 成员能看到这一条、有未读；成员回复 → �
   const thread = await m.staffLootThread(due.id);
   assert.deepEqual(thread.messages.map(x => x.staff), [true, false]);
   assert.equal(thread.messages[1].authorName, 'Runner');
+  assert.ok(thread.messages[0].authorName, '管理端能看到是哪个管理发的');
+  const memberSide = (await m.messagesByDue([due.id], true)).get(due.id) ?? [];
+  assert.equal(memberSide[0].authorName, '', '成员端不显示管理名字');
+  assert.equal(memberSide[1].authorName, 'Runner');
   assert.equal(await m.staffUnreadCount(), 0, '管理打开就算看过');
   assert.ok(await prisma.auditLog.findFirst({ where: { action: 'loot.message', target: due.id } }));
 });

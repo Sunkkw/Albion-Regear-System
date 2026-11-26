@@ -733,7 +733,7 @@ export async function myLoot(member: Member) {
   const exempt = lootExemptSet();
   const visible = dues.filter(d => !exempt.has(d.player));
   const deducted = await deductedByDue(visible.map(d => d.id));
-  const threads = await messagesByDue(visible.map(d => d.id));
+  const threads = await messagesByDue(visible.map(d => d.id), true);
   const out = [];
   const itemIds = new Set<string>();
   for (const due of visible) {

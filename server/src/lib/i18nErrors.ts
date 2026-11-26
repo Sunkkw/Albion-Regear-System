@@ -12,6 +12,21 @@ import { ERRORS_KO } from './i18nErrors-ko';
 export type ErrorTable = Record<string, string>;
 
 const ERRORS: ErrorTable = {
+  // ---- 资源申报 ----
+  "请选择资源类型": "Choose a resource type",
+  "地图名不对，是不是：{0}": "Unknown zone name. Did you mean: {0}",
+  "请填写黑区地图名": "Enter the black zone name",
+  "请填写刷新时间（UTC）": "Enter the spawn time (UTC)",
+  "刷新时间最多填 24 小时以内": "Spawn time must be within 24 hours",
+  "刷新时间已经过了 {0} 小时": "The spawn time is more than {0} hours ago",
+  "没有这条资源申报": "Resource report not found",
+  "这个资源不开组队": "This resource has no group",
+  "已经开了组队，请直接进组队": "A group is already open, join it directly",
+  "这条申报已经结束了": "This report has ended",
+  "只有申报人能取消": "Only the reporter can cancel",
+  "已经开了组队，取消组队请到球风组队页": "A group is already open; cancel it on the group page",
+  "已经有人开了组队，请直接进组队": "Someone already opened the group, join it directly",
+  "先报名才能开组队": "Sign up first to open the group",
   // ---- 通用 ----
   '接口不存在': 'API not found',
   '找不到': 'Not found',

@@ -1,0 +1,279 @@
+import { randomInt } from 'node:crypto';
+import type { Member } from '@prisma/client';
+import prisma from '../db';
+import { badRequest, forbidden, notFound } from '../http';
+import { blackZones, matchZone } from '../lib/blackZones';
+import { audit } from './audit';
+import { attendanceCharacterIds, floorMinute, roleMultiplier } from './attendanceClaims';
+import { cancelAttendanceGroup, createAttendanceGroup, ownCharacter, type CreateGroupInput } from './attendanceGroups';
+import { getSettings, typeCountable, type Settings } from './settings';
+import { hasPermission } from '../auth/session';
+
+/**
+ * 资源申报（球 / 风 / 84）：成员在网站或机器人里报「什么资源、哪张黑区地图、几点刷」。
+ *
+ *   - 资源页左边是黑区地图（标出现在还有效的申报），右边是按时间排的表，可以按类型筛。
+ *   - 球 / 风（出勤类型里可填数量的）自带一个「预约组」：其他人先报名（选角色 + 位置），
+ *     打完后任何报名的人（或申报人）传球 / 风截图，就转成正式的球风组队（走原来的组队 → 提交 → 审批），
+ *     报了名的人自动进组。一个资源只能转一个组队，解决同一个资源两三个人开表。
+ *   - 84 只进表格和地图，不开组。
+ *   - 同地图同类型 ±30 分钟已经有人报过：只提示，不拦截。
+ *   - 过期：球 / 风过了申请时限（刷新时间 + claimWindowHours）还没开组 → 过期；84 刷新后 3 小时过期。
+ */
+
+/** 不开组的资源类型（不算出勤分） */
+export const PLAIN_RESOURCE_KINDS = ['84'];
+const DUPLICATE_WINDOW_MS = 30 * 60_000;
+const PLAIN_EXPIRE_MS = 3 * 3600_000;
+const MAX_AHEAD_MS = 24 * 3600_000;
+const NOTE_MAX = 200;
+
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+async function uniqueCode() {
+  for (let i = 0; i < 10; i += 1) {
+    let code = '';
+    for (let j = 0; j < 8; j += 1) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+    if (!(await prisma.resourceReport.findUnique({ where: { code } }))) return code;
+  }
+  throw new Error('生成短码失败');
+}
+
+/** 能申报的类型：出勤类型里的球 / 风（开组）+ 84（不开组） */
+export function resourceKinds(settings: Settings) {
+  const grouped = settings.attendanceTypes.filter(t => typeCountable(t)).map(t => ({ name: t.name, grouped: true }));
+  return [...grouped, ...PLAIN_RESOURCE_KINDS.filter(k => !grouped.some(g => g.name === k)).map(name => ({ name, grouped: false }))];
+}
+
+const COLOR_ALIAS: Record<string, string> = { gold: '金', yellow: '金', purple: '紫', blue: '蓝', green: '绿', 금: '金', 보라: '紫', 파랑: '蓝', 초록: '绿' };
+const THING_ALIAS: Record<string, string> = { orb: '球', orbs: '球', core: '球', cores: '球', vortex: '风', 구슬: '球', 코어: '球', 소용돌이: '风' };
+
+/** 把「金球」「蓝球」「gold orb」「8.4」之类认成设置里的类型名 */
+export function matchKind(settings: Settings, raw: string): string | null {
+  const kinds = resourceKinds(settings).map(k => k.name);
+  const text = raw.trim().toLowerCase();
+  if (!text) return null;
+  const exact = kinds.find(k => k.toLowerCase() === text);
+  if (exact) return exact;
+  if (/^8\.?4$/.test(text)) return kinds.find(k => k === '84') ?? null;
+  // 英文 / 韩文：gold orb、goldorb、blue vortex
+  let zh = text;
+  for (const [k, v] of Object.entries(COLOR_ALIAS)) zh = zh.replace(new RegExp(k, 'g'), v);
+  for (const [k, v] of Object.entries(THING_ALIAS)) zh = zh.replace(new RegExp(`${k}\\b`, 'g'), v);
+  zh = zh.replace(/[\s_-]+/g, '');
+  // 「绿/蓝球」= 绿球 或 蓝球
+  for (const kind of kinds) {
+    const m = kind.match(/^(.+?)([球风])$/);
+    if (!m) continue;
+    const colors = m[1].split('/');
+    if (colors.some(c => `${c}${m[2]}` === zh)) return kind;
+  }
+  return null;
+}
+
+function parseSpawnTime(raw: unknown, now = new Date()) {
+  const date = raw instanceof Date ? raw : raw ? new Date(String(raw)) : null;
+  if (!date || Number.isNaN(date.getTime())) throw badRequest('请填写刷新时间（UTC）');
+  if (date.getTime() > now.getTime() + MAX_AHEAD_MS) throw badRequest('刷新时间最多填 24 小时以内');
+  return floorMinute(date);
+}
+
+/** 过期：球 / 风过了申请时限没开组；84 刷新后 3 小时 */
+export async function expireResources(settings?: Settings) {
+  const s = settings ?? (await getSettings());
+  const now = Date.now();
+  await prisma.resourceReport.updateMany({
+    where: { status: 'active', kind: { notIn: PLAIN_RESOURCE_KINDS }, spawnTime: { lt: new Date(now - s.claimWindowHours * 3600_000) } },
+    data: { status: 'expired' },
+  });
+  await prisma.resourceReport.updateMany({ where: { status: 'active', kind: { in: PLAIN_RESOURCE_KINDS }, spawnTime: { lt: new Date(now - PLAIN_EXPIRE_MS) } }, data: { status: 'expired' } });
+}
+
+/* ------------------------------ 申报 ------------------------------ */
+
+export interface ReportInput {
+  kind: unknown;
+  zone: unknown;
+  spawnTime: unknown;
+  note?: unknown;
+  source?: 'web' | 'kook' | 'discord';
+}
+
+/** 同地图同类型 ±30 分钟内还有效的申报（只提示） */
+export async function nearbyReports(kind: string, zone: string, spawnTime: Date, excludeId?: string) {
+  return prisma.resourceReport.findMany({
+    where: {
+      kind,
+      zone,
+      status: { in: ['active', 'grouped'] },
+      spawnTime: { gte: new Date(spawnTime.getTime() - DUPLICATE_WINDOW_MS), lte: new Date(spawnTime.getTime() + DUPLICATE_WINDOW_MS) },
+      ...(excludeId ? { id: { not: excludeId } } : {}),
+    },
+    include: { reporter: true },
+    orderBy: { spawnTime: 'asc' },
+  });
+}
+
+async function normalizeInput(input: ReportInput) {
+  const settings = await getSettings();
+  const kind = matchKind(settings, String(input.kind ?? ''));
+  if (!kind) throw badRequest('请选择资源类型');
+  const zoneMatch = matchZone(String(input.zone ?? ''));
+  if (!('zone' in zoneMatch)) throw badRequest(zoneMatch.candidates.length ? `地图名不对，是不是：${zoneMatch.candidates.join(' / ')}` : '请填写黑区地图名');
+  const spawnTime = parseSpawnTime(input.spawnTime);
+  if (Date.now() - spawnTime.getTime() > settings.claimWindowHours * 3600_000) throw badRequest(`刷新时间已经过了 ${settings.claimWindowHours} 小时`);
+  const note = typeof input.note === 'string' ? input.note.trim().slice(0, NOTE_MAX) || null : null;
+  return { settings, kind, zone: zoneMatch.zone, spawnTime, note };
+}
+
+/** 申报前查重（网页先问一下再提交） */
+export async function checkResourceReport(input: ReportInput) {
+  const { kind, zone, spawnTime } = await normalizeInput(input);
+  const near = await nearbyReports(kind, zone, spawnTime);
+  return { kind, zone, spawnTime, duplicates: near.map(r => brief(r)) };
+}
+
+export async function createResourceReport(member: Member, input: ReportInput) {
+  const { kind, zone, spawnTime, note } = await normalizeInput(input);
+  const near = await nearbyReports(kind, zone, spawnTime);
+  const report = await prisma.resourceReport.create({
+    data: { code: await uniqueCode(), kind, zone, spawnTime, note, reporterId: member.id, source: input.source ?? 'web' },
+    include: { reporter: true },
+  });
+  await audit({ id: member.id, name: member.displayName }, 'resource.report', report.id, { code: report.code, kind, zone, spawnTime, source: report.source });
+  return { report: brief(report), duplicates: near.map(r => brief(r)) };
+}
+
+type ReportRow = Awaited<ReturnType<typeof nearbyReports>>[number];
+
+function brief(r: ReportRow) {
+  return { code: r.code, kind: r.kind, zone: r.zone, spawnTime: r.spawnTime, status: r.status, reporterName: r.reporter?.displayName ?? '?' };
+}
+
+async function reportByCode(code: string) {
+  await expireResources();
+  const report = await prisma.resourceReport.findUnique({ where: { code: String(code ?? '') }, include: { signups: { orderBy: { createdAt: 'asc' } }, reporter: true } });
+  if (!report) throw notFound('没有这条资源申报');
+  return report;
+}
+
+const isGroupedKind = (settings: Settings, kind: string) => resourceKinds(settings).some(k => k.name === kind && k.grouped);
+
+/** 报名预约组（再报一次 = 改角色 / 位置） */
+export async function signupResource(member: Member, code: string, input: { characterId: unknown; role: unknown }) {
+  const settings = await getSettings();
+  const report = await reportByCode(code);
+  if (!isGroupedKind(settings, report.kind)) throw badRequest('这个资源不开组队');
+  if (report.status === 'grouped') throw badRequest('已经开了组队，请直接进组队');
+  if (report.status !== 'active') throw badRequest('这条申报已经结束了');
+  const character = await ownCharacter(member, input.characterId);
+  const { role } = await roleMultiplier(input.role);
+  const data = { characterId: character.id, characterName: character.name, role };
+  await prisma.resourceSignup.upsert({ where: { reportId_memberId: { reportId: report.id, memberId: member.id } }, create: { ...data, reportId: report.id, memberId: member.id }, update: data });
+  return { ok: true };
+}
+
+export async function leaveResource(member: Member, code: string) {
+  const report = await reportByCode(code);
+  await prisma.resourceSignup.deleteMany({ where: { reportId: report.id, memberId: member.id } });
+  return { ok: true };
+}
+
+/** 申报人 / 出勤管理员：取消 */
+export async function cancelResource(member: Member, code: string) {
+  const report = await reportByCode(code);
+  if (report.reporterId !== member.id && !hasPermission(member, 'attendance')) throw forbidden('只有申报人能取消');
+  if (report.status === 'grouped') throw badRequest('已经开了组队，取消组队请到球风组队页');
+  if (report.status !== 'active') return { ok: true };
+  await prisma.resourceReport.update({ where: { id: report.id }, data: { status: 'cancelled' } });
+  await audit({ id: member.id, name: member.displayName }, 'resource.cancel', report.id, { code: report.code });
+  return { ok: true };
+}
+
+/**
+ * 打完了：传球 / 风截图转成正式组队。申报人或报了名的人都能开（谁先开算谁）。
+ * 组队的类型 = 申报的类型，备注前面加上地图名；报名的人自动进组（截图之后自己补）。
+ */
+export async function openGroupFromResource(member: Member, code: string, input: Omit<CreateGroupInput, 'kind'>) {
+  const settings = await getSettings();
+  const report = await reportByCode(code);
+  if (!isGroupedKind(settings, report.kind)) throw badRequest('这个资源不开组队');
+  if (report.status === 'grouped') throw badRequest('已经有人开了组队，请直接进组队');
+  if (report.status !== 'active') throw badRequest('这条申报已经结束了');
+  if (report.reporterId !== member.id && !report.signups.some(s => s.memberId === member.id)) throw forbidden('先报名才能开组队');
+
+  const userNote = typeof input.note === 'string' ? input.note.trim() : '';
+  const group = await createAttendanceGroup(member, { ...input, kind: report.kind, note: `📍 ${report.zone}${userNote ? ` · ${userNote}` : ''}` });
+  const { count } = await prisma.resourceReport.updateMany({ where: { id: report.id, status: 'active' }, data: { status: 'grouped', groupId: group.id } });
+  if (!count) {
+    // 同时有人开了：撤回自己这个
+    await cancelAttendanceGroup(member, group.code).catch(() => undefined);
+    throw badRequest('已经有人开了组队，请直接进组队');
+  }
+
+  // 报了名的人自动进组（角色还能用来交出勤的才加）
+  let added = 0;
+  for (const s of report.signups) {
+    if (s.memberId === member.id) continue;
+    if (!(await attendanceCharacterIds(s.memberId)).includes(s.characterId)) continue;
+    try {
+      await prisma.attendanceGroupEntry.create({ data: { groupId: group.id, memberId: s.memberId, characterId: s.characterId, characterName: s.characterName, role: s.role } });
+      added += 1;
+    } catch {
+      // 同一个角色已经在组里（发起人换了号之类）：跳过
+    }
+  }
+  await audit({ id: member.id, name: member.displayName }, 'resource.group', report.id, { code: report.code, group: group.code, added });
+  return { code: group.code, added };
+}
+
+/* ------------------------------ 列表 ------------------------------ */
+
+/**
+ * 资源页：还有效的 + 最近 24 小时结束的（转了组队 / 过期 / 取消），按刷新时间排。
+ * 每条带报名名单和转成的组队状态。
+ */
+export async function listResources(viewer: Member) {
+  const settings = await getSettings();
+  await expireResources(settings);
+  const since = new Date(Date.now() - 24 * 3600_000);
+  const rows = await prisma.resourceReport.findMany({
+    where: { OR: [{ status: 'active' }, { spawnTime: { gte: since } }] },
+    include: { reporter: true, signups: { orderBy: { createdAt: 'asc' } } },
+    orderBy: { spawnTime: 'asc' },
+    take: 300,
+  });
+  const groupIds = rows.map(r => r.groupId).filter((x): x is string => Boolean(x));
+  const groups = new Map(
+    (await prisma.attendanceGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, code: true, status: true, _count: { select: { entries: true } } } })).map(g => [g.id, g])
+  );
+  const kinds = resourceKinds(settings);
+  const canManage = hasPermission(viewer, 'attendance');
+  return {
+    kinds,
+    claimWindowHours: settings.claimWindowHours,
+    reports: rows.map(r => {
+      const g = r.groupId ? groups.get(r.groupId) : null;
+      return {
+        code: r.code,
+        kind: r.kind,
+        grouped: kinds.some(k => k.name === r.kind && k.grouped),
+        zone: r.zone,
+        spawnTime: r.spawnTime,
+        note: r.note,
+        status: r.status,
+        source: r.source,
+        reporterName: r.reporter.displayName,
+        mine: r.reporterId === viewer.id,
+        canCancel: r.status === 'active' && (r.reporterId === viewer.id || canManage),
+        createdAt: r.createdAt,
+        signups: r.signups.map(s => ({ memberId: s.memberId, characterId: s.characterId, characterName: s.characterName, role: s.role, mine: s.memberId === viewer.id })),
+        group: g ? { code: g.code, status: g.status, members: g._count.entries } : null,
+      };
+    }),
+  };
+}
+
+/** 地图数据（网页画图用） */
+export function zoneList() {
+  return { zones: blackZones() };
+}

@@ -1,6 +1,6 @@
 'use client';
 
-import { tr, getLang } from '@/lib/i18n';
+import { tr } from '@/lib/i18n';
 import clsx from 'clsx';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -11,25 +11,17 @@ import { utc } from '@/lib/format';
 import { roleLabel } from '@/lib/roles';
 import { compressImage } from '@/lib/image';
 import { useMe } from '@/components/shell';
-import { Lightbox, nowUtcInput, RoleSelect, utcInputToIso } from '@/components/attendance';
-import { GROUP_STATUS, ImagePick, KindBadge, lockIn, type AttendanceGroup } from '@/components/attendance-group';
+import { Lightbox, RoleSelect } from '@/components/attendance';
+import { GROUP_STATUS, ImagePick, KindBadge, lockIn, sendForm, useCharacters, useImage, type AttendanceGroup } from '@/components/attendance-group';
+import { CreateGroupModal as CreateModal } from '@/components/attendance-group-create';
 import { Confirm, Empty, ErrorBox, Field, Loading, Modal, PageHeader, Spinner, useToast } from '@/components/ui';
 import { Select } from '@/components/select';
-import { DateInput } from '@/components/date-input';
 
 interface ListResponse {
   open: AttendanceGroup[];
   mine: AttendanceGroup[];
   entryEvidenceRequired: boolean;
   claimWindowHours: number;
-}
-
-/** multipart 提交（截图） */
-async function sendForm(path: string, method: 'POST' | 'PUT', form: FormData) {
-  const response = await fetch(`/api${path}`, { method, body: form, credentials: 'include', headers: { 'X-Lang': getLang() } });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error((data as { error?: string }).error ?? tr('提交失败'));
-  return data as Record<string, unknown>;
 }
 
 export default function AttendanceGroupsPage() {
@@ -265,134 +257,6 @@ function GroupsPage() {
         onConfirm={act(() => confirm!.run(), tr('已完成'))}
       />
     </>
-  );
-}
-
-function useCharacters() {
-  const me = useMe();
-  return me.member.characters.filter(c => c.inGuild && me.attendanceCharacterIds.includes(c.id));
-}
-
-function useImage() {
-  const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
-  useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
-  return { file, preview, pick: (f: File | null) => { setFile(f); setPreview(f ? URL.createObjectURL(f) : null); } };
-}
-
-function CreateModal({ onClose, onDone }: { onClose: () => void; onDone: (code: string) => void }) {
-  const me = useMe();
-  const toast = useToast();
-  const characters = useCharacters();
-  const types = me.settings.attendanceTypes.filter(t => t.countable);
-  const [characterId, setCharacterId] = useState(characters[0]?.id ?? '');
-  const [kind, setKind] = useState(types[0]?.name ?? '');
-  const [count, setCount] = useState(1);
-  const [time, setTime] = useState(nowUtcInput());
-  const [role, setRole] = useState('');
-  const [captain, setCaptain] = useState(characters[0]?.name ?? '');
-  const [note, setNote] = useState('');
-  const image = useImage();
-  const [busy, setBusy] = useState(false);
-
-  const type = types.find(t => t.name === kind);
-  const multiplier = type?.fixedMultiplier ? 1 : role ? (me.settings.roleMultipliers[role] ?? 1) : 1;
-  const score = type ? Math.round(type.score * count * multiplier * 100) / 100 : 0;
-
-  const problem = !kind
-    ? tr('请选择出勤类型')
-    : !Number.isInteger(count) || count < 1 || count > 50
-      ? tr('数量必须是 1-{0} 的整数', 50)
-      : !time
-        ? tr('请填写截图右下角的时间')
-        : !/^[A-Za-z0-9]{2,16}$/.test(captain.trim())
-          ? tr('请填写队长的游戏 ID（2-16 位字母或数字）')
-          : !role
-            ? tr('请选择位置')
-            : !image.file
-              ? tr('发起组队要上传球 / 风的截图')
-              : null;
-
-  const submit = async () => {
-    if (problem) return toast.error(problem);
-    setBusy(true);
-    try {
-      const form = new FormData();
-      form.set('characterId', characterId);
-      form.set('kind', kind);
-      form.set('count', String(count));
-      form.set('time', utcInputToIso(time));
-      form.set('captain', captain.trim());
-      form.set('role', role);
-      form.set('note', note);
-      form.set('evidence', await compressImage(image.file!));
-      const data = await sendForm('/attendance-groups', 'POST', form);
-      toast.ok(tr('组队已发起，点「复制链接」发给队友'));
-      onDone(String(data.code));
-    } catch (e) {
-      toast.error(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal
-      open
-      wide
-      onClose={onClose}
-      title={tr('发起组队')}
-      footer={
-        <>
-          <button className="btn-ghost" onClick={onClose}>{tr('取消')}</button>
-          <button className="btn-primary" disabled={busy} onClick={submit}>{busy && <Spinner />} {tr('发起，然后把链接发给队友')}</button>
-        </>
-      }
-    >
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-3">
-          <div>
-            <span className="label">{tr('类型')}</span>
-            <div className="flex flex-wrap gap-1.5">
-              {types.map(t => (
-                <button key={t.name} type="button" onClick={() => setKind(t.name)} className={clsx('rounded-lg transition', kind === t.name ? 'ring-2 ring-boar-500' : 'opacity-60 hover:opacity-100')}>
-                  <KindBadge kind={t.name} count={1} />
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="grid grid-cols-[100px_1fr] gap-3">
-            <Field label={tr('数量')}>
-              <input className="input" type="number" min={1} max={50} value={Number.isNaN(count) ? '' : count} onChange={e => setCount(e.target.value === '' ? NaN : Number(e.target.value))} />
-            </Field>
-            <Field label={tr('截图右下角的时间（UTC）')}>
-              <DateInput type="datetime-local" className="input" value={time} onChange={e => setTime(e.target.value)} />
-            </Field>
-          </div>
-          <Field label={tr('队长 ID')} hint={tr('带队队长的游戏角色名')}>
-            <input className="input font-mono" maxLength={16} value={captain} onChange={e => setCaptain(e.target.value)} />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label={tr('我的角色')}>
-              <Select className="input" value={characterId} onChange={e => setCharacterId(e.target.value)}>
-                {characters.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </Select>
-            </Field>
-            <Field label={tr('我的位置')}>
-              <RoleSelect value={role} onChange={setRole} placeholder={tr('请选择位置')} />
-            </Field>
-          </div>
-          <Field label={tr('备注（可选）')}>
-            <input className="input" maxLength={300} value={note} onChange={e => setNote(e.target.value)} />
-          </Field>
-          {type && <div className="text-xs text-slate-400">{tr('我批准后 +{0} 分；队友按各自位置算', score)}</div>}
-        </div>
-        <div>
-          <span className="label">{tr('球 / 风截图（右下角时间 + 小地图里的位置）')}</span>
-          <ImagePick file={image.file} preview={image.preview} onPick={image.pick} required />
-        </div>
-      </div>
-    </Modal>
   );
 }
 

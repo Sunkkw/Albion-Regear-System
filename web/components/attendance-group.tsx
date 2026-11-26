@@ -3,7 +3,9 @@
 import { tr, trText } from '@/lib/i18n';
 import clsx from 'clsx';
 import { Circle, ImagePlus, Wind } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { getLang } from '@/lib/i18n';
+import { useMe } from './shell';
 import { useToast } from './ui';
 
 /** 组队出勤（球 / 风），和后端 serializeGroup 一致 */
@@ -125,3 +127,25 @@ export function lockIn(lockAt: string): string {
   const hours = Math.floor(ms / 3600_000);
   return hours >= 1 ? tr('{0} 小时后自动锁表', hours) : tr('{0} 分钟后自动锁表', Math.max(1, Math.floor(ms / 60_000)));
 }
+
+/** multipart 提交（截图） */
+export async function sendForm(path: string, method: 'POST' | 'PUT', form: FormData) {
+  const response = await fetch(`/api${path}`, { method, body: form, credentials: 'include', headers: { 'X-Lang': getLang() } });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error((data as { error?: string }).error ?? tr('提交失败'));
+  return data as Record<string, unknown>;
+}
+
+
+export function useCharacters() {
+  const me = useMe();
+  return me.member.characters.filter(c => c.inGuild && me.attendanceCharacterIds.includes(c.id));
+}
+
+export function useImage() {
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
+  return { file, preview, pick: (f: File | null) => { setFile(f); setPreview(f ? URL.createObjectURL(f) : null); } };
+}
+

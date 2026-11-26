@@ -21,6 +21,7 @@ import { attendanceCharacterIds, ATTENDANCE_ROWS_MAX, createAttendanceClaim, cre
 import { battleReport } from '../services/battleReport';
 import { cancelAttendanceGroup, createAttendanceGroup, joinAttendanceGroup, leaveAttendanceGroup, memberGroup, memberGroups, setTeamEvidence, submitAttendanceGroup } from '../services/attendanceGroups';
 import { ocbUpload, saveUpload, upload, uploadMany } from '../lib/uploads';
+import { cancelResource, checkResourceReport, createResourceReport, leaveResource, listResources, openGroupFromResource, signupResource, zoneList } from '../services/resources';
 import { OCB_VIDEO_MAX_BYTES, OCB_VIDEO_MAX_SECONDS } from '../lib/ocbClaim';
 import { transcodeClip } from '../lib/videoTranscode';
 import { platformConfigured } from '../auth/platforms';
@@ -407,6 +408,38 @@ router.post(
 );
 
 router.delete('/attendance-claims/:id', route(async req => (await withdrawAttendanceClaim(req.member!, req.params.id), { ok: true })));
+
+/* ------------------------------ 资源申报（球 / 风 / 84） ------------------------------ */
+
+router.get('/resources', route(req => listResources(req.member!)));
+router.get('/resources/zones', route(() => zoneList()));
+router.post('/resources/check', route(req => checkResourceReport({ kind: req.body?.kind, zone: req.body?.zone, spawnTime: req.body?.spawnTime })));
+router.post('/resources', route(req => createResourceReport(req.member!, { kind: req.body?.kind, zone: req.body?.zone, spawnTime: req.body?.spawnTime, note: req.body?.note, source: 'web' })));
+router.put('/resources/:code/signup', route(req => signupResource(req.member!, req.params.code, { characterId: req.body?.characterId, role: req.body?.role })));
+router.delete('/resources/:code/signup', route(req => leaveResource(req.member!, req.params.code)));
+router.delete('/resources/:code', route(req => cancelResource(req.member!, req.params.code)));
+// 打完了：传球 / 风截图转成正式组队
+router.post(
+  '/resources/:code/group',
+  upload.single('evidence'),
+  route(async req => {
+    const saved = req.file ? await saveUpload(req.file, 'attendance') : null;
+    try {
+      return await openGroupFromResource(req.member!, req.params.code, {
+        characterId: req.body?.characterId,
+        role: req.body?.role,
+        count: req.body?.count,
+        captain: req.body?.captain,
+        time: req.body?.time,
+        note: req.body?.note,
+        evidencePath: saved?.name ?? null,
+      });
+    } catch (error) {
+      if (saved) await fs.promises.unlink(saved.abs).catch(() => undefined);
+      throw error;
+    }
+  })
+);
 
 /* ------------------------------ 组队出勤（球 / 风） ------------------------------ */
 
