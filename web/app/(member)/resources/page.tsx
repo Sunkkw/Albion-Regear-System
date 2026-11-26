@@ -380,21 +380,29 @@ function Resources() {
   );
 }
 
-const QUICK_MINUTES = [0, 10, 20, 30, 60];
+const HOURS_24 = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
+const MINUTES_60 = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
 
 function ReportModal({ kinds, zones, onClose, onDone }: { kinds: ListResponse['kinds']; zones: BlackZone[]; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [kind, setKind] = useState(kinds[0]?.name ?? '');
   const [zone, setZone] = useState('');
+  // 刷新时间两种填法：「还有多久」（默认，几小时几分钟后）或 UTC 时间（左边日期、右边时间，和游戏右下角一致）
   const [mode, setMode] = useState<'in' | 'at'>('in');
-  const [minutes, setMinutes] = useState(20);
-  const [at, setAt] = useState(new Date(Date.now() + 20 * 60_000).toISOString().slice(0, 16));
+  const [inH, setInH] = useState('');
+  const [inM, setInM] = useState('');
+  const nowIso = new Date().toISOString();
+  const [atDate, setAtDate] = useState(nowIso.slice(0, 10));
+  const [atTime, setAtTime] = useState(nowIso.slice(11, 16));
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [dupes, setDupes] = useState<Brief[] | null>(null);
   const names = useMemo(() => zones.filter(z => z.type !== 'CITY').map(z => z.name).sort(), [zones]);
 
-  const spawnTime = () => (mode === 'in' ? new Date(Date.now() + minutes * 60_000).toISOString() : utcInputToIso(at));
+  const hours = inH.trim() === '' ? 0 : Number(inH);
+  const mins = inM.trim() === '' ? 0 : Number(inM);
+  const inValid = Number.isInteger(hours) && Number.isInteger(mins) && hours >= 0 && mins >= 0 && mins < 60 && hours * 60 + mins <= 24 * 60;
+  const spawnTime = () => (mode === 'in' ? (inValid ? new Date(Date.now() + (hours * 60 + mins) * 60_000).toISOString() : '') : atDate && atTime ? utcInputToIso(`${atDate}T${atTime}`) : '');
   const body = () => ({ kind, zone: zone.trim(), spawnTime: spawnTime(), note });
 
   const send = async () => {
@@ -412,8 +420,8 @@ function ReportModal({ kinds, zones, onClose, onDone }: { kinds: ListResponse['k
   const submit = async () => {
     if (!kind) return toast.error(tr('请选择资源类型'));
     if (!zone.trim()) return toast.error(tr('请填写黑区地图名'));
-    if (mode === 'in' && (!Number.isFinite(minutes) || minutes < 0 || minutes > 24 * 60)) return toast.error(tr('刷新时间最多填 24 小时以内'));
-    if (mode === 'at' && !spawnTime()) return toast.error(tr('请填写刷新时间（UTC）'));
+    if (mode === 'in' && !inValid) return toast.error(tr('还有多久：小时填 0-24，分钟填 0-59'));
+    if (!spawnTime()) return toast.error(tr('请填写刷新时间（UTC）'));
     setBusy(true);
     try {
       // 先查重：同地图同类型 30 分钟内有人报过就问一下（只提示，不拦）
@@ -465,22 +473,40 @@ function ReportModal({ kinds, zones, onClose, onDone }: { kinds: ListResponse['k
         <div>
           <span className="label">{tr('刷新时间')}</span>
           <div className="mb-2 flex gap-1.5">
-            <button type="button" className={clsx('btn-sm', mode === 'in' ? 'btn-primary' : 'btn-ghost')} onClick={() => setMode('in')}>{tr('多久后刷')}</button>
+            <button type="button" className={clsx('btn-sm', mode === 'in' ? 'btn-primary' : 'btn-ghost')} onClick={() => setMode('in')}>{tr('还有多久')}</button>
             <button type="button" className={clsx('btn-sm', mode === 'at' ? 'btn-primary' : 'btn-ghost')} onClick={() => setMode('at')}>{tr('UTC 时间')}</button>
           </div>
           {mode === 'in' ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {QUICK_MINUTES.map(m => (
-                <button key={m} type="button" className={clsx('btn-sm', minutes === m ? 'btn-primary' : 'btn-ghost')} onClick={() => setMinutes(m)}>
-                  {m === 0 ? tr('现在') : tr('{0} 分钟', m)}
-                </button>
-              ))}
-              <input className="input w-24" type="number" min={0} max={1440} value={Number.isNaN(minutes) ? '' : minutes} onChange={e => setMinutes(e.target.value === '' ? NaN : Number(e.target.value))} />
-              <span className="text-xs text-slate-400">{tr('分钟后')}</span>
+            <div className="flex items-center gap-2">
+              <input className="input w-20 text-center" type="number" inputMode="numeric" min={0} max={24} placeholder="0" value={inH} onChange={e => setInH(e.target.value)} />
+              <span className="text-sm text-slate-300">{tr('小时')}</span>
+              <input className="input w-20 text-center" type="number" inputMode="numeric" min={0} max={59} placeholder="0" value={inM} onChange={e => setInM(e.target.value)} />
+              <span className="text-sm text-slate-300">{tr('分钟后刷')}</span>
             </div>
           ) : (
-            <DateInput type="datetime-local" className="input" value={at} onChange={e => setAt(e.target.value)} />
+            <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2">
+              <DateInput className="input" value={atDate} onChange={e => setAtDate(e.target.value)} aria-label={tr('日期（UTC）')} />
+              {/* 24 小时制（游戏右下角的时钟），不用原生 time 输入框：中文系统会显示成「上午 / 下午」 */}
+              <div className="flex items-center gap-1" aria-label={tr('时间（UTC）')}>
+                <Select className="input font-mono" value={atTime.slice(0, 2)} onChange={e => setAtTime(`${e.target.value}:${atTime.slice(3, 5)}`)}>
+                  {HOURS_24.map(h => <option key={h} value={h}>{h}</option>)}
+                </Select>
+                <span className="text-slate-400">:</span>
+                <Select className="input font-mono" value={atTime.slice(3, 5)} onChange={e => setAtTime(`${atTime.slice(0, 2)}:${e.target.value}`)}>
+                  {MINUTES_60.map(m => <option key={m} value={m}>{m}</option>)}
+                </Select>
+              </div>
+            </div>
           )}
+          <div className="mt-1 text-xs text-slate-500">
+            {mode === 'in'
+              ? !inH.trim() && !inM.trim()
+                ? tr('不填就是现在')
+                : spawnTime()
+                  ? `= ${utc(spawnTime())}`
+                  : tr('还有多久：小时填 0-24，分钟填 0-59')
+              : tr('和游戏右下角的时间一致')}
+          </div>
         </div>
         <Field label={tr('备注（可选）')}>
           <input className="input" maxLength={200} value={note} onChange={e => setNote(e.target.value)} placeholder={tr('比如：在地图左下角、有敌对在附近')} />

@@ -2966,4 +2966,10 @@ export const EN: Record<string, string> = {
   "颜色越深阶级越高（T5 → T8）": "Deeper color = higher tier (T5 → T8)",
   "切换到地形色块": "Switch to terrain colors",
   "切换到官方地图": "Switch to official map",
+  "刷新时间（UTC）": "Spawn time (UTC)",
+  "和游戏右下角的时间一致": "Same as the clock at the bottom right in game",
+  "还有多久": "Spawns in",
+  "分钟后刷": "min until spawn",
+  "不填就是现在": "Leave empty for now",
+  "还有多久：小时填 0-24，分钟填 0-59": "Spawns in: hours 0-24, minutes 0-59",
 };
