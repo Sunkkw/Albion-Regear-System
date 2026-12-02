@@ -61,6 +61,10 @@ const KOOK_CHANNEL_CACHE_MS = 10 * 60_000;
 let voiceCache: { at: number; promise: Promise<VoicePresence> } | null = null;
 const kookChannelCache = new Map<string, { at: number; channels: Array<{ id: string; name: string }> }>();
 
+/** 机器人没权限的 KOOK 服务器（比如友会）：10 分钟内不再查，日志也只记一次 */
+const KOOK_FAIL_BACKOFF_MS = 10 * 60_000;
+const kookGuildFailed = new Map<string, number>();
+
 async function kookGuildVoice(guildId: string): Promise<VoiceUser[]> {
   const { kookVoiceChannels, kookVoiceUsers } = await import('../bot/kookRest');
   let cached = kookChannelCache.get(guildId);
@@ -69,12 +73,24 @@ async function kookGuildVoice(guildId: string): Promise<VoiceUser[]> {
     kookChannelCache.set(guildId, cached);
   }
   const out: VoiceUser[] = [];
+  let ok = 0;
+  let lastError: unknown = null;
   for (const channel of cached.channels) {
-    for (const user of await kookVoiceUsers(channel.id)) {
+    // 单个频道看不了（权限）就跳过，别把整个服务器丢掉
+    let users;
+    try {
+      users = await kookVoiceUsers(channel.id);
+      ok += 1;
+    } catch (error) {
+      lastError = error;
+      continue;
+    }
+    for (const user of users) {
       if (user.bot) continue;
       out.push({ platform: 'kook', userId: String(user.id), name: user.nickname || user.username || null, channelName: channel.name });
     }
   }
+  if (cached.channels.length && !ok) throw lastError ?? new Error('KOOK 语音频道都查不了');
   return out;
 }
 
@@ -91,11 +107,15 @@ async function loadVoicePresence(): Promise<VoicePresence> {
   let kook = false;
   if (config.kook.botToken && botStatus.kook.connected) {
     for (const server of platformServers(settings, 'kook')) {
+      const failedAt = kookGuildFailed.get(server.guildId);
+      if (failedAt && Date.now() - failedAt < KOOK_FAIL_BACKOFF_MS) continue;
       try {
         users.push(...(await kookGuildVoice(server.guildId)));
         kook = true;
+        kookGuildFailed.delete(server.guildId);
       } catch (error) {
-        console.warn('[activity] 查 KOOK 语音频道失败:', (error as Error).message);
+        if (!failedAt) console.warn(`[activity] 查 KOOK 服务器 ${server.guildId} 的语音频道失败（10 分钟后再试）:`, (error as Error).message);
+        kookGuildFailed.set(server.guildId, Date.now());
       }
     }
   }
@@ -118,6 +138,7 @@ export function voicePresence(now = Date.now()): Promise<VoicePresence> {
 export function resetVoiceCache() {
   voiceCache = null;
   kookChannelCache.clear();
+  kookGuildFailed.clear();
 }
 
 /** 这个人在不在语音：有一个平台在就算在；绑了的平台都查不到才是「不知道」 */
