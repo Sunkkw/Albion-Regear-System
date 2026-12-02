@@ -2,7 +2,7 @@
 
 import { tr } from '@/lib/i18n';
 import clsx from 'clsx';
-import { Bell, ClipboardPaste, Coins, Download, Lock, PackageSearch, Settings2, SlidersHorizontal, Trash2, Unlock } from 'lucide-react';
+import { Bell, ClipboardPaste, Coins, Download, FileSpreadsheet, Lock, PackageSearch, Settings2, SlidersHorizontal, Trash2, Unlock } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, del, post, put, useApi } from '@/lib/api';
 import { silver, silverShort, utc } from '@/lib/format';
@@ -35,7 +35,8 @@ interface ItemLine {
   waived: boolean;
   manualDone: boolean;
   /** 带着死了、已从未交里扣掉的 */
-  lost: number;
+  lost: number;  /** 从谁身上舔到的 */
+  sources?: Array<{ name: string; guild: string; quantity: number }>;
 }
 
 interface Player {
@@ -94,6 +95,7 @@ interface DayView {
     excludedByReason: Record<ExcludeReason, { quantity: number; value: number }>;
     depositRows: number;
     outOfWindow: number;
+    claimedElsewhere?: number;
     windowStart: string | null;
     dueCount: number;
     missingCount: number;
@@ -140,7 +142,7 @@ export default function AdminLootPage() {
   const [guild, setGuild] = useState('');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
-  const [modal, setModal] = useState<null | 'paste' | 'rules' | 'settings' | 'deduct' | 'notify' | 'close' | 'waive'>(null);
+  const [modal, setModal] = useState<null | 'paste' | 'rules' | 'settings' | 'deduct' | 'notify' | 'close' | 'waive' | 'export' | 'missing'>(null);
 
   // 打开时默认最近一天
   useEffect(() => {
@@ -213,6 +215,14 @@ export default function AdminLootPage() {
         actions={
           <>
             <input className="input w-auto" type="date" value={date ?? ''} onChange={e => e.target.value && setDate(e.target.value)} aria-label={tr('日期')} />
+            <button className="btn-ghost" onClick={() => setModal('missing')}>
+              <FileSpreadsheet className="h-4 w-4" />
+              {tr('下载未交表')}
+            </button>
+            <button className="btn-ghost" onClick={() => setModal('export')}>
+              <Download className="h-4 w-4" />
+              {tr('下载拾取日志')}
+            </button>
             <button className="btn-ghost" onClick={() => setModal('settings')}>
               <Settings2 className="h-4 w-4" />
               {tr('设置')}
@@ -289,6 +299,10 @@ export default function AdminLootPage() {
                 <Download className="h-4 w-4" />
                 CSV
               </a>
+              <a className="btn-ghost btn-sm" href={lootLogUrl(view.day.date, view.day.date)} title={tr('这一场去掉重复后的全部拾取（我们和对面公会的）')}>
+                <Download className="h-4 w-4" />
+                {tr('拾取日志')}
+              </a>
             </div>
           </div>
 
@@ -297,7 +311,7 @@ export default function AdminLootPage() {
             <Stat label={tr('要交')} value={view.stats.dueCount} hint={tr('件')} />
             <Stat label={tr('未交')} value={view.stats.missingCount} hint={tr('件')} />
             <Stat label={tr('未交估值')} value={silverShort(view.stats.missingValue)} />
-            <Stat label={tr('箱子日志')} value={view.stats.depositRows} hint={tr('{0} 条不在时间范围内', view.stats.outOfWindow)} />
+            <Stat label={tr('箱子日志')} value={view.stats.depositRows} hint={view.stats.claimedElsewhere ? `${tr('{0} 条不在时间范围内', view.stats.outOfWindow)} · ${tr('{0} 件已算给更早的日期', view.stats.claimedElsewhere)}` : tr('{0} 条不在时间范围内', view.stats.outOfWindow)} />
             <Stat label={tr('死亡掉落')} value={view.stats.lostCount} hint={tr('件 · {0}（已从未交里扣掉）', silverShort(view.stats.lostValue))} />
           </div>
           <div className="flex flex-wrap gap-2 text-xs text-slate-400">
@@ -419,6 +433,8 @@ export default function AdminLootPage() {
       )}
 
       {modal === 'paste' && date && <PasteModal date={date} onClose={() => setModal(null)} onDone={refresh} />}
+      {modal === 'missing' && <MissingExportModal days={dayList} date={date} onClose={() => setModal(null)} />}
+      {modal === 'export' && <ExportModal date={date ?? todayUtc()} onClose={() => setModal(null)} />}
       {modal === 'rules' && view && <DayRulesModal view={view} onClose={() => setModal(null)} act={act} />}
       {modal === 'settings' && <SettingsModal onClose={() => setModal(null)} onSaved={refresh} />}
       {modal === 'deduct' && view && <DeductModal view={view} onClose={() => setModal(null)} act={act} />}
@@ -830,6 +846,109 @@ function DaySources({ view, label, busy, act }: { view: DayView; label: (id: str
         )}
       </div>
     </div>
+  );
+}
+
+const LOOT_MISSING_EXPORT_MAX_DAYS = 31;
+
+/** 下载未交表（Excel）：勾选几天合并成一张表，每行 = 某天某人某件没交的：角色 ID · 物品 · 装等 · 件数 · 从谁身上舔到的 */
+function MissingExportModal({ days, date, onClose }: { days: DayRow[]; date: string | null; onClose: () => void }) {
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(date && days.some(d => d.date === date) ? [date] : days.slice(0, 1).map(d => d.date)));
+  const toggle = (d: string) =>
+    setPicked(prev => {
+      const next = new Set(prev);
+      if (next.has(d)) next.delete(d);
+      else next.add(d);
+      return next;
+    });
+  const dates = [...picked].sort();
+  const error = !dates.length ? tr('请选择日期') : dates.length > LOOT_MISSING_EXPORT_MAX_DAYS ? tr('一次最多导出 {0} 天', LOOT_MISSING_EXPORT_MAX_DAYS) : null;
+  const href = `/api/admin/loot/missing/export.xlsx?dates=${dates.join(',')}`;
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={tr('下载未交表')}
+      footer={
+        <>
+          <button className="btn-ghost" onClick={onClose}>{tr('取消')}</button>
+          {error ? (
+            <button className="btn-primary" disabled>
+              <FileSpreadsheet className="h-4 w-4" />
+              {tr('下载 Excel')}
+            </button>
+          ) : (
+            <a className="btn-primary" href={href} onClick={() => setTimeout(onClose, 0)}>
+              <FileSpreadsheet className="h-4 w-4" />
+              {tr('下载 Excel')} ({dates.length})
+            </a>
+          )}
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-slate-400">{tr('勾选的日期合并成一张表：日期、角色 ID、没交的物品、装等、件数、估值、从谁身上舔到的；另附按人汇总。')}</p>
+      <div className="mb-2 flex flex-wrap gap-2">
+        <button type="button" className="btn-ghost btn-sm" onClick={() => setPicked(new Set(days.slice(0, 7).map(d => d.date)))}>{tr('最近 7 场')}</button>
+        <button type="button" className="btn-ghost btn-sm" onClick={() => setPicked(new Set(days.filter(d => d.missingPlayers > 0).slice(0, LOOT_MISSING_EXPORT_MAX_DAYS).map(d => d.date)))}>{tr('有未交的')}</button>
+        <button type="button" className="btn-ghost btn-sm" onClick={() => setPicked(new Set())}>{tr('清空')}</button>
+      </div>
+      {days.length === 0 ? (
+        <p className="text-sm text-slate-500">{tr('还没有 loot 记录')}</p>
+      ) : (
+        <div className="grid max-h-80 grid-cols-2 gap-1 overflow-y-auto sm:grid-cols-3">
+          {days.map(d => (
+            <label key={d.date} className={clsx('flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 text-sm', picked.has(d.date) ? 'border-amber-500/60 bg-amber-500/10' : 'border-ink-700')}>
+              <input type="checkbox" checked={picked.has(d.date)} onChange={() => toggle(d.date)} />
+              <span className="font-mono">{d.date}</span>
+              {d.missingPlayers > 0 && <span className="ml-auto text-xs text-[#e07a6e]">{d.missingPlayers}</span>}
+            </label>
+          ))}
+        </div>
+      )}
+      {error && <p className="mt-2 text-sm text-[#e07a6e]">{error}</p>}
+    </Modal>
+  );
+}
+
+const LOOT_EXPORT_MAX_DAYS = 62;
+const lootLogUrl = (from: string, to: string) => `/api/admin/loot/pickups/export?from=${from}&to=${to}`;
+
+/** 下载拾取日志：选日期范围，每场去掉重复，包括对面公会的 */
+function ExportModal({ date, onClose }: { date: string; onClose: () => void }) {
+  const [from, setFrom] = useState(date);
+  const [to, setTo] = useState(date);
+  const span = from && to ? (new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / 86400_000 + 1 : 0;
+  const error = !from || !to ? tr('请选择日期') : span < 1 ? tr('结束日期不能早于开始日期') : span > LOOT_EXPORT_MAX_DAYS ? tr('一次最多导出 {0} 天', LOOT_EXPORT_MAX_DAYS) : null;
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={tr('下载拾取日志')}
+      footer={
+        <>
+          <button className="btn-ghost" onClick={onClose}>{tr('取消')}</button>
+          {error ? (
+            <button className="btn-primary" disabled>
+              <Download className="h-4 w-4" />
+              {tr('下载 CSV')}
+            </button>
+          ) : (
+            <a className="btn-primary" href={lootLogUrl(from, to)} onClick={() => setTimeout(onClose, 0)}>
+              <Download className="h-4 w-4" />
+              {tr('下载 CSV')}
+            </a>
+          )}
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-slate-400">{tr('每一场所有上传文件里的拾取（我们和对面公会的都有），多份文件记到的同一次拾取只留一条。')}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="input w-auto" type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label={tr('开始日期')} />
+        <span className="text-slate-500">~</span>
+        <input className="input w-auto" type="date" value={to} onChange={e => setTo(e.target.value)} aria-label={tr('结束日期')} />
+      </div>
+      {error && <p className="mt-2 text-sm text-[#e07a6e]">{error}</p>}
+    </Modal>
   );
 }
 

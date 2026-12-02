@@ -330,33 +330,42 @@ export function requireDeliver(member: Pick<Member, 'isAdmin' | 'canRegear' | 'c
 }
 
 /**
- * guild：按自家公会筛（guildId，'-' = 不在任何自家公会）
+ * guild：按自家公会筛（逗号分隔多个 guildId，'-' = 不在任何自家公会）
  * 只看待审批时：指定给别的管理、还在 1 小时内的不显示（mine = 只看指定给我的）
  */
 export async function listMealTickets(filters: { status?: string; q?: string; guild?: string; mine?: boolean }, page: number, pageSize: number, viewerId: string) {
   const statuses = (filters.status ?? 'pending').split(',').filter(s => (MEAL_TICKET_STATUSES as readonly string[]).includes(s));
-  const byGuild = filters.guild ? await guildIdsByMember() : null;
+  const selectedGuilds = (filters.guild ?? '').split(',').map(s => s.trim()).filter(Boolean);
+  const byGuild = selectedGuilds.length ? await guildIdsByMember() : null;
   const pendingOnly = statuses.length === 1 && statuses[0] === 'pending';
-  const where: Prisma.MealTicketWhereInput = {
-    ...(pendingOnly ? (filters.mine ? { assigneeId: viewerId } : poolWhere(viewerId)) : {}),
-    ...(byGuild
-      ? filters.guild === '-'
-        ? { memberId: { notIn: [...byGuild.keys()] } }
-        : { memberId: { in: [...byGuild].filter(([, ids]) => ids.has(filters.guild!)).map(([id]) => id) } }
-      : {}),
-    ...(statuses.length ? { status: { in: statuses } } : {}),
-    ...(filters.q
-      ? {
-          OR: [
-            { request: { contains: filters.q } },
-            { member: { displayName: { contains: filters.q } } },
-            { member: { characters: { some: { name: { contains: filters.q } } } } },
-            // 物品名：哪些人申请了这个东西
-            ...(await itemJsonPatterns(filters.q)).map(p => ({ itemsJson: { contains: p } })),
-          ],
-        }
-      : {}),
-  };
+
+  const andParts: Prisma.MealTicketWhereInput[] = [];
+  if (pendingOnly) andParts.push(filters.mine ? { assigneeId: viewerId } : poolWhere(viewerId));
+  if (byGuild) {
+    const includeNone = selectedGuilds.includes('-');
+    const specific = selectedGuilds.filter(g => g !== '-');
+    const specificMemberIds = specific.length ? [...byGuild].filter(([, ids]) => specific.some(g => ids.has(g))).map(([id]) => id) : [];
+    if (includeNone && specific.length > 0) {
+      andParts.push({ OR: [{ memberId: { notIn: [...byGuild.keys()] } }, { memberId: { in: specificMemberIds } }] });
+    } else if (includeNone) {
+      andParts.push({ memberId: { notIn: [...byGuild.keys()] } });
+    } else {
+      andParts.push({ memberId: { in: specificMemberIds } });
+    }
+  }
+  if (statuses.length) andParts.push({ status: { in: statuses } });
+  if (filters.q) {
+    andParts.push({
+      OR: [
+        { request: { contains: filters.q } },
+        { member: { displayName: { contains: filters.q } } },
+        { member: { characters: { some: { name: { contains: filters.q } } } } },
+        // 物品名：哪些人申请了这个东西
+        ...(await itemJsonPatterns(filters.q)).map(p => ({ itemsJson: { contains: p } })),
+      ],
+    });
+  }
+  const where: Prisma.MealTicketWhereInput = andParts.length ? { AND: andParts } : {};
   const [total, rows, counts, pending] = await Promise.all([
     prisma.mealTicket.count({ where }),
     prisma.mealTicket.findMany({

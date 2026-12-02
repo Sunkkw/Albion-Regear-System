@@ -3,12 +3,13 @@
 import clsx from 'clsx';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { CalendarRange, LayoutTemplate, Link2, Plus, RefreshCw } from 'lucide-react';
+import { CalendarDays, CalendarRange, LayoutTemplate, Link2, List, Plus, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { post, qs, useApi } from '@/lib/api';
 import { utc } from '@/lib/format';
 import { tr } from '@/lib/i18n';
 import { bsLabel, STATUS_TONE, statusLabel, toIso, type CtaBoard } from '@/lib/cta';
+import { CtaWeekCalendar } from '@/components/cta-calendar';
 import { DateInput } from '@/components/date-input';
 import { Select } from '@/components/select';
 import { Confirm, Empty, ErrorBox, Field, Loading, Modal, PageHeader, Spinner, Tabs, useToast } from '@/components/ui';
@@ -37,16 +38,19 @@ interface TemplateRow {
 /** 下拉里「成员自填」这一项（不是模板 id） */
 const SELF_FILL = '__self_fill__';
 
-function CreateModal({ onClose }: { onClose: () => void }) {
+function CreateModal({ defaultDate, onClose }: { defaultDate?: string | null; onClose: () => void }) {
   const router = useRouter();
   const toast = useToast();
   const { data } = useApi<{ templates: TemplateRow[] }>('/admin/cta/templates');
   const [templateId, setTemplateId] = useState('');
   const [title, setTitle] = useState('');
-  const [startTime, setStartTime] = useState('');
+  const [startTime, setStartTime] = useState(defaultDate ? `${defaultDate}T12:00` : '');
   const [closeAt, setCloseAt] = useState('');
   const [note, setNote] = useState('');
   const [countsForRate, setCountsForRate] = useState(false);
+  // 补装套数：建场次时就问一次（之后在场次页「补装套数」也能改）
+  const [resetSets63, setResetSets63] = useState('0');
+  const [sets73Limit, setSets73Limit] = useState('');
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
@@ -62,6 +66,8 @@ function CreateModal({ onClose }: { onClose: () => void }) {
         closeAt: toIso(closeAt) || null,
         note,
         countsForRate,
+        resetSets63: resetSets63 === '' ? 0 : Number(resetSets63),
+        sets73Limit: sets73Limit === '' ? null : Number(sets73Limit),
       });
       if (skipped.length) toast.error(tr('这些人没排上（角色不在会了或重复）：{0}', skipped.join('、')));
       else if (seated) toast.ok(tr('已按模板排好 {0} 人', seated));
@@ -115,6 +121,38 @@ function CreateModal({ onClose }: { onClose: () => void }) {
           {tr('计入出勤率')}
           <span className="text-xs text-slate-500">{tr('只有勾了的场次进出勤率统计；出勤分数不受影响，之后也能改')}</span>
         </label>
+        <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] p-3">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium text-amber-100">{tr('补装套数')}</span>
+            <span className="text-xs text-slate-500">{tr('按死亡所在的绑定战报算这一场第几套；之后在场次页也能改')}</span>
+          </div>
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {[
+              { label: tr('平时'), reset: '0', limit: '' },
+              { label: tr('Resetday（6.3 第 1 套按 7.3）'), reset: '1', limit: '' },
+            ].map(p => (
+              <button
+                key={p.label}
+                type="button"
+                className={clsx('chip', resetSets63 === p.reset && sets73Limit === p.limit ? 'bg-amber-500/25 text-amber-100' : 'border border-white/10 text-slate-400 hover:text-slate-200')}
+                onClick={() => {
+                  setResetSets63(p.reset);
+                  setSets73Limit(p.limit);
+                }}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={tr('6.3 Regear 的人前几套按 7.3 补')} hint={tr('resetday 填 1；平时 0')}>
+              <input className="input" inputMode="numeric" value={resetSets63} onChange={e => setResetSets63(e.target.value.replace(/[^\d]/g, '').slice(0, 2))} />
+            </Field>
+            <Field label={tr('7.3 Regear 的人前几套按 7.3 补')} hint={tr('超出的按 6.3 补；空着 = 不限')}>
+              <input className="input" inputMode="numeric" placeholder={tr('不限')} value={sets73Limit} onChange={e => setSets73Limit(e.target.value.replace(/[^\d]/g, '').slice(0, 2))} />
+            </Field>
+          </div>
+        </div>
         <p className="text-xs text-slate-500">{tr('建好是草稿，成员看不到；在场次页面里可以改阵容，确认后再「发布」。')}</p>
       </div>
     </Modal>
@@ -178,9 +216,17 @@ function BsGroupLinks() {
 type Filter = 'active' | 'ended' | 'cancelled';
 
 export default function AdminCtaPage() {
+  const [view, setView] = useState<'list' | 'calendar'>('list');
   const [filter, setFilter] = useState<Filter>('active');
   const [creating, setCreating] = useState(false);
-  const { data, error, loading, reload } = useApi<{ events: EventRow[] }>(`/admin/cta/events${qs({ status: filter === 'active' ? undefined : filter })}`);
+  const [defaultDate, setDefaultDate] = useState<string | null>(null);
+  const { data, error, loading, reload } = useApi<{ events: EventRow[] }>(
+    view === 'list' ? `/admin/cta/events${qs({ status: filter === 'active' ? undefined : filter })}` : null
+  );
+  const openCreate = (dateStr?: string) => {
+    setDefaultDate(dateStr ?? null);
+    setCreating(true);
+  };
   return (
     <div>
       <PageHeader
@@ -188,47 +234,69 @@ export default function AdminCtaPage() {
         subtitle={tr('建场次 → 发布（发 DC / KOOK 卡片 + 分享链接）→ 成员报名 → 到截止自动锁定 → 调人 → 结束。')}
         actions={
           <>
+            <div className="glass inline-flex gap-0.5 rounded-[10px] p-0.5">
+              <button
+                type="button"
+                onClick={() => setView('list')}
+                className={clsx('flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs transition-colors', view === 'list' ? 'bg-ink-600 text-slate-100' : 'text-slate-400 hover:text-slate-100')}
+              >
+                <List className="h-3.5 w-3.5" /> {tr('列表')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setView('calendar')}
+                className={clsx('flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs transition-colors', view === 'calendar' ? 'bg-ink-600 text-slate-100' : 'text-slate-400 hover:text-slate-100')}
+              >
+                <CalendarDays className="h-3.5 w-3.5" /> {tr('周历')}
+              </button>
+            </div>
             <Link href="/admin/cta/templates" className="btn-ghost">
               <LayoutTemplate className="h-4 w-4" /> {tr('阵容模板')}
             </Link>
-            <button className="btn-primary" onClick={() => setCreating(true)}>
+            <button className="btn-primary" onClick={() => openCreate()}>
               <Plus className="h-4 w-4" /> {tr('新建场次')}
             </button>
           </>
         }
       />
       <BsGroupLinks />
-      <Tabs
-        value={filter}
-        onChange={setFilter}
-        tabs={[
-          { value: 'active', label: tr('进行中') },
-          { value: 'ended', label: tr('已结束') },
-          { value: 'cancelled', label: tr('已取消') },
-        ]}
-      />
-      {error && <ErrorBox error={error} onRetry={reload} />}
-      {loading && !data && <Loading />}
-      {data && !data.events.length && <Empty icon={<CalendarRange className="h-6 w-6" />} title={tr('没有场次')} />}
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {data?.events.map(e => (
-          <Link key={e.id} href={`/admin/cta/event?id=${e.id}`} className="card block p-4 transition-colors hover:bg-white/[0.07]">
-            <div className="flex items-center gap-2">
-              <span className={clsx('chip', STATUS_TONE[e.status])}>{statusLabel(e.status)}</span>
-              <span className="truncate font-semibold text-slate-100">{e.title}</span>
-              {e.countsForRate && <span className="chip ml-auto shrink-0 border border-white/10 text-slate-400">{tr('计入出勤率')}</span>}
-            </div>
-            <div className="mt-1 text-[13px] text-slate-400">
-              {utc(e.startTime)} · {tr('已报名 {0} / {1}', e.filled, e.slots)}
-              {e.pending ? ` · ${tr('待安排 {0}', e.pending)}` : ''}
-            </div>
-            <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/[0.06]">
-              <div className="h-full rounded-full bg-boar-500" style={{ width: `${e.slots ? (e.filled / e.slots) * 100 : 0}%` }} />
-            </div>
-          </Link>
-        ))}
-      </div>
-      {creating && <CreateModal onClose={() => setCreating(false)} />}
+      {view === 'calendar' ? (
+        <CtaWeekCalendar onCreateOnDate={date => openCreate(date)} />
+      ) : (
+        <>
+          <Tabs
+            value={filter}
+            onChange={setFilter}
+            tabs={[
+              { value: 'active', label: tr('进行中') },
+              { value: 'ended', label: tr('已结束') },
+              { value: 'cancelled', label: tr('已取消') },
+            ]}
+          />
+          {error && <ErrorBox error={error} onRetry={reload} />}
+          {loading && !data && <Loading />}
+          {data && !data.events.length && <Empty icon={<CalendarRange className="h-6 w-6" />} title={tr('没有场次')} />}
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {data?.events.map(e => (
+              <Link key={e.id} href={`/admin/cta/event?id=${e.id}`} className="card block p-4 transition-colors hover:bg-white/[0.07]">
+                <div className="flex items-center gap-2">
+                  <span className={clsx('chip', STATUS_TONE[e.status])}>{statusLabel(e.status)}</span>
+                  <span className="truncate font-semibold text-slate-100">{e.title}</span>
+                  {e.countsForRate && <span className="chip ml-auto shrink-0 border border-white/10 text-slate-400">{tr('计入出勤率')}</span>}
+                </div>
+                <div className="mt-1 text-[13px] text-slate-400">
+                  {utc(e.startTime)} · {tr('已报名 {0} / {1}', e.filled, e.slots)}
+                  {e.pending ? ` · ${tr('待安排 {0}', e.pending)}` : ''}
+                </div>
+                <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/[0.06]">
+                  <div className="h-full rounded-full bg-boar-500" style={{ width: `${e.slots ? (e.filled / e.slots) * 100 : 0}%` }} />
+                </div>
+              </Link>
+            ))}
+          </div>
+        </>
+      )}
+      {creating && <CreateModal defaultDate={defaultDate} onClose={() => { setCreating(false); setDefaultDate(null); }} />}
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { utc } from '@/lib/format';
 import { roleLabel } from '@/lib/roles';
 import { CountInput, Lightbox } from '@/components/attendance';
 import { GROUP_STATUS, KindBadge, lockIn, type AttendanceGroup } from '@/components/attendance-group';
+import { RejectPresetChips } from '@/components/reject-presets';
 import { Empty, ErrorBox, Field, Loading, Modal, PageHeader, Pager, Spinner, Tabs, useToast } from '@/components/ui';
 
 type Status = 'pending' | 'open' | 'approved' | 'rejected';
@@ -214,6 +215,7 @@ function GroupCard({ group: g, onView, onChanged }: { group: AttendanceGroup; on
           </>
         }
       >
+        <RejectPresetChips kind="attendance" fallback={[]} onPick={setReason} />
         <Field label={tr('驳回原因')} hint={tr('组里每个人都会收到私信')}>
           <textarea className="input min-h-[80px]" maxLength={300} value={reason} onChange={e => setReason(e.target.value)} />
         </Field>

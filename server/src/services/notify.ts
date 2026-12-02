@@ -3,15 +3,15 @@ import { config } from '../config';
 import { kookSendDirectMessage } from '../auth/platforms';
 import { discordApi } from '../bot/discordRest';
 import { getSettings } from './settings';
-import { LANGS, withLang, type Lang } from '../lib/lang';
+import { LANGS, currentLang, withLang, type Lang } from '../lib/lang';
 import { mealItemLabels } from './mealMenu';
 
 /**
- * 给成员发私信（补装发货 / 积分入账、出勤批准、饭票批准）。
+ * 给成员发私信（补装发货 / 积分入账、出勤批准、饭票批准），同时持久化为站内消息（顶栏铃铛）。
  *
  * 发哪边：最近一次用哪个平台登录就先发哪边（账号密码登录 = KOOK），发不出去（关了私信 / 不在同一个服务器）再试另一边。
  * 一条消息只发一边，不会两边都收到。
- * 不阻塞业务：调用方用 inBackground() 丢到后台，排队发，失败只记日志。BOT_ENABLED=0（本地开发默认）时不发。
+ * 不阻塞业务：调用方用 inBackground() 丢到后台，排队发，失败只记日志。BOT_ENABLED=0（本地开发默认）时不发机器人私信，但站内消息照常落库。
  */
 
 /** 后台跑通知，不让通知出错影响审批本身 */
@@ -19,10 +19,14 @@ export function inBackground(task: () => Promise<unknown>) {
   void task().catch(error => console.warn('[notify] 出错:', (error as Error).message));
 }
 
+export type NotificationKind = 'regear' | 'meal' | 'attendance' | 'auction' | 'loot' | 'giveaway' | 'feedback' | 'general';
+
 export interface Notice {
   zh: string;
   en: string;
   ko: string;
+  kind?: NotificationKind;
+  href?: string;
 }
 
 type Platform = 'discord' | 'kook';
@@ -36,10 +40,62 @@ const logNotify = (entry: (typeof notifyLog)[number]) => {
 
 let queue: Promise<void> = Promise.resolve();
 
-export function notifyMember(memberId: string, notice: Notice): Promise<void> {
-  if (!config.botEnabled) return Promise.resolve();
+/** 持久化站内通知（失败只记日志，不阻塞业务） */
+async function saveNotification(memberId: string, notice: Notice): Promise<void> {
+  try {
+    await prisma.notification.create({
+      data: {
+        memberId,
+        kind: notice.kind ?? 'general',
+        bodyZh: notice.zh,
+        bodyEn: notice.en,
+        bodyKo: notice.ko,
+        href: notice.href ?? null,
+      },
+    });
+  } catch (error) {
+    console.warn('[notify] 写入站内消息失败:', (error as Error).message);
+  }
+}
+
+export async function notifyMember(memberId: string, notice: Notice): Promise<void> {
+  await saveNotification(memberId, notice);
+  if (!config.botEnabled) return;
   queue = queue.then(() => send(memberId, notice)).catch(error => console.warn('[notify] 出错:', (error as Error).message));
   return queue;
+}
+
+/* ------------------------------ 站内消息铃铛 ------------------------------ */
+
+export async function unreadNotificationCount(memberId: string): Promise<number> {
+  return prisma.notification.count({ where: { memberId, readAt: null } });
+}
+
+export async function listNotifications(memberId: string, limit = 40) {
+  const lang = currentLang();
+  const [unread, rows] = await Promise.all([
+    unreadNotificationCount(memberId),
+    prisma.notification.findMany({ where: { memberId }, orderBy: { createdAt: 'desc' }, take: Math.min(Math.max(limit, 1), 100) }),
+  ]);
+  return {
+    unread,
+    items: rows.map(r => ({
+      id: r.id,
+      kind: r.kind,
+      body: lang === 'ko' ? r.bodyKo : lang === 'en' ? r.bodyEn : r.bodyZh,
+      href: r.href,
+      readAt: r.readAt,
+      createdAt: r.createdAt,
+    })),
+  };
+}
+
+export async function markNotificationRead(memberId: string, id: string) {
+  await prisma.notification.updateMany({ where: { id, memberId, readAt: null }, data: { readAt: new Date() } });
+}
+
+export async function markAllNotificationsRead(memberId: string) {
+  await prisma.notification.updateMany({ where: { memberId, readAt: null }, data: { readAt: new Date() } });
 }
 
 async function discordDm(userId: string, content: string) {
@@ -90,6 +146,8 @@ export async function noticeRegearDelivered(cutoffId: string, memberId: string) 
   const chars = [...new Set(claims.map(c => c.characterName))].join('、');
   const label = member?.lockerLabel ?? null;
   return notifyMember(memberId, {
+    kind: 'regear',
+    href: '/claims',
     zh: `📦 你的补装已经放进箱子了\n箱子：${locker(label, 'zh')}\n角色：${chars}（${claims.length} 条补装）`,
     en: `📦 Your regear is in your locker\nLocker: ${locker(label, 'en')}\nCharacter: ${chars.replace(/、/g, ', ')} (${claims.length} claim${claims.length > 1 ? 's' : ''})`,
     ko: `📦 리기어가 상자에 들어갔습니다\n상자: ${locker(label, 'ko')}\n캐릭터: ${chars.replace(/、/g, ', ')} (리기어 ${claims.length}건)`,
@@ -99,6 +157,8 @@ export async function noticeRegearDelivered(cutoffId: string, memberId: string) 
 /** 补装选了「发积分」，批准即入账 */
 export function noticePointsCredited(memberId: string, characterName: string, points: number) {
   return notifyMember(memberId, {
+    kind: 'regear',
+    href: '/points',
     zh: `💰 补装已批准（${characterName}），${points.toLocaleString('en-US')} BA币 已入账`,
     en: `💰 Regear approved (${characterName}): ${points.toLocaleString('en-US')} BA coins credited`,
     ko: `💰 리기어 승인됨 (${characterName}): ${points.toLocaleString('en-US')} BA 코인 지급 완료`,
@@ -114,6 +174,8 @@ export async function noticeAttendanceApproved(ids: string[]) {
   for (const [memberId, list] of byMember) {
     const line = (c: (typeof list)[number]) => `· ${c.kind}${c.role ? `（${c.role}）` : ''} ${utc(c.eventTime)} ${c.characterName}  +${c.score}`;
     await notifyMember(memberId, {
+      kind: 'attendance',
+      href: '/attendance',
       zh: `✅ 出勤申请已通过（${list.length} 条）\n${list.map(line).join('\n')}`,
       en: `✅ Attendance approved (${list.length})\n${list.map(c => line(c).replace(/（(.*?)）/, ' ($1)')).join('\n')}`,
       ko: `✅ 출석 신청 승인됨 (${list.length}건)\n${list.map(c => line(c).replace(/（(.*?)）/, ' ($1)')).join('\n')}`,
@@ -124,6 +186,8 @@ export async function noticeAttendanceApproved(ids: string[]) {
 /** 成员把饭票申请指定给某个管理：私信那个管理 */
 export function noticeMealAssigned(adminId: string, memberName: string, hours: number) {
   return notifyMember(adminId, {
+    kind: 'meal',
+    href: '/admin/meal-tickets',
     zh: `🍱 ${memberName} 把饭票申请指定给了你\n${hours} 小时内只有你能看到，没处理会回到大家的待审批里（饭票审批 →「指定给我」）`,
     en: `🍱 ${memberName} sent you a meal ticket request\nOnly you can see it for ${hours} hour${hours > 1 ? 's' : ''}; after that it goes back to the shared queue (Meal tickets → "Sent to me")`,
     ko: `🍱 ${memberName} 님이 식권 신청을 당신에게 보냈습니다\n${hours}시간 동안 당신만 볼 수 있고, 처리하지 않으면 공용 대기열로 돌아갑니다 (식권 심사 → "나에게 지정")`,
@@ -165,6 +229,8 @@ export async function noticeMealDelivered(
     return lines.length ? `\n${lines.join('\n')}` : '';
   };
   return notifyMember(memberId, {
+    kind: 'meal',
+    href: '/meal-tickets',
     zh: `🍱 饭票已发放\n东西放在你的箱子：${locker(label, 'zh')}\n扣 ${coins} BA币${extra('zh')}`,
     en: `🍱 Meal ticket delivered\nYour items are in locker: ${locker(label, 'en')}\n${coins} BA coins deducted${extra('en')}`,
     ko: `🍱 식권 지급 완료\n물품은 내 상자에 있습니다: ${locker(label, 'ko')}\n${coins} BA 코인 차감${extra('ko')}`,
@@ -179,6 +245,8 @@ export async function noticeMealOnSite(memberId: string, info: { amount: number;
   const lines = (lang: Lang) => info.items.map(i => `· ${names[lang][i.itemId] ?? i.itemId} ×${i.count}`).join('\n');
   const note = (prefix: string) => (info.note ? `\n${prefix}${info.note}` : '');
   return notifyMember(memberId, {
+    kind: 'meal',
+    href: '/meal-tickets',
     zh: `🍱 饭票现场兑换（${info.by}）\n${lines('zh')}\n扣 ${coins} BA币${note('备注：')}`,
     en: `🍱 Meal ticket exchanged in person (${info.by})\n${lines('en')}\n${coins} BA coins deducted${note('Note: ')}`,
     ko: `🍱 식권 현장 교환 (${info.by})\n${lines('ko')}\n${coins} BA 코인 차감${note('메모: ')}`,
@@ -189,6 +257,8 @@ export async function noticeMealOnSite(memberId: string, info: { amount: number;
 export function noticeMealOnSiteVoided(memberId: string, amount: number) {
   const coins = amount.toLocaleString('en-US');
   return notifyMember(memberId, {
+    kind: 'meal',
+    href: '/meal-tickets',
     zh: `↩️ 一笔饭票现场兑换已撤销，退回 ${coins} BA币`,
     en: `↩️ An in-person meal ticket exchange was undone; ${coins} BA coins refunded`,
     ko: `↩️ 식권 현장 교환 1건이 취소되어 ${coins} BA 코인이 환불되었습니다`,
@@ -199,6 +269,8 @@ export function noticeMealOnSiteVoided(memberId: string, amount: number) {
 export function noticeMealReturned(memberId: string, amount: number) {
   const coins = amount.toLocaleString('en-US');
   return notifyMember(memberId, {
+    kind: 'meal',
+    href: '/meal-tickets',
     zh: `↩️ 你的饭票 24 小时没有领取，东西已退回，退还 ${coins} BA币。需要的话请重新申请。`,
     en: `↩️ Your meal ticket wasn't picked up within 24 hours, so the items were returned and ${coins} BA coins refunded. Please submit a new request if you still need them.`,
     ko: `↩️ 식권을 24시간 안에 수령하지 않아 물품이 반환되었고 ${coins} BA 코인이 환불되었습니다. 필요하면 다시 신청해 주세요.`,
@@ -228,6 +300,8 @@ export async function noticeClaimsRejected(ids: string[], reason: string) {
         ? { zh: '\n不能重新申请', en: '\nIt cannot be resubmitted', ko: '\n다시 신청할 수 없습니다' }
         : { zh: `\n改好后可以在 ${hours} 小时内到「我的死亡」重新申请`, en: `\nYou can fix it and resubmit from My Deaths within ${hours} hours`, ko: `\n수정한 뒤 ${hours}시간 안에 「내 사망」에서 다시 신청할 수 있습니다` };
     await notifyMember(memberId, {
+      kind: 'regear',
+      href: '/deaths',
       zh: `❌ 补装被驳回（${chars.join('、')}，${list.length} 条）\n原因：${reason}${hint.zh}`,
       en: `❌ Regear rejected (${chars.join(', ')}, ${list.length} claim${list.length > 1 ? 's' : ''})\nReason: ${reason}${hint.en}`,
       ko: `❌ 리기어 반려됨 (${chars.join(', ')}, ${list.length}건)\n사유: ${reason}${hint.ko}`,
@@ -242,6 +316,8 @@ export async function noticeClaimsReturned(ids: string[]) {
   for (const [memberId, list] of groupBy(claims)) {
     const chars = [...new Set(list.map(c => c.characterName))];
     await notifyMember(memberId, {
+      kind: 'regear',
+      href: '/claims',
       zh: `↩️ 被驳回的补装已退回待审核（${chars.join('、')}，${list.length} 条）\n不用重新申请，等审核就好`,
       en: `↩️ Rejected regear is back to pending (${chars.join(', ')}, ${list.length} claim${list.length > 1 ? 's' : ''})\nNo need to resubmit, just wait for review`,
       ko: `↩️ 반려된 리기어가 심사 대기로 돌아갔습니다 (${chars.join(', ')}, ${list.length}건)\n다시 신청할 필요 없이 심사를 기다려 주세요`,
@@ -256,6 +332,8 @@ export async function noticeAttendanceRejected(ids: string[], reason: string) {
   for (const [memberId, list] of groupBy(claims.map(c => ({ ...c, memberId: c.memberId! })))) {
     const line = (c: (typeof list)[number]) => `· ${c.kind} ${utc(c.eventTime)} ${c.characterName}`;
     await notifyMember(memberId, {
+      kind: 'attendance',
+      href: '/attendance-apply',
       zh: `❌ 出勤申请被驳回（${list.length} 条）\n${list.map(line).join('\n')}\n原因：${reason}`,
       en: `❌ Attendance rejected (${list.length})\n${list.map(line).join('\n')}\nReason: ${reason}`,
       ko: `❌ 출석 신청 반려됨 (${list.length}건)\n${list.map(line).join('\n')}\n사유: ${reason}`,
@@ -267,6 +345,8 @@ export async function noticeAttendanceRejected(ids: string[], reason: string) {
 export function noticeMealRejected(ticket: { memberId: string; request: string }, reason: string) {
   const request = ticket.request.length > 200 ? `${ticket.request.slice(0, 200)}…` : ticket.request;
   return notifyMember(ticket.memberId, {
+    kind: 'meal',
+    href: '/meal-tickets',
     zh: `❌ 饭票被驳回${request ? `：${request}` : ''}\n原因：${reason}`,
     en: `❌ Meal ticket rejected${request ? `: ${request}` : ''}\nReason: ${reason}`,
     ko: `❌ 식권 반려됨${request ? `: ${request}` : ''}\n사유: ${reason}`,
@@ -278,9 +358,28 @@ export async function noticeAttendanceGroupRejected(group: { kind: string; count
   const head = `${group.kind}${group.count > 1 ? ` ×${group.count}` : ''} ${utc(group.eventTime)}`;
   for (const memberId of new Set(memberIds)) {
     await notifyMember(memberId, {
+      kind: 'attendance',
+      href: '/attendance-groups',
       zh: `❌ 组队出勤被驳回：${head}（队长 ${group.captainName}）\n原因：${reason}`,
       en: `❌ Group attendance rejected: ${head} (captain ${group.captainName})\nReason: ${reason}`,
       ko: `❌ 그룹 출석 반려됨: ${head} (파티장 ${group.captainName})\n사유: ${reason}`,
     });
   }
+}
+
+/** 需求反馈有新回复 / 已处理 */
+export function noticeFeedbackUpdated(memberId: string, info: { categoryZh: string; categoryEn: string; categoryKo: string; status: string; reply: string | null }) {
+  const statusMap = {
+    zh: { open: '待处理', doing: '处理中', done: '已解决', declined: '不处理' }[info.status] ?? info.status,
+    en: { open: 'Open', doing: 'In progress', done: 'Resolved', declined: 'Declined' }[info.status] ?? info.status,
+    ko: { open: '대기 중', doing: '처리 중', done: '해결됨', declined: '처리 안 함' }[info.status] ?? info.status,
+  };
+  const reply = info.reply ? (info.reply.length > 240 ? `${info.reply.slice(0, 240)}…` : info.reply) : null;
+  return notifyMember(memberId, {
+    kind: 'feedback',
+    href: '/feedback',
+    zh: `💬 你的反馈「${info.categoryZh}」已更新为「${statusMap.zh}」${reply ? `\n管理回复：${reply}` : ''}`,
+    en: `💬 Your feedback "${info.categoryEn}" is now "${statusMap.en}"${reply ? `\nReply: ${reply}` : ''}`,
+    ko: `💬 피드백 "${info.categoryKo}" 상태가 "${statusMap.ko}"(으)로 변경되었습니다${reply ? `\n답변: ${reply}` : ''}`,
+  });
 }

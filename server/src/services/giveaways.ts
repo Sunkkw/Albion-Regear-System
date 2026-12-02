@@ -345,6 +345,8 @@ async function creditWinners(g: Giveaway, picked: GiveawayEntry[]) {
     const shown = amount.toLocaleString('en-US');
     inBackground(() =>
       notifyMember(memberId, {
+        kind: 'giveaway',
+        href: '/points',
         zh: `🎉 恭喜你抽中「${g.prize}」，${shown} BA币已发到你的钱包`,
         en: `🎉 You won "${g.prize}" — ${shown} BA coins have been added to your wallet`,
         ko: `🎉 「${g.prize}」에 당첨되었습니다 — ${shown} BA코인이 지갑에 지급되었습니다`,
@@ -424,6 +426,8 @@ export async function revokeGiveawayWinner(actor: Actor, giveawayId: string, win
   const why = note ? { zh: `（${note}）`, en: ` (${note})`, ko: ` (${note})` } : { zh: '', en: '', ko: '' };
   inBackground(() =>
     notifyMember(result.memberId, {
+      kind: 'giveaway',
+      href: '/points',
       zh: `⚠️ 你在「${g.prize}」抽奖的中奖被撤回${why.zh}，已从钱包扣除 ${shown} BA币`,
       en: `⚠️ Your win in the "${g.prize}" giveaway was revoked${why.en}; ${shown} BA coins were deducted from your wallet`,
       ko: `⚠️ 「${g.prize}」 추첨 당첨이 취소되었습니다${why.ko}. 지갑에서 ${shown} BA코인이 차감되었습니다`,

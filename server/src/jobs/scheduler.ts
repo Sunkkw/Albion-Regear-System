@@ -40,14 +40,16 @@ const JOBS: Job[] = [
   { name: 'disk', label: `磁盘快满（≥${config.diskHighPercent}%）时提前搬到 COS`, everyMs: 30 * 60_000, firstDelayMs: 3 * 60_000, run: () => relieveDiskPressure() },
 ];
 
-/** 过期的会话直接删；验证码过期一天后再删（发码的 60 秒限流只看最近的，留一天方便查问题） */
+/** 过期的会话直接删；验证码过期一天后再删（发码的 60 秒限流只看最近的，留一天方便查问题）；站内通知已读 60 天 / 全部 180 天后清理 */
 async function cleanupExpired() {
   const now = Date.now();
-  const [sessions, codes] = await Promise.all([
+  const [sessions, codes, readNotifs, oldNotifs] = await Promise.all([
     prisma.session.deleteMany({ where: { expiresAt: { lt: new Date(now) } } }),
     prisma.verifyCode.deleteMany({ where: { expiresAt: { lt: new Date(now - 24 * 3600_000) } } }),
+    prisma.notification.deleteMany({ where: { readAt: { not: null, lt: new Date(now - 60 * 86400_000) } } }),
+    prisma.notification.deleteMany({ where: { createdAt: { lt: new Date(now - 180 * 86400_000) } } }),
   ]);
-  return { sessions: sessions.count, verifyCodes: codes.count };
+  return { sessions: sessions.count, verifyCodes: codes.count, notifications: readNotifs.count + oldNotifs.count };
 }
 
 /** 这些任务自己不写 JobState，由 runJob 代写 */

@@ -5,6 +5,7 @@ import { handleCtaButton } from '../services/ctaBot';
 import { handleBridgeMessage } from '../services/bridge';
 import { handleTimeMessage } from '../services/timeCalc';
 import { handleResourceButton, handleResourceMessage, resourceSlashCommand } from '../services/resourceBot';
+import { handlePollButton } from '../services/polls';
 import { botStatus, type BotHandlers } from './events';
 import { startDiscord, stopDiscord } from './discordGateway';
 import { startKook, stopKook } from './kookGateway';
@@ -23,6 +24,7 @@ export const handlers: BotHandlers = {
     tk: handleTicketButton,
     cta: handleCtaButton,
     rs: handleResourceButton,
+    pl: handlePollButton,
   },
   messages: [handleBridgeMessage, handleTimeMessage, handleResourceMessage],
   slash: { res: resourceSlashCommand },

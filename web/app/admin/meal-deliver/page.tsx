@@ -11,7 +11,7 @@ import { ItemLine } from '@/components/items';
 import { stripTier } from '@/lib/mealLevel';
 import { LockerAssign } from '@/components/locker';
 import { Lightbox } from '@/components/attendance';
-import { inMealGuild, MealItemList, MealSummaryPanel, type MealItem, type MealSummary } from '@/components/meal';
+import { inMealGuilds, MealGuildFilter, MealItemList, MealSummaryPanel, type MealItem, type MealSummary } from '@/components/meal';
 import { Confirm, Empty, ErrorBox, Loading, Modal, PageHeader, Spinner, Tabs, useToast } from '@/components/ui';
 import { Select } from '@/components/select';
 
@@ -50,7 +50,7 @@ type Tab = 'todo' | 'recent' | 'stats';
 export default function MealDeliverPage() {
   const me = useMe();
   const [tab, setTab] = useState<Tab>('todo');
-  const [guild, setGuild] = useState('');
+  const [selectedGuilds, setSelectedGuilds] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   // 汇总里点的物品（按名字，不分阶）：下面只看要了它的人
   const [picked, setPicked] = useState('');
@@ -70,11 +70,11 @@ export default function MealDeliverPage() {
     () =>
       (data?.recipients ?? []).filter(
         r =>
-          inMealGuild(r, guild) &&
+          inMealGuilds(r, selectedGuilds) &&
           matches(search, r.memberName, r.discordName, r.kookName, r.lockerLabel) &&
           (!picked || r.tickets.some(t => t.items.some(i => stripTier(data!.labels[i.itemId] ?? i.itemId) === picked)))
       ),
-    [data, guild, search, picked]
+    [data, selectedGuilds, search, picked]
   );
 
   return (
@@ -98,7 +98,7 @@ export default function MealDeliverPage() {
       ) : (
         <>
           {tab === 'todo' && summary.data && (
-            <MealSummaryPanel title={tr('批了还没发的东西汇总')} data={summary.data} guild={guild} onGuild={setGuild} picked={picked} onPick={setPicked} />
+            <MealSummaryPanel title={tr('批了还没发的东西汇总')} data={summary.data} guilds={selectedGuilds} onGuilds={setSelectedGuilds} picked={picked} onPick={setPicked} />
           )}
           <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
             {picked && (
@@ -106,15 +106,7 @@ export default function MealDeliverPage() {
                 {tr('只看要了「{0}」的', picked)} ✕
               </button>
             )}
-            {guilds.length > 0 && (
-              <Select className="input w-auto" value={guild} onChange={e => setGuild(e.target.value)}>
-                <option value="">{tr('全部公会')}</option>
-                {guilds.map(g => (
-                  <option key={g.id} value={g.id}>{g.name}</option>
-                ))}
-                <option value="-">{tr('不在公会')}</option>
-              </Select>
-            )}
+            <MealGuildFilter guilds={guilds} selected={selectedGuilds} onChange={setSelectedGuilds} />
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-slate-500" />
               <input className="input w-64 pl-8" placeholder={tr('按名字 / 箱子筛选')} value={search} onChange={e => setSearch(e.target.value)} />

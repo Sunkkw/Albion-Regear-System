@@ -10,6 +10,7 @@ import { ATTENDANCE_STATUS, CountInput, KindSelect, Lightbox, RoleSelect, utcInp
 import { useMe } from '@/components/shell';
 import { Empty, ErrorBox, Field, Loading, Modal, PageHeader, Pager, Spinner, Tabs, useToast } from '@/components/ui';
 import { DateInput } from '@/components/date-input';
+import { RejectPresetChips } from '@/components/reject-presets';
 
 interface Row {
   id: string;
@@ -350,13 +351,7 @@ function RejectModal({ count, onClose, onConfirm }: { count: number; onClose: ()
         </>
       }
     >
-      <div className="mb-2 flex flex-wrap gap-1">
-        {REASONS.map(r => (
-          <button key={r} className="chip border border-white/[0.12] text-slate-300 hover:border-boar-500" onClick={() => setReason(r)}>
-            {r}
-          </button>
-        ))}
-      </div>
+      <RejectPresetChips kind="attendance" fallback={REASONS} onPick={setReason} />
       <Field label={tr('原因（成员能看到）')}>
         <input className="input" autoFocus maxLength={300} value={reason} onChange={e => setReason(e.target.value)} />
       </Field>

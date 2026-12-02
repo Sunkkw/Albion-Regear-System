@@ -3,7 +3,8 @@
 import { tr, trText } from '@/lib/i18n';
 import clsx from 'clsx';
 import { ArrowDownLeft, ArrowUpRight, Coins, Download, History, ImageIcon, ImagePlus, Plus, Search, Undo2, Users } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { api, post, qs, useApi } from '@/lib/api';
 import { ago, silver, utc } from '@/lib/format';
 import { Lightbox, utcInputToIso } from '@/components/attendance';
@@ -121,11 +122,23 @@ function GuildSelect({ guilds, value, onChange, className }: { guilds: Guild[]; 
 type Sort = 'balance' | 'credited' | 'redeemed' | 'last' | 'name';
 
 export default function AdminPointsPage() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <AdminPointsInner />
+    </Suspense>
+  );
+}
+
+function AdminPointsInner() {
+  const initialQ = useSearchParams().get('q') ?? '';
   const { data, error, loading, reload } = useApi<{ balances: Balance[]; guilds: Guild[] }>('/admin/points');
   const guilds = data?.guilds ?? [];
   const [guild, setGuild] = useState('');
   const [tab, setTab] = useState<Tab>('balances');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialQ);
+  useEffect(() => {
+    if (initialQ) setSearch(initialQ);
+  }, [initialQ]);
   const [onlyPositive, setOnlyPositive] = useState(false);
   const [sort, setSort] = useState<Sort>('balance');
   const [selected, setSelected] = useState<{ id: string; name: string } | null>(null);

@@ -232,7 +232,11 @@ export function hasPermission(member: Pick<Member, 'isAdmin' | 'canRegear' | 'ca
 const REGEAR_SEGMENTS = new Set(['claims-reprice', 'meal-onsite', 'meal-tickets', 'meal-tickets-pending', 'meal-stats', 'claims', 'cutoffs', 'cutoff-ready', 'points', 'death-points', 'points-ledger', 'points-export', 'points-ledger-export', 'members', 'lockers', 'characters', 'loot']);
 const ATTENDANCE_SEGMENTS = new Set(['attendance', 'attendance-claims', 'attendance-claims-by-kind', 'attendance-claims-export', 'attendance-groups', 'battles', 'stats', 'cta']);
 /** 有其中任意一种权限就能进 */
-const SHARED_SEGMENTS: Record<string, Permission[]> = { 'meal-deliver': ['regear', 'mealDispatch', 'mealPack'], dashboard: ['admin', 'regear', 'attendance', 'mealDispatch', 'mealPack'] };
+const SHARED_SEGMENTS: Record<string, Permission[]> = {
+  'meal-deliver': ['regear', 'mealDispatch', 'mealPack'],
+  dashboard: ['admin', 'regear', 'attendance', 'mealDispatch', 'mealPack'],
+  search: ['admin', 'regear', 'attendance', 'mealDispatch', 'mealPack'],
+};
 
 export function permissionForAdminPath(path: string): Permission {
   return permissionsForAdminPath(path)[0];

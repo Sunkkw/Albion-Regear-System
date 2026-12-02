@@ -950,12 +950,18 @@ export async function lockDueEvents() {
   return { locked: due.length };
 }
 
-export async function listEvents(status?: string) {
-  const where = status && (CTA_STATUSES as readonly string[]).includes(status) ? { status } : { status: { in: ['draft', 'open', 'locked'] } };
+export async function listEvents(status?: string, range?: { from?: Date | null; to?: Date | null }) {
+  const statusFilter =
+    status === 'all'
+      ? { status: { not: 'cancelled' } }
+      : status && (CTA_STATUSES as readonly string[]).includes(status)
+        ? { status }
+        : { status: { in: ['draft', 'open', 'locked'] } };
+  const timeFilter = range?.from || range?.to ? { startTime: { ...(range.from ? { gte: range.from } : {}), ...(range.to ? { lte: range.to } : {}) } } : {};
   const events = await prisma.ctaEvent.findMany({
-    where,
+    where: { ...statusFilter, ...timeFilter },
     orderBy: { startTime: status === 'ended' || status === 'cancelled' ? 'desc' : 'asc' },
-    take: 100,
+    take: range?.from || range?.to ? 200 : 100,
     include: { _count: { select: { slots: true } }, signups: { select: { slotId: true } } },
   });
   return events.map(e => ({
@@ -966,6 +972,9 @@ export async function listEvents(status?: string) {
     status: e.status,
     startTime: e.startTime,
     closeAt: e.closeAt,
+    caller: e.caller,
+    massLocation: e.massLocation,
+    sets: e.sets,
     slots: e._count.slots,
     filled: e.signups.filter(s => s.slotId).length,
     pending: e.signups.filter(s => !s.slotId).length,

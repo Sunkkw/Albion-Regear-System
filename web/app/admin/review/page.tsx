@@ -4,7 +4,8 @@ import { tr, trText } from '@/lib/i18n';
 import { roleLabel } from '@/lib/roles';
 import clsx from 'clsx';
 import { AlertTriangle, ArrowDownToLine, Check, ChevronDown, ChevronRight, ClipboardCheck, Image as ImageIcon, RefreshCw, Search, Swords, Undo2, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { patch, post, qs, useApi } from '@/lib/api';
 import { MODE_LABELS, silver, SLOT_LABELS, STATUS_LABELS, utc } from '@/lib/format';
 import type { Claim, ClaimItem } from '@/lib/types';
@@ -16,6 +17,7 @@ import { ClipPlayer } from '@/components/video-clip';
 import { Select } from '@/components/select';
 import { DateInput } from '@/components/date-input';
 import { ArsenalDock, CardTarget, MuzzleFlashes, useArsenal } from '@/components/review-arsenal';
+import { RejectPresetChips } from '@/components/reject-presets';
 
 type Tab = 'pending' | 'approved' | 'rejected';
 const TAB_STATUS: Record<Tab, string> = { pending: 'pending', approved: 'approved,packed,delivered,points_credited', rejected: 'rejected' };
@@ -31,6 +33,15 @@ interface ListResponse {
 }
 
 export default function ReviewPage() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <ReviewInner />
+    </Suspense>
+  );
+}
+
+function ReviewInner() {
+  const initialQ = useSearchParams().get('q') ?? '';
   const me = useMe();
   const toast = useToast();
   const [tab, setTab] = useState<Tab>('pending');
@@ -43,8 +54,14 @@ export default function ReviewPage() {
   const [range, setRange] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [qInput, setQInput] = useState('');
-  const [q, setQ] = useState('');
+  const [qInput, setQInput] = useState(initialQ);
+  const [q, setQ] = useState(initialQ);
+  useEffect(() => {
+    if (initialQ) {
+      setQInput(initialQ);
+      setQ(initialQ);
+    }
+  }, [initialQ]);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [rejecting, setRejecting] = useState<string[] | null>(null);
@@ -745,13 +762,7 @@ function RejectModal({ count, onClose, onSubmit }: { count: number; onClose: () 
         </>
       }
     >
-      <div className="mb-2 flex flex-wrap gap-1.5">
-        {presets.map(p => (
-          <button key={p} className="chip bg-white/[0.08] text-slate-300 hover:bg-white/[0.14]" onClick={() => setReason(p)}>
-            {p}
-          </button>
-        ))}
-      </div>
+      <RejectPresetChips kind="regear" fallback={presets} onPick={setReason} />
       <textarea className="input min-h-[88px]" placeholder={tr('驳回原因（成员能看到）')} maxLength={300} value={reason} onChange={e => setReason(e.target.value)} />
       <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm text-slate-300">
         <input type="checkbox" className="mt-0.5" checked={noResubmit} onChange={e => setNoResubmit(e.target.checked)} />

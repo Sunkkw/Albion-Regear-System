@@ -8,6 +8,7 @@ import { post } from '@/lib/api';
 import { silver, SLOT_LABELS } from '@/lib/format';
 import { groupByLevel, levelParts } from '@/lib/mealLevel';
 import { ItemIcon, ItemLine } from './items';
+import { RejectPresetChips } from './reject-presets';
 import { Modal, Spinner, useToast } from './ui';
 
 export interface MealItem {
@@ -198,13 +199,7 @@ export function MealRejectModal({ ticket, defaultReason = '', onClose, onDone }:
         </>
       }
     >
-      <div className="mb-2 flex flex-wrap gap-1.5">
-        {presets.map(p => (
-          <button key={p} className="chip bg-white/[0.08] text-slate-300 hover:bg-white/[0.14]" onClick={() => setReason(p)}>
-            {p}
-          </button>
-        ))}
-      </div>
+      <RejectPresetChips kind="meal" fallback={presets} onPick={setReason} />
       <textarea className="input min-h-[88px]" placeholder={tr('驳回原因（成员能看到）')} maxLength={300} value={reason} onChange={e => setReason(e.target.value)} />
     </Modal>
   );
@@ -218,31 +213,70 @@ export interface MealSummary {
   labels: Record<string, string>;
 }
 
-/** g：公会 ID；'' = 全部，'-' = 不在任何自家公会 */
-export const inMealGuild = (t: { guildIds: string[] }, g: string) => !g || (g === '-' ? t.guildIds.length === 0 : t.guildIds.includes(g));
+/** selected 空数组 = 全部公会；否则任一选中的公会命中（'-' = 不在任何自家公会） */
+export const inMealGuilds = (t: { guildIds: string[] }, selected: string[]) =>
+  selected.length === 0 || selected.some(g => (g === '-' ? t.guildIds.length === 0 : t.guildIds.includes(g)));
+
+export const inMealGuild = (t: { guildIds: string[] }, g: string) => inMealGuilds(t, g ? [g] : []);
+
+export function toggleMealGuild(selected: string[], id: string): string[] {
+  if (!id) return [];
+  return selected.includes(id) ? selected.filter(x => x !== id) : [...selected, id];
+}
+
+/** 饭票列表工具栏用的公会多选（全部公会 / 各公会 / 不在公会） */
+export function MealGuildFilter({
+  guilds,
+  selected,
+  onChange,
+}: {
+  guilds: Array<{ id: string; name: string }>;
+  selected: string[];
+  onChange: (next: string[]) => void;
+}) {
+  if (guilds.length === 0) return null;
+  const options = [{ id: '', name: tr('全部公会') }, ...guilds, { id: '-', name: tr('不在公会') }];
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {options.map(g => {
+        const active = g.id === '' ? selected.length === 0 : selected.includes(g.id);
+        return (
+          <button
+            key={g.id}
+            type="button"
+            className={clsx('chip', active ? 'bg-boar-500/25 text-boar-100' : 'border border-white/10 text-slate-400 hover:text-slate-200')}
+            onClick={() => onChange(toggleMealGuild(selected, g.id))}
+          >
+            {g.name}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /**
- * 页面最上面的汇总：这些饭票一共要什么，可以按公会看（和下面列表共用一个公会筛选）。
+ * 页面最上面的汇总：这些饭票一共要什么，可以按公会多选（和下面列表共用公会筛选）。
  * 待审批页 = 待审批要的东西；发放页 = 批了还没发的东西（缺货的不算）。点一件东西 = 下面只看要了它的。
  */
 export function MealSummaryPanel({
   title,
   data,
-  guild,
-  onGuild,
+  guilds,
+  onGuilds,
   picked,
   onPick,
 }: {
   title: string;
   data: MealSummary;
-  guild: string;
-  onGuild: (guild: string) => void;
+  guilds: string[];
+  onGuilds: (guilds: string[]) => void;
   picked: string;
   onPick: (label: string) => void;
 }) {
   const [open, setOpen] = useState(true);
   const [all, setAll] = useState(false);
-  const shown = useMemo(() => data.tickets.filter(t => inMealGuild(t, guild)), [data, guild]);
+  const shown = useMemo(() => data.tickets.filter(t => inMealGuilds(t, guilds)), [data, guilds]);
   const items = useMemo(() => {
     const rows = shown.flatMap(t => t.items.map(i => ({ ...i, ticketIds: [t.id] })));
     // 同一件物品、同一平级（6.3 / 7.2 / 8.1 = 平 9）合并一行，同一种物品排在一起
@@ -253,7 +287,7 @@ export function MealSummaryPanel({
   const members = (list: MealSummary['tickets']) => new Set(list.map(t => t.memberId)).size;
   const options = [{ id: '', name: tr('全部公会') }, ...data.guilds, { id: '-', name: tr('不在公会') }]
     .map(g => ({ ...g, members: members(data.tickets.filter(t => inMealGuild(t, g.id))) }))
-    .filter(g => g.id === '' || g.members > 0 || g.id === guild);
+    .filter(g => g.id === '' || g.members > 0 || guilds.includes(g.id));
   const total = items.reduce((sum, i) => sum + i.count, 0);
   const notes = shown.filter(t => t.hasNote).length;
   const LIMIT = 12;
@@ -272,17 +306,20 @@ export function MealSummaryPanel({
       {open && (
         <div className="mt-3">
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <span className="text-xs text-slate-400">{tr('按公会')}</span>
-            {options.map(g => (
-              <button
-                key={g.id}
-                type="button"
-                className={clsx('chip', guild === g.id ? 'bg-boar-500/25 text-boar-100' : 'border border-white/10 text-slate-400 hover:text-slate-200')}
-                onClick={() => onGuild(g.id)}
-              >
-                {g.name} · {tr('{0} 人', g.members)}
-              </button>
-            ))}
+            <span className="text-xs text-slate-400">{tr('按公会（可多选）')}</span>
+            {options.map(g => {
+              const active = g.id === '' ? guilds.length === 0 : guilds.includes(g.id);
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  className={clsx('chip', active ? 'bg-boar-500/25 text-boar-100' : 'border border-white/10 text-slate-400 hover:text-slate-200')}
+                  onClick={() => onGuilds(toggleMealGuild(guilds, g.id))}
+                >
+                  {g.name} · {tr('{0} 人', g.members)}
+                </button>
+              );
+            })}
           </div>
           {items.length === 0 ? (
             <div className="text-sm text-slate-500">{tr('只有备注，没有从物品目录选的东西')}</div>

@@ -1,13 +1,14 @@
 'use client';
 
 import clsx from 'clsx';
-import { ChevronRight, ExternalLink, Link as LinkIcon, Plus, RefreshCw, Swords, X } from 'lucide-react';
+import { BarChart3, ChevronRight, ExternalLink, Link as LinkIcon, Plus, RefreshCw, Swords, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { api, del, post } from '@/lib/api';
 import { utc } from '@/lib/format';
 import { tr } from '@/lib/i18n';
 import { type CtaBoard } from '@/lib/cta';
 import { BsChip } from '@/components/cta';
+import { CtaReportModal } from '@/components/cta-report';
 import { ErrorBox, Modal, Spinner, useToast } from '@/components/ui';
 
 /* ------------------------------ 战报核对 ------------------------------ */
@@ -273,6 +274,7 @@ function Fold({ title, count, tone, children, defaultOpen = false }: { title: st
 export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; check: CtaCheck | null; onChanged: () => void }) {
   const toast = useToast();
   const [binding, setBinding] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const ev = board.event;
 
@@ -328,9 +330,16 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-slate-500">{tr('战报核对')}</span>
         {!bound && <span className="text-xs text-slate-500">{tr('没绑定战斗：不做任何判断，发分照旧。')}</span>}
-        <button className="btn-ghost btn-sm ml-auto" onClick={() => setBinding(true)}>
-          <Swords className="h-3.5 w-3.5" /> {tr('绑定战斗')}
-        </button>
+        <div className="ml-auto flex items-center gap-1.5">
+          {bound && (
+            <button className="btn-ghost btn-sm" onClick={() => setReportOpen(true)}>
+              <BarChart3 className="h-3.5 w-3.5" /> {tr('战后复盘报告')}
+            </button>
+          )}
+          <button className="btn-ghost btn-sm" onClick={() => setBinding(true)}>
+            <Swords className="h-3.5 w-3.5" /> {tr('绑定战斗')}
+          </button>
+        </div>
       </div>
       {bound && (
         <div className="grid gap-1.5">
@@ -387,6 +396,7 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
         </div>
       )}
       {binding && <BindBattleModal eventId={ev.id} onClose={() => setBinding(false)} onChanged={onChanged} />}
+      {reportOpen && <CtaReportModal eventId={ev.id} onClose={() => setReportOpen(false)} />}
     </section>
   );
 }

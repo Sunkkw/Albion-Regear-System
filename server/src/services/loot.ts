@@ -13,11 +13,15 @@ import { resolveItemNames, scheduleItemNameFetch } from '../lib/itemNameService'
 import { formatItemLabel, type LocalizedNames } from '../lib/itemNames';
 import {
   baseItemId,
+  chestRowKey,
+  dedupePickups,
   normalizeLootRules,
   parseChestLog,
   parseLootCsv,
   reconcileLoot,
   resolveChestItemId,
+  resolveLooterConflicts,
+  uploadClockOffsets,
   type DeathInput,
   type LootRules,
   type ReconcileResult,
@@ -106,8 +110,8 @@ export async function uploadLootLog(member: Member, input: { date: unknown; file
   }
   if (inRange < ours.length / 2 && input.confirm !== true) return { needConfirm: true, fileDate, inRange, total: ours.length };
 
-  // 别人（包括敌人）舔我们的人的尸体：也存下来，对账时当「死亡掉落」的证据
-  let stored = rows.filter(r => guilds.has(lower(r.looterGuild)) || guilds.has(lower(r.fromGuild)));
+  // 整份文件都存（包括对面公会之间的拾取）：导出要用；对账只看我们公会的拾取和别人舔我们尸体的（见 computeDay）
+  let stored = rows;
   // 前后一天已经存过的同一条拾取（同一份日志传到了两天）不再记
   const prevNext = [-1, 1].map(n => new Date(new Date(`${date}T00:00:00Z`).getTime() + n * 86400_000).toISOString().slice(0, 10));
   const neighbours = await prisma.lootDay.findMany({ where: { date: { in: prevNext } }, select: { id: true, date: true } });
@@ -209,9 +213,19 @@ export async function pasteChestLog(actor: Actor, date: string, text: unknown) {
 export async function deleteChestPaste(actor: Actor, pasteId: string) {
   const paste = await prisma.lootChestPaste.findUnique({ where: { id: pasteId }, include: { day: true } });
   if (!paste) throw notFound('没有这次粘贴');
+  // 删之前记下也贴了这些记录的别的日期：删了以后它们能用的会变
+  const rows = await prisma.lootDeposit.findMany({ where: { pasteId }, select: { at: true, player: true, rawName: true, enchant: true, quality: true, amount: true } });
+  const others = rows.length
+    ? await prisma.lootDeposit.findMany({
+        where: { dayId: { not: paste.dayId }, at: { gte: new Date(Math.min(...rows.map(r => r.at.getTime()))), lte: new Date(Math.max(...rows.map(r => r.at.getTime()))) } },
+        select: { dayId: true, at: true, player: true, rawName: true, enchant: true, quality: true, amount: true },
+      })
+    : [];
+  const keys = new Set(rows.map(chestRowKey));
+  const affected = [...new Set(others.filter(o => keys.has(chestRowKey(o))).map(o => o.dayId))];
   await prisma.lootChestPaste.delete({ where: { id: pasteId } });
   await audit(actor, 'loot.chest.delete', paste.day.date, { rows: paste.rows });
-  await syncDues(paste.dayId);
+  await syncDays([paste.dayId, ...affected]);
   return { ok: true };
 }
 
@@ -303,12 +317,64 @@ interface Computed {
   rules: LootRules;
   result: ReconcileResult;
   dues: LootDue[];
+  /** 和这一天贴了同一批箱子记录的、更晚的日期：这一天变了它们也要重算 */
+  laterShared: string[];
 }
 
-async function computeDay(day: LootDay): Promise<Computed> {
+/**
+ * 同一条箱子记录贴在了多天（同一段日志贴了两次、或者第二天的日志里交的是第一天的东西）：
+ * 只能算一次。按日期先后，早的日期先用，返回更早日期已经用掉的（chestRowKey → 件数）。
+ */
+async function sharedDeposits(day: LootDay, deposits: Array<{ at: Date; player: string; rawName: string; enchant: number; quality: number; amount: number }>, memo: Map<string, Promise<Computed>>) {
+  const keys = new Set(deposits.map(chestRowKey));
+  const shared = new Set<string>();
+  const claimed = new Map<string, number>();
+  if (!deposits.length) return { shared, claimed, laterShared: [] as string[] };
+  let min = Infinity;
+  let max = -Infinity;
+  for (const d of deposits) {
+    const t = d.at.getTime();
+    if (t < min) min = t;
+    if (t > max) max = t;
+  }
+  const others = await prisma.lootDeposit.findMany({
+    where: { dayId: { not: day.id }, at: { gte: new Date(min), lte: new Date(max) }, player: { in: [...new Set(deposits.map(d => d.player))] } },
+    select: { dayId: true, at: true, player: true, rawName: true, enchant: true, quality: true, amount: true },
+  });
+  const dayIds = new Set<string>();
+  for (const o of others) {
+    const k = chestRowKey(o);
+    if (!keys.has(k)) continue;
+    shared.add(k);
+    dayIds.add(o.dayId);
+  }
+  if (!dayIds.size) return { shared, claimed, laterShared: [] as string[] };
+  const days = await prisma.lootDay.findMany({ where: { id: { in: [...dayIds] } }, orderBy: { date: 'asc' } });
+  const earlier = days.filter(d => d.date < day.date || (d.date === day.date && d.id < day.id));
+  for (const e of earlier) {
+    const { result } = await computeDay(e, memo);
+    for (const [k, n] of result.sharedUse) if (keys.has(k)) claimed.set(k, (claimed.get(k) ?? 0) + n);
+  }
+  return { shared, claimed, laterShared: days.filter(d => !earlier.includes(d)).map(d => d.id) };
+}
+
+/** 对账只用这些行（和以前只存这些时一样）：我们公会拾取的 + 别人从我们的人身上舔的 */
+const involvesUs = (p: { looterGuild: string; fromGuild: string }, ours: Set<string>) => ours.has(lower(p.looterGuild)) || ours.has(lower(p.fromGuild));
+
+function computeDay(day: LootDay, memo = new Map<string, Promise<Computed>>()): Promise<Computed> {
+  let computed = memo.get(day.id);
+  if (!computed) {
+    computed = computeDayOnce(day, memo);
+    memo.set(day.id, computed);
+  }
+  return computed;
+}
+
+async function computeDayOnce(day: LootDay, memo: Map<string, Promise<Computed>>): Promise<Computed> {
   const settings = await getSettings();
+  const ourSet = lootGuildSet(settings);
   const [pickups, deposits, dues, aliases, library] = await Promise.all([
-    prisma.lootPickup.findMany({ where: { dayId: day.id } }),
+    prisma.lootPickup.findMany({ where: { dayId: day.id } }).then(rows => rows.filter(p => involvesUs(p, ourSet))),
     prisma.lootDeposit.findMany({ where: { dayId: day.id } }),
     prisma.lootDue.findMany({ where: { dayId: day.id } }),
     prisma.lootNameAlias.findMany(),
@@ -319,6 +385,7 @@ async function computeDay(day: LootDay): Promise<Computed> {
   const lookups = { alias: new Map(aliases.map(a => [a.name, a.itemId])), fromPickups, library, pickupBases: new Set(pickups.map(p => baseItemId(p.itemId))) };
   const rules = rulesOf(day, settings);
   const deaths = await deathsAround(pickups);
+  const { shared, claimed, laterShared } = await sharedDeposits(day, deposits, memo);
   const result = reconcileLoot({
     pickups,
     deposits: deposits.map(d => ({ ...d, itemId: resolveChestItemId(d.rawName, d.enchant, lookups) })),
@@ -331,8 +398,10 @@ async function computeDay(day: LootDay): Promise<Computed> {
     manualDone: new Map(dues.map(d => [d.player, manualDoneOf(d)])),
     deaths,
     noDeathOffset: new Set(dues.filter(d => d.noDeathOffset).map(d => d.player)),
+    sharedRows: shared,
+    claimedRows: claimed,
   });
-  return { day, rules, result, dues };
+  return { day, rules, result, dues, laterShared };
 }
 
 /** 这一天拾取期间（到最后一条拾取后 6 小时）我们的人的死亡，带背包的 */
@@ -363,9 +432,40 @@ async function deathsAround(pickups: Array<{ at: Date }>): Promise<DeathInput[]>
 
 /** 重新对账，把每个人的未交摘要写回 LootDue（补装联动、我的 loot 用） */
 export async function syncDues(dayId: string): Promise<Computed> {
+  return (await syncDays([dayId]))[0];
+}
+
+/**
+ * 重算这些日期，再把和它们共用箱子记录的更晚日期也重算（只往后传）。
+ * 整次共用一份计算缓存、每天只算一次——否则每个更晚的日期都要把前面所有日期再算一遍。
+ */
+async function syncDays(dayIds: string[]): Promise<Computed[]> {
+  const memo = new Map<string, Promise<Computed>>();
+  const seen = new Set<string>();
+  const first: Computed[] = [];
+  for (const id of dayIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    first.push(await syncDuesOnce(id, memo));
+  }
+  const queue = first.flatMap(c => c.laterShared);
+  while (queue.length) {
+    const id = queue.shift()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    try {
+      queue.push(...(await syncDuesOnce(id, memo)).laterShared);
+    } catch (error) {
+      console.warn('[loot] 联动对账失败:', (error as Error).message);
+    }
+  }
+  return first;
+}
+
+async function syncDuesOnce(dayId: string, memo: Map<string, Promise<Computed>>): Promise<Computed> {
   return serialBy(`loot-sync:${dayId}`, async () => {
     const day = await prisma.lootDay.findUniqueOrThrow({ where: { id: dayId } });
-    const computed = await computeDay(day);
+    const computed = await computeDay(day, memo);
     const byPlayer = new Map(computed.dues.map(d => [d.player, d]));
     const players = computed.result.players.filter(p => p.missingCount > 0 || byPlayer.has(p.key));
     const characters = players.length ? await prisma.character.findMany({ where: { name: { in: players.map(p => p.name) } }, select: { name: true, memberId: true } }) : [];
@@ -524,6 +624,50 @@ export async function lootDayRows(date: string) {
   return rows;
 }
 
+/**
+ * 导出拾取日志：选的日期范围里每一场（一天一场）的全部拾取（我们和对面公会的），
+ * 多份文件之间的重复去掉（先按多数文件纠正记错的拾取人，再去重，和对账同一套），
+ * 隐藏豁免名单里的人（拾取人或被舔的人）整行不出。
+ */
+export const LOOT_EXPORT_MAX_DAYS = 62;
+export async function lootPickupExportRows(fromInput: unknown, toInput: unknown) {
+  const from = assertLootDate(fromInput);
+  const to = assertLootDate(toInput ?? fromInput);
+  if (to < from) throw badRequest('结束日期不能早于开始日期');
+  if ((new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / 86400_000 + 1 > LOOT_EXPORT_MAX_DAYS) throw badRequest(`一次最多导出 ${LOOT_EXPORT_MAX_DAYS} 天`);
+  const settings = await getSettings();
+  const ours = lootGuildSet(settings);
+  const exempt = lootExemptSet();
+  const days = await prisma.lootDay.findMany({ where: { date: { gte: from, lte: to } }, orderBy: { date: 'asc' }, select: { id: true, date: true } });
+  const rows: Array<Array<string | number>> = [];
+  for (const day of days) {
+    const pickups = await prisma.lootPickup.findMany({ where: { dayId: day.id } });
+    const offsets = uploadClockOffsets(pickups);
+    const { kept } = dedupePickups(resolveLooterConflicts(pickups, offsets).kept, offsets);
+    kept
+      .filter(p => !exempt.has(lower(p.looter)) && !exempt.has(lower(p.fromName)))
+      .sort((a, b) => a.at.getTime() - b.at.getTime())
+      .forEach(p =>
+        rows.push([
+          day.date,
+          p.at.toISOString().replace('T', ' ').slice(0, 19),
+          p.looter,
+          p.looterGuild,
+          p.looterAlliance,
+          ours.has(lower(p.looterGuild)) ? 'Y' : '',
+          p.itemId,
+          p.itemName,
+          p.quantity,
+          p.fromName,
+          p.fromGuild,
+          p.fromAlliance,
+          p.value,
+        ])
+      );
+  }
+  return { from, to, rows };
+}
+
 /* ------------------------------ 管理：规则 / 截止 / 豁免 ------------------------------ */
 
 export async function setLootDayRules(actor: Actor, date: string, rules: unknown) {
@@ -642,6 +786,8 @@ export async function notifyLootDue(actor: Actor, date: string, players?: unknow
     const list = (lang: 'zh' | 'en' | 'ko') => shown.map(i => itemLineText(i.itemId, i.missing, names, lang)).join('\n');
     inBackground(() =>
       notifyMember(due.memberId!, {
+        kind: 'loot',
+        href: '/loot',
         zh: `📦 查 loot（${date}）：${p.name} 还有 ${p.missingCount} 件 loot 没交到公会箱子（估值约 ${value} 银）\n${list('zh')}${more > 0 ? `\n…等 ${more} 种` : ''}\n交了之后在网站「我的 loot」点「我已交」；有问题可以在那里申诉。`,
         en: `📦 Loot check (${date}): ${p.name} still has ${p.missingCount} loot item(s) not deposited to the guild chest (est. ${value} silver)\n${list('en')}${more > 0 ? `\n…and ${more} more` : ''}\nAfter depositing, click "I've deposited" under "My loot" on the site; you can also dispute there.`,
         ko: `📦 루트 확인 (${date}): ${p.name} 님이 길드 상자에 넣지 않은 루트가 ${p.missingCount}개 있습니다 (추정 ${value} 실버)\n${list('ko')}${more > 0 ? `\n…외 ${more}종` : ''}\n넣은 후 사이트의 "내 루트"에서 "넣었어요"를 눌러 주세요. 이의가 있으면 거기서 신청할 수 있습니다.`,
@@ -709,6 +855,8 @@ export async function deductLoot(actor: Actor, date: string, entries: unknown) {
       const amount = taken.toLocaleString('en-US');
       inBackground(() =>
         notifyMember(due.memberId!, {
+          kind: 'loot',
+          href: '/loot',
           zh: `📦 查 loot（${date}）：${p.name} 未交的 loot 已按估值从钱包扣除 ${amount} BA币`,
           en: `📦 Loot check (${date}): ${amount} BA coins were deducted from your wallet for ${p.name}'s undeposited loot`,
           ko: `📦 루트 확인 (${date}): ${p.name} 님의 미납 루트로 지갑에서 ${amount} BA코인이 차감되었습니다`,
@@ -736,8 +884,9 @@ export async function myLoot(member: Member) {
   const threads = await messagesByDue(visible.map(d => d.id), true);
   const out = [];
   const itemIds = new Set<string>();
+  const memo = new Map<string, Promise<Computed>>();
   for (const due of visible) {
-    const { result } = await computeDay(due.day);
+    const { result } = await computeDay(due.day, memo);
     const p = result.players.find(x => x.key === due.player);
     const items = (p?.items ?? []).filter(i => i.missing > 0).map(i => ({ itemId: i.itemId, missing: i.missing, missingValue: i.missingValue }));
     items.forEach(i => itemIds.add(i.itemId));

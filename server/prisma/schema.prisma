@@ -78,6 +78,24 @@ model Member {
   auctionsSold     Auction[]         @relation("AuctionSeller")
   auctionsWon      Auction[]         @relation("AuctionWinner")
   auctionBids      AuctionBid[]
+  notifications    Notification[]
+}
+
+// 站内通知（与 DC/KOOK 私信同步写入，顶栏铃铛展示）
+model Notification {
+  id        String    @id @default(cuid())
+  memberId  String
+  kind      String    @default("general") // regear | meal | attendance | auction | loot | giveaway | feedback | general
+  bodyZh    String
+  bodyEn    String
+  bodyKo    String
+  href      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  member    Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([memberId, createdAt])
+  @@index([memberId, readAt])
 }
 
 // KOOK Bot 私信验证码（注册 / 找回密码 / 连接 KOOK）
@@ -1108,7 +1126,7 @@ model LootUpload {
   uploaderId String
   fileName   String
   totalRows  Int // 文件里的行数
-  keptRows   Int // 我们公会的行数（存下来的）
+  keptRows   Int // 我们公会的拾取行数
   createdAt  DateTime     @default(now())
   day        LootDay      @relation(fields: [dayId], references: [id], onDelete: Cascade)
   pickups    LootPickup[]
@@ -1116,7 +1134,7 @@ model LootUpload {
   @@index([dayId])
 }
 
-// 拾取（只存我们公会的；多份文件之间的重复在对账时去掉）
+// 拾取（整份文件都存；对账只用我们公会拾取的 + 舔我们尸体的；多份文件之间的重复在对账 / 导出时去掉）
 model LootPickup {
   id             String     @id @default(cuid())
   dayId          String
@@ -1236,29 +1254,49 @@ model LootNameAlias {
   createdAt DateTime @default(now())
 }
 
-// 投票：最简单的 A / B 二选一，管理员发起，成员在网站上投，名单公开
+// 投票：支持 2–10 个选项、单选/多选、可选匿名与截止时间，并可发到 DC / KOOK 频道
 model Poll {
-  id        String     @id @default(cuid())
-  title     String
-  optionA   String
-  optionB   String
-  status    String     @default("open") // open | closed
-  createdBy String
-  createdAt DateTime   @default(now())
-  closedAt  DateTime?
-  votes     PollVote[]
+  id          String     @id @default(cuid())
+  title       String
+  optionA     String     @default("")
+  optionB     String     @default("")
+  optionsJson String     @default("[]") // ["选项1", "选项2", ...]；空 = 用 optionA / optionB
+  multiSelect Boolean    @default(false)
+  maxChoices  Int        @default(1)
+  anonymous   Boolean    @default(false)
+  endsAt      DateTime?
+  status      String     @default("open") // open | closed
+  createdBy   String
+  createdAt   DateTime   @default(now())
+  closedAt    DateTime?
+  votes       PollVote[]
+  posts       PollPost[]
 
   @@index([status, createdAt])
+  @@index([status, endsAt])
 }
 
 model PollVote {
-  id         String   @id @default(cuid())
-  pollId     String
-  memberId   String
-  memberName String // 投票时的游戏角色名快照
-  choice     String // a | b
-  votedAt    DateTime @default(now())
-  poll       Poll     @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  id          String   @id @default(cuid())
+  pollId      String
+  memberId    String
+  memberName  String // 投票时的游戏角色名快照
+  choice      String // 兼容旧版 a | b，或主选项下标字符串
+  choicesJson String? // 多选/新版选项下标数组 JSON，例如 "[0,2]"
+  votedAt     DateTime @default(now())
+  poll        Poll     @relation(fields: [pollId], references: [id], onDelete: Cascade)
 
   @@unique([pollId, memberId])
+}
+
+model PollPost {
+  id        String @id @default(cuid())
+  pollId    String
+  platform  String // discord | kook
+  channelId String
+  messageId String
+  poll      Poll   @relation(fields: [pollId], references: [id], onDelete: Cascade)
+
+  @@unique([platform, messageId])
+  @@index([pollId])
 }

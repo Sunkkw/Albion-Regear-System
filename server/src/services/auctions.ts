@@ -223,6 +223,8 @@ export async function placeBid(member: Member, auctionId: string, rawAmount: unk
   if (outbid) {
     inBackground(() =>
       notifyMember(outbid.memberId, {
+        kind: 'auction',
+        href: '/auctions',
         zh: `🔨 拍卖「${outbid.title}」有人出了更高的价：${fmt(amount)} ${outbid.silver ? '银币' : 'BA币'}`,
         en: `🔨 You've been outbid on "${outbid.title}": ${fmt(amount)} ${outbid.silver ? 'silver' : 'BA coins'}`,
         ko: `🔨 경매 "${outbid.title}"에서 더 높은 입찰이 들어왔습니다: ${fmt(amount)} ${outbid.silver ? '실버' : 'BA 코인'}`,
@@ -289,6 +291,8 @@ export async function settleAuction(auctionId: string, now = new Date()) {
   for (const memberId of result.skipped) {
     inBackground(() =>
       notifyMember(memberId, {
+        kind: 'auction',
+        href: '/auctions',
         zh: `⚠️ 拍卖「${auction.title}」结算时你的 BA币 不够，你的出价被跳过了`,
         en: `⚠️ Your bid on "${auction.title}" was skipped: not enough BA coins at settlement`,
         ko: `⚠️ 경매 "${auction.title}" 정산 시 BA 코인이 부족해 입찰이 건너뛰어졌습니다`,
@@ -302,11 +306,15 @@ export async function settleAuction(auctionId: string, now = new Date()) {
         auction.sellerId,
         result.hadBids
           ? {
+              kind: 'auction',
+              href: '/auctions',
               zh: `🔨 你的拍卖「${auction.title}」结束了，出价的人 BA币 都不够（流拍）`,
               en: `🔨 Your auction "${auction.title}" ended unsold: no bidder had enough BA coins`,
               ko: `🔨 경매 "${auction.title}"가 유찰되었습니다: 입찰자 모두 BA 코인이 부족합니다`,
             }
           : {
+              kind: 'auction',
+              href: '/auctions',
               zh: `🔨 你的拍卖「${auction.title}」结束了，没有人出价（流拍）`,
               en: `🔨 Your auction "${auction.title}" ended with no bids`,
               ko: `🔨 경매 "${auction.title}"가 입찰 없이 종료되었습니다 (유찰)`,
@@ -325,11 +333,15 @@ export async function settleAuction(auctionId: string, now = new Date()) {
       winnerId,
       isSilver
         ? {
+            kind: 'auction',
+            href: '/auctions',
             zh: `🎉 你拍到了「${auction.title}」，成交价 ${fmt(final)} 银币\n请把银币给${toGuild ? '公会管理' : '卖家'}`,
             en: `🎉 You won "${auction.title}" for ${fmt(final)} silver\nPlease pay the silver to ${toGuild ? 'a guild officer' : 'the seller'}`,
             ko: `🎉 "${auction.title}" 낙찰! 낙찰가 ${fmt(final)} 실버\n실버를 ${toGuild ? '길드 관리자' : '판매자'}에게 지불해 주세요`,
           }
         : {
+            kind: 'auction',
+            href: '/auctions',
             zh: `🎉 你拍到了「${auction.title}」，成交价 ${fmt(final)}\n已从钱包扣 ${fmt(paid)} BA币${silver ? `，还要补 ${fmt(silver)} 银币给${toGuild ? '公会管理' : '卖家'}` : ''}`,
             en: `🎉 You won "${auction.title}" for ${fmt(final)}\n${fmt(paid)} BA coins deducted from your wallet${silver ? `; please pay the remaining ${fmt(silver)} silver to ${toGuild ? 'a guild officer' : 'the seller'}` : ''}`,
             ko: `🎉 "${auction.title}" 낙찰! 낙찰가 ${fmt(final)}\n지갑에서 ${fmt(paid)} BA 코인 차감${silver ? `, 남은 ${fmt(silver)} 실버는 ${toGuild ? '길드 관리자' : '판매자'}에게 지불해 주세요` : ''}`,
@@ -339,11 +351,15 @@ export async function settleAuction(auctionId: string, now = new Date()) {
       auction.sellerId,
       isSilver
         ? {
+            kind: 'auction',
+            href: '/auctions',
             zh: `🔨 你的拍卖「${auction.title}」成交了：${fmt(final)} 银币${toGuild ? '（收入归公会）' : '\n买家要给你银币，收到后在网站上确认'}\n交货后在网站上点「已交货」`,
             en: `🔨 Your auction "${auction.title}" sold for ${fmt(final)} silver${toGuild ? ' (proceeds go to the guild)' : '\nThe buyer owes you the silver — confirm on the website once received'}\nMark it delivered on the website after handing over the item`,
             ko: `🔨 경매 "${auction.title}" 낙찰: ${fmt(final)} 실버${toGuild ? ' (수익은 길드로)' : '\n구매자가 실버를 지불해야 합니다 — 받은 후 웹사이트에서 확인해 주세요'}\n물건을 건넨 후 웹사이트에서 "전달 완료"를 눌러 주세요`,
           }
         : {
+            kind: 'auction',
+            href: '/auctions',
             zh: `🔨 你的拍卖「${auction.title}」成交了：${fmt(final)}${toGuild ? '（收入归公会）' : `\n你收到 ${fmt(paid)} BA币${silver ? `，买家还要给你 ${fmt(silver)} 银币，收到后在网站上确认` : ''}`}\n交货后在网站上点「已交货」`,
             en: `🔨 Your auction "${auction.title}" sold for ${fmt(final)}${toGuild ? ' (proceeds go to the guild)' : `\nYou received ${fmt(paid)} BA coins${silver ? `; the buyer still owes you ${fmt(silver)} silver — confirm on the website once received` : ''}`}\nMark it delivered on the website after handing over the item`,
             ko: `🔨 경매 "${auction.title}" 낙찰: ${fmt(final)}${toGuild ? ' (수익은 길드로)' : `\n${fmt(paid)} BA 코인을 받았습니다${silver ? `. 구매자가 ${fmt(silver)} 실버를 더 지불해야 합니다 — 받은 후 웹사이트에서 확인해 주세요` : ''}`}\n물건을 건넨 후 웹사이트에서 "전달 완료"를 눌러 주세요`,

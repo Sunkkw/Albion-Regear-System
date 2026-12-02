@@ -38,6 +38,7 @@ import { getRuleSets } from '../services/regearRules';
 import { ruleSetForTags } from '../lib/regearLevel';
 import { canUploadLoot, deleteLootProof, deleteLootUpload, disputeLoot, LOOT_DISPUTE_IMAGES_MAX, LOOT_PROOF_IMAGES_MAX, saveLootProof, markLootDone, myLoot, myLootUploads, uploadLootLog } from '../services/loot';
 import { LOOT_MEMBER_SHOWN, LOOT_MESSAGE_IMAGES_MAX, markMemberLootRead, memberUnreadCount, postMemberLootMessage } from '../services/lootMessages';
+import { listNotifications, markAllNotificationsRead, markNotificationRead, unreadNotificationCount } from '../services/notify';
 
 const router = Router();
 router.use(requireMember);
@@ -71,12 +72,14 @@ router.get(
         roleNamesZh: settings.roleNamesZh,
         bsGroupNames: [...new Set((settings.bsGroups ?? []).map(g => g.name))],
         seasons: settings.seasons ?? [],
+        ...(member.isAdmin || member.canRegear || member.canAttendance || member.canMealDispatch || member.canMealPack ? { rejectPresets: settings.rejectPresets } : {}),
       },
       loot: {
         canUpload: await canUploadLoot(member, settings),
         hasDues: (await prisma.lootDue.count({ where: { memberId: member.id, ...LOOT_MEMBER_SHOWN } })) > 0,
         unreadMessages: await memberUnreadCount(member.id),
       },
+      unreadNotifications: await unreadNotificationCount(member.id),
     };
   })
 );
@@ -125,6 +128,18 @@ router.delete(
     return { ok: true };
   })
 );
+
+/* ------------------------------ 站内通知 ------------------------------ */
+
+router.get(
+  '/notifications',
+  route(async req => {
+    if (req.query.countOnly === '1') return { unread: await unreadNotificationCount(req.member!.id) };
+    return listNotifications(req.member!.id, Math.min(Math.max(Number(req.query.limit) || 40, 1), 100));
+  })
+);
+router.post('/notifications/read-all', route(async req => (await markAllNotificationsRead(req.member!.id), { ok: true })));
+router.post('/notifications/:id/read', route(async req => (await markNotificationRead(req.member!.id, req.params.id), { ok: true })));
 
 /* ------------------------------ 个人看板 ------------------------------ */
 
@@ -581,7 +596,7 @@ router.post('/auctions/:id/void', route(async req => (await voidSale(req.member!
 /* ------------------------------ 投票 ------------------------------ */
 
 router.get('/polls', route(req => listPolls(req.member!.id)));
-router.post('/polls/:id/vote', route(async req => (await vote(req.member!, req.params.id, req.body?.choice), { ok: true })));
+router.post('/polls/:id/vote', route(async req => (await vote(req.member!, req.params.id, { choice: req.body?.choice, choices: req.body?.choices }), { ok: true })));
 
 /* ------------------------------ 需求反馈 ------------------------------ */
 

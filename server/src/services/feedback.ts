@@ -5,6 +5,7 @@ import { currentLang } from '../lib/lang';
 import { uploadUrl } from '../lib/uploads';
 import { audit, type Actor } from './audit';
 import { gameName, MEMBER_WITH_CHARACTERS } from './members';
+import { inBackground, noticeFeedbackUpdated } from './notify';
 
 /**
  * 需求反馈：成员选大分类 → 写具体问题 → 附截图（最多 3 张）。
@@ -115,21 +116,39 @@ export async function listFeedback(filters: { status?: string; categoryId?: stri
 }
 
 export async function updateFeedback(actor: Actor, id: string, input: { status?: unknown; reply?: unknown }) {
-  const feedback = await prisma.feedback.findUnique({ where: { id } });
+  const feedback = await prisma.feedback.findUnique({ where: { id }, include: { category: true } });
   if (!feedback) throw notFound('没有这条反馈');
   const data: Prisma.FeedbackUpdateInput = { handledBy: actor.name, handledAt: new Date() };
+  let nextStatus = feedback.status;
+  let nextReply = feedback.reply;
   if (input.status !== undefined) {
     const status = String(input.status);
     if (!(FEEDBACK_STATUSES as readonly string[]).includes(status)) throw badRequest('状态不对');
     data.status = status;
+    nextStatus = status;
   }
   if (input.reply !== undefined) {
     const reply = String(input.reply ?? '').trim();
     if (reply.length > REPLY_MAX) throw badRequest(`回复最多 ${REPLY_MAX} 字`);
-    data.reply = reply || null;
+    nextReply = reply || null;
+    data.reply = nextReply;
   }
   await prisma.feedback.update({ where: { id }, data });
   await audit(actor, 'feedback.update', id, { status: data.status, reply: input.reply !== undefined ? data.reply : undefined });
+
+  const replyAdded = Boolean(nextReply && nextReply !== feedback.reply);
+  const statusFinished = nextStatus !== feedback.status && (nextStatus === 'done' || nextStatus === 'declined');
+  if (replyAdded || statusFinished) {
+    inBackground(() =>
+      noticeFeedbackUpdated(feedback.memberId, {
+        categoryZh: feedback.category.name,
+        categoryEn: feedback.category.nameEn || feedback.category.name,
+        categoryKo: feedback.category.nameKo || feedback.category.nameEn || feedback.category.name,
+        status: nextStatus,
+        reply: nextReply,
+      })
+    );
+  }
 }
 
 export async function adminFeedbackCategories() {

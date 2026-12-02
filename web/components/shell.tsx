@@ -48,13 +48,16 @@ import {
   PackageSearch,
   ChevronDown,
   ChevronRight,
+  Search,
 } from 'lucide-react';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, post, put, useApi } from '@/lib/api';
 import { getLang, hasStoredLang, storeLang, switchLang, tr, type Lang } from '@/lib/i18n';
 import { setRoleNames } from '@/lib/roles';
 import type { MeResponse } from '@/lib/types';
+import { CommandPalette, type CommandPageItem } from './command-palette';
 import { LangMenu } from './lang-switch';
+import { NotificationBell } from './notifications';
 import { ThemeToggle } from './theme-switch';
 import { Loading } from './ui';
 
@@ -120,6 +123,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
   const pathname = usePathname();
   const { data: me, error } = useApi<MeResponse>('/me');
   const [open, setOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [counts, setCounts] = useState<{ pending: number; ready: number; attendance: number; attendanceGroups: number; meal: number; mealDeliver: number; feedback: number; loot: number }>({
     pending: 0,
     loot: 0,
@@ -164,6 +168,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
   };
   const prefs = (
     <div className="flex items-center gap-1">
+      <NotificationBell />
       <LangMenu onChange={changeLang} busy={langBusy} />
       <ThemeToggle />
     </div>
@@ -209,6 +214,20 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
     const timer = setInterval(load, 60_000);
     return () => clearInterval(timer);
   }, [me, pathname]);
+
+  // 管理后台 Cmd/Ctrl+K 快速搜索（hook 必须在下面的提前 return 之前）
+  const anyAdmin = !!me && (['admin', 'regear', 'attendance', 'mealDispatch', 'mealPack'] as Permission[]).some(p => can(me.member, p));
+  useEffect(() => {
+    if (!anyAdmin) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen(v => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [anyAdmin]);
 
   if (error) {
     return (
@@ -377,6 +396,12 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
   const hasAdmin = adminNav.length > 0 || ['admin', 'regear', 'attendance', 'mealDispatch', 'mealPack'].some(p => can(me.member, p as Permission));
   const adminBadgeTotal = adminNav.reduce((sum, g) => sum + g.items.reduce((a, i) => a + (i.badge ?? 0), 0), 0);
   const showAdmin = hasAdmin && mode === 'admin';
+  const commandPages: CommandPageItem[] = hasAdmin
+    ? [
+        { href: adminTop.href, label: adminTop.label },
+        ...adminNav.flatMap(g => g.items.map(i => ({ href: i.href, label: i.label, group: g.title }))),
+      ]
+    : [];
 
   const isActive = (item: NavItem) =>
     // 管理看板 /admin 只在自己这一页亮，不跟着所有管理页亮
@@ -513,7 +538,19 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/boar.png" alt="" className="h-9 w-9" />
           <span className="text-sm font-semibold text-slate-100">Boar Army Regear</span>
-          <div className="ml-auto">{prefs}</div>
+          <div className="ml-auto flex items-center gap-1">
+            {hasAdmin && (
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                aria-label={tr('快速搜索')}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-ink-700 hover:text-slate-100"
+              >
+                <Search className="h-4 w-4" />
+              </button>
+            )}
+            {prefs}
+          </div>
         </header>
         {open && (
           <div className="fixed inset-0 z-40 bg-black/60 lg:hidden" onClick={() => setOpen(false)}>
@@ -525,8 +562,22 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
             </aside>
           </div>
         )}
-        {/* 电脑上：主区右上角固定一条，放语言和深色 / 亮色切换（手机上在顶栏右边） */}
-        <div className="sticky top-0 z-20 hidden h-12 items-center justify-end border-b border-white/[0.07] bg-ink-900/90 px-8 lg:flex">{prefs}</div>
+        {/* 电脑上：主区右上角固定一条，放搜索（管理）、铃铛、语言和深色 / 亮色切换（手机上在顶栏右边） */}
+        <div className="sticky top-0 z-20 hidden h-12 items-center justify-end gap-3 border-b border-white/[0.07] bg-ink-900/90 px-8 lg:flex">
+          {hasAdmin && (
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="mr-auto flex items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400 transition-colors hover:border-white/[0.16] hover:text-slate-200"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>{tr('搜索成员 / 箱子 / 页面…')}</span>
+              <kbd className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-slate-400">⌘K</kbd>
+            </button>
+          )}
+          {prefs}
+        </div>
+        {hasAdmin && <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} pages={commandPages} />}
         {bare ? children : <main className={clsx('mx-auto max-w-[1500px] px-4 py-5 lg:px-8 lg:pb-8 lg:pt-6', !admin && 'pb-[calc(88px+env(safe-area-inset-bottom))] lg:pb-8')}>{children}</main>}
         {/* 手机上成员页的底部标签栏：最常用的几页一下就到，其余在「更多」（侧边栏抽屉） */}
         {!admin && !bare && (

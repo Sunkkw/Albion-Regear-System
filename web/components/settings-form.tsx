@@ -141,6 +141,7 @@ interface Settings {
   attendanceTypes: Array<{ name: string; score: number; countable?: boolean; fixedMultiplier?: boolean; fixedRateAllowed?: boolean; ctaHold?: boolean }>;
   attendance: { minGuildPlayers: number; minTotalPlayers: number };
   seasons?: Array<{ name: string; start: string }>;
+  rejectPresets?: { regear: string[]; attendance: string[]; meal: string[] };
 }
 
 /** 把第 from 个挪到第 to 个 */
@@ -229,6 +230,9 @@ export function SettingsForm({ part }: { part: 'servers' | 'general' }) {
       roles: data.settings.roles.join(', '),
       dcLang: data.settings.discord.language ?? 'zh',
       kkLang: data.settings.kook.language ?? 'zh',
+      rpRegear: (data.settings.rejectPresets?.regear ?? []).join('\n'),
+      rpAttendance: (data.settings.rejectPresets?.attendance ?? []).join('\n'),
+      rpMeal: (data.settings.rejectPresets?.meal ?? []).join('\n'),
     });
   }, [data]);
 
@@ -241,13 +245,19 @@ export function SettingsForm({ part }: { part: 'servers' | 'general' }) {
       if (part === 'general') {
         const roles = roleList(text.roles);
         // 身份组那几项在另一页，这里不带，免得把那边的改动盖掉
-        const { discord: _dc, kook: _kk, extraServers: _ex, bsGroups: _bs, rateGroups: _rg, ...rest } = s;
+        // 风控阈值（看板）、查 loot 设置（loot 页）也在别处改，同样不带，免得用打开页面时的旧值覆盖
+        const { discord: _dc, kook: _kk, extraServers: _ex, bsGroups: _bs, rateGroups: _rg, riskAlerts: _ra, loot: _lt, ...rest } = s as Settings & { riskAlerts?: unknown; loot?: unknown };
         await put('/admin/settings', {
           ...rest,
           roles,
           // 只保存现有职责的倍率
           roleMultipliers: Object.fromEntries(roles.map(r => [r, s.roleMultipliers[r] ?? 1])),
           roleNamesZh: Object.fromEntries(roles.map(r => [r, s.roleNamesZh?.[r]?.trim() ?? '']).filter(([, name]) => name)),
+          rejectPresets: {
+            regear: (text.rpRegear ?? '').split(/\r?\n/).map(x => x.trim()).filter(Boolean),
+            attendance: (text.rpAttendance ?? '').split(/\r?\n/).map(x => x.trim()).filter(Boolean),
+            meal: (text.rpMeal ?? '').split(/\r?\n/).map(x => x.trim()).filter(Boolean),
+          },
         });
       } else await put('/admin/settings', {
         discord: {
@@ -754,6 +764,32 @@ export function SettingsForm({ part }: { part: 'servers' | 'general' }) {
                 );
               })}
             </div>
+          </div>
+        </Section>
+
+        <Section title={tr('常用驳回理由模板')} desc={tr('审核驳回弹窗里可一键填入这些快捷理由，一行一条（最多 20 条）。')}>
+          <div className="grid gap-3 md:grid-cols-3">
+            <Field label={tr('补装审核')}>
+              <textarea
+                className="input min-h-[120px] text-xs"
+                value={text.rpRegear ?? ''}
+                onChange={e => setText({ ...text, rpRegear: e.target.value })}
+              />
+            </Field>
+            <Field label={tr('出勤 / 组队审批')}>
+              <textarea
+                className="input min-h-[120px] text-xs"
+                value={text.rpAttendance ?? ''}
+                onChange={e => setText({ ...text, rpAttendance: e.target.value })}
+              />
+            </Field>
+            <Field label={tr('饭票审批')}>
+              <textarea
+                className="input min-h-[120px] text-xs"
+                value={text.rpMeal ?? ''}
+                onChange={e => setText({ ...text, rpMeal: e.target.value })}
+              />
+            </Field>
           </div>
         </Section>
 

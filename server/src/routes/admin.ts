@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import { Router } from 'express';
 import prisma from '../db';
-import { badRequest, int, notFound, parseRange, route, str, strArray } from '../http';
-import { actorOf, requireAdminPath } from '../auth/session';
+import { badRequest, forbidden, int, notFound, parseRange, route, str, strArray } from '../http';
+import { actorOf, hasPermission, requireAdminPath } from '../auth/session';
 import { sendCsv } from '../lib/csv';
 import { saveUpload, upload, uploadMany } from '../lib/uploads';
 import { getSettings, updateSettings, SLOT_OPTIONS, ROLE_TAGS, tagRoleConfigured, ourGuilds } from '../services/settings';
@@ -67,7 +67,7 @@ import { deleteBuild, saveBuild, templateMismatches } from '../services/builds';
 import { adjustSiphon, deleteSiphonAdjust, importSiphon, siphonPlayer, siphonSummary } from '../services/siphon';
 import { runJobNow, jobStatus } from '../jobs/scheduler';
 import { audit, listAuditLogs } from '../services/audit';
-import { closePoll, createPoll, deletePoll } from '../services/polls';
+import { closePoll, createPoll, deletePoll, lastPollChannels } from '../services/polls';
 import { cancelGiveaway, createGiveaway, drawGiveaway, giveawayEntries, lastGiveawayChannels, listGiveaways, rerollGiveaway, revokeGiveawayWinner } from '../services/giveaways';
 import { archiveTicket, listTickets, publishPanel, ticketTranscriptFile } from '../services/tickets';
 import { botStatus } from '../bot/events';
@@ -108,10 +108,13 @@ import {
 } from '../services/cta';
 import { lastCtaChannels, publishEvent, repost } from '../services/ctaBot';
 import { exportWorkbook } from '../services/ctaExport';
+import { lootMissingWorkbook } from '../services/lootExport';
 import { battleCandidates, bindBattle, eventCheck, unbindBattle } from '../services/ctaCheck';
+import { ctaPostBattleReport, publishCtaReport } from '../services/ctaReport';
+import { financialRiskAlerts } from '../services/riskAlerts';
 import { langOf } from '../lib/lang';
 import { baseOf, listPriceBases, priceBaseDetail, refreshBase, setGroupPrice, setGrouped, setItemPrice } from '../services/prices';
-import { closeLootDay, deductLoot, deleteChestPaste, deleteLootUpload, listLootDays, lootDayRows, lootDayView, lootSettingsView, markLootDoneByStaff, notifyLootDue, pasteChestLog, setLootAlias, setLootDeathOffset, setLootDayRules, waiveLoot } from '../services/loot';
+import { closeLootDay, deductLoot, deleteChestPaste, deleteLootUpload, listLootDays, lootDayRows, lootPickupExportRows, lootDayView, lootSettingsView, markLootDoneByStaff, notifyLootDue, pasteChestLog, setLootAlias, setLootDeathOffset, setLootDayRules, waiveLoot } from '../services/loot';
 import { LOOT_MESSAGE_IMAGES_MAX, postStaffLootMessage, staffLootThread } from '../services/lootMessages';
 
 const router = Router();
@@ -120,8 +123,75 @@ router.use(requireAdminPath);
 /** 管理看板：任意一种管理权限都能进，按权限只给能看的项 */
 router.get('/dashboard', route(req => adminDashboard(req.member!, { countsOnly: req.query.counts === '1' })));
 router.get('/dashboard/charts', route(req => adminCharts(req.member!, chartUnit(req.query.unit))));
+router.get(
+  '/dashboard/risks',
+  route(req => {
+    if (!hasPermission(req.member!, 'regear') && !hasPermission(req.member!, 'admin')) return null;
+    return financialRiskAlerts(req.query.days ? Number(req.query.days) : undefined);
+  })
+);
+router.put(
+  '/dashboard/risks/settings',
+  route(async req => {
+    if (!hasPermission(req.member!, 'regear') && !hasPermission(req.member!, 'admin')) throw forbidden('需要 Regear 或管理员权限');
+    const next = await updateSettings({ riskAlerts: req.body ?? {} }, req.member!.id);
+    await audit(actorOf(req), 'riskAlerts.settings', null, next.riskAlerts);
+    return { riskAlerts: next.riskAlerts };
+  })
+);
 
 const q = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
+
+/** 管理后台全局快速搜索（任意一种管理权限都能用；未绑定名单仅出勤管理可见） */
+router.get(
+  '/search',
+  route(async req => {
+    const query = q(req.query.q)?.slice(0, 40) ?? '';
+    if (!query) return { members: [], unbound: [] };
+    const members = await prisma.member.findMany({
+      where: {
+        OR: [
+          { displayName: { contains: query } },
+          { discordName: { contains: query } },
+          { kookName: { contains: query } },
+          { lockerLabel: { contains: query } },
+          { characters: { some: { name: { contains: query } } } },
+        ],
+      },
+      include: {
+        tags: { select: { tag: true } },
+        characters: { orderBy: [{ inGuild: 'desc' }, { boundAt: 'asc' }], select: { id: true, name: true, inGuild: true } },
+      },
+      orderBy: { displayName: 'asc' },
+      take: 10,
+    });
+    const boundCharIds = new Set(members.flatMap(m => m.characters.map(c => c.id)));
+    const unbound = hasPermission(req.member!, 'attendance')
+      ? (
+          await prisma.guildRoster.findMany({
+            where: { name: { contains: query } },
+            orderBy: [{ inGuild: 'desc' }, { name: 'asc' }],
+            take: 10,
+            select: { playerId: true, name: true, inGuild: true },
+          })
+        )
+          .filter(r => !boundCharIds.has(r.playerId))
+          .slice(0, 5)
+      : [];
+    return {
+      members: members.map(m => ({
+        id: m.id,
+        displayName: m.displayName,
+        gameName: gameName(m),
+        lockerLabel: m.lockerLabel,
+        tags: m.tags.map(t => t.tag),
+        primaryPlayerId: m.characters[0]?.id ?? null,
+        characters: m.characters,
+      })),
+      unbound,
+    };
+  })
+);
 
 /* ============================== 审核 ============================== */
 
@@ -865,6 +935,7 @@ router.get('/bot/channels', route(req => botChannels(req.query.refresh === '1'))
 
 /* ============================== 抽奖 ============================== */
 
+router.get('/polls/last-channels', route(() => lastPollChannels()));
 router.post('/polls', route(req => createPoll(actorOf(req), req.body ?? {})));
 router.post('/polls/:id/close', route(async req => (await closePoll(actorOf(req), req.params.id), { ok: true })));
 router.delete('/polls/:id', route(async req => (await deletePoll(actorOf(req), req.params.id), { ok: true })));
@@ -929,7 +1000,7 @@ router.delete('/cta/pins/:characterId', route(req => removePin(req.member!.id, r
 
 router.get('/cta/bs-group-links', route(async () => ({ links: await bsGroupLinks() })));
 router.post('/cta/bs-group-links/regenerate', route(req => regenerateBsGroupLink(actorOf(req), str(req.body?.group, 'BS 分组', { max: 40 }))));
-router.get('/cta/events', route(async req => ({ events: await listEvents(q(req.query.status)) })));
+router.get('/cta/events', route(async req => ({ events: await listEvents(q(req.query.status), parseRange(req.query as Record<string, unknown>)) })));
 router.post('/cta/events', route(req => createEvent(actorOf(req), req.body ?? {})));
 router.get('/cta/events/:id', route(req => adminEvent(req.params.id, req.member!.id)));
 router.put('/cta/events/:id', route(req => updateEvent(actorOf(req), req.params.id, req.body ?? {})));
@@ -958,6 +1029,11 @@ router.get(
 router.post('/cta/events/:id/battles', route(req => bindBattle(actorOf(req), req.params.id, req.body?.battleId)));
 router.delete('/cta/events/:id/battles/:battleId', route(req => unbindBattle(actorOf(req), req.params.id, int(req.params.battleId, '战斗 ID', { min: 1 }))));
 router.get('/cta/events/:id/check', route(req => eventCheck(req.params.id)));
+router.get(
+  '/cta/events/:id/report',
+  route(req => ctaPostBattleReport(req.params.id, { minIp: req.query.minIp ? Number(req.query.minIp) : undefined }))
+);
+router.post('/cta/events/:id/report/publish', route(req => publishCtaReport(actorOf(req), req.params.id, req.body ?? {})));
 router.post('/cta/events/:id/add-seen', route(req => addSeenToPending(actorOf(req), req.params.id, req.body ?? {})));
 router.delete('/cta/events/:id/signups/:memberId', route(req => adminRemove(actorOf(req), req.params.id, req.params.memberId)));
 router.get(
@@ -979,6 +1055,22 @@ router.get(
   route(async (req, res) => {
     const rows = await lootDayRows(req.params.date);
     sendCsv(res, `loot-${req.params.date}.csv`, ['角色', '成员', '状态', '物品ID', '物品', '应交', '已交', '未交', '单价', '未交估值', '豁免', '手动已交', '死亡掉落'], rows);
+  })
+);
+router.get(
+  '/loot/pickups/export',
+  route(async (req, res) => {
+    const { from, to, rows } = await lootPickupExportRows(req.query.from, req.query.to);
+    sendCsv(res, from === to ? `lootlog-${from}.csv` : `lootlog-${from}_${to}.csv`, ['场次', '时间(UTC)', '拾取人', '拾取人公会', '拾取人联盟', '我们公会', '物品ID', '物品', '数量', '被舔的人', '被舔公会', '被舔联盟', '估值'], rows);
+  })
+);
+router.get(
+  '/loot/missing/export.xlsx',
+  route(async (req, res) => {
+    const { filename, buffer } = await lootMissingWorkbook(req.query.dates, langOf(req));
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="loot-missing.xlsx"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    res.send(buffer);
   })
 );
 router.post('/loot/days/:date/chest', route(req => pasteChestLog(actorOf(req), req.params.date, req.body?.text)));

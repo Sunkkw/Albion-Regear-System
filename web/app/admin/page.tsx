@@ -11,6 +11,7 @@ import { ErrorBox, Loading, Modal, PageHeader, Stat } from '@/components/ui';
 import { ChartCard, RankBars, SERIES_COLORS, UnitToggle, WeekBars, WeekLine, type Unit } from '@/components/charts';
 import { ItemIcon } from '@/components/items';
 import { TodoCard, TodoRow } from '@/components/dashboard';
+import { RiskAlertsCard } from '@/components/risk-alerts';
 
 interface AdminDashboard {
   regear: { pending: number; stale: number; readyToCut: number; untakenCutoffs: number } | null;
@@ -163,6 +164,7 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       )}
+      {data && <RiskAlertsCard />}
       {data && <AdminCharts />}
     </div>
   );

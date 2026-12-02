@@ -151,6 +151,31 @@ export interface Settings {
   seasons: Season[];
   /** 查 loot（在「查 loot」页面里改，Regear 权限） */
   loot: LootSettings;
+  /** 管理端常用驳回理由快捷模板 */
+  rejectPresets: RejectPresets;
+  /** 异常财务风控阈值与开关 */
+  riskAlerts: RiskAlertSettings;
+}
+
+export interface RiskAlertSettings {
+  days: number;
+  regearEnabled: boolean;
+  regearMinClaims: number;
+  regearMinCoins: number;
+  lowAttendanceScore: number;
+  ocbEnabled: boolean;
+  ocbMinCount: number;
+  ocbMinValue: number;
+  cashoutEnabled: boolean;
+  cashoutMinAmount: number;
+  cashoutWindowDaysBefore: number;
+  cashoutWindowDaysAfter: number;
+}
+
+export interface RejectPresets {
+  regear: string[];
+  attendance: string[];
+  meal: string[];
 }
 
 export interface LootSettings {
@@ -281,6 +306,25 @@ export const DEFAULT_SETTINGS: Settings = {
   bridge: { pairs: [] },
   seasons: [],
   loot: { guilds: [], uploaderGroup: 'Looter', staffNames: [], coinRate: 1, blocksRegear: false, rules: DEFAULT_LOOT_RULES },
+  rejectPresets: {
+    regear: ['非 CTA / 规定活动死亡', '配装不符合模板', '未达到最低 IP 要求', '超出申请时限', '录像/证据不清晰'],
+    attendance: ['截图不清晰 / 缺少时间或小地图', '重复提交', '未在有效时间内', '队长或活动类型不对'],
+    meal: ['暂时缺货', '超出兑换限额', 'BA币余额不足', '请从菜单中选择'],
+  },
+  riskAlerts: {
+    days: 30,
+    regearEnabled: true,
+    regearMinClaims: 3,
+    regearMinCoins: 3_000_000,
+    lowAttendanceScore: 5,
+    ocbEnabled: true,
+    ocbMinCount: 3,
+    ocbMinValue: 3_000_000,
+    cashoutEnabled: true,
+    cashoutMinAmount: 2_000_000,
+    cashoutWindowDaysBefore: 7,
+    cashoutWindowDaysAfter: 2,
+  },
 };
 
 /** 所有自家公会（主公会在第一个） */
@@ -551,6 +595,53 @@ export async function updateSettings(patch: Record<string, unknown>, actorId: st
   }
 
   if ('loot' in patch) next.loot = lootSettings(patch.loot, current.loot);
+
+  if ('rejectPresets' in patch) {
+    const raw = (patch.rejectPresets && typeof patch.rejectPresets === 'object' ? patch.rejectPresets : {}) as Record<string, unknown>;
+    const cleanList = (v: unknown, label: string, fallback: string[]) => {
+      if (v === undefined) return fallback;
+      if (!Array.isArray(v)) throw badRequest(`${label}格式不对`);
+      const list = [...new Set(v.map(x => String(x ?? '').trim().slice(0, 100)).filter(Boolean))];
+      if (list.length > 20) throw badRequest(`${label}最多 20 条`);
+      return list;
+    };
+    next.rejectPresets = {
+      regear: cleanList(raw.regear, '补装驳回模板', current.rejectPresets.regear),
+      attendance: cleanList(raw.attendance, '出勤驳回模板', current.rejectPresets.attendance),
+      meal: cleanList(raw.meal, '饭票驳回模板', current.rejectPresets.meal),
+    };
+  }
+
+  if ('riskAlerts' in patch) {
+    const raw = (patch.riskAlerts && typeof patch.riskAlerts === 'object' ? patch.riskAlerts : {}) as Record<string, unknown>;
+    const cur = current.riskAlerts;
+    const intIn = (v: unknown, fallback: number, min: number, max: number, label: string) => {
+      if (v === undefined) return fallback;
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < min || n > max) throw badRequest(`${label}必须是 ${min}-${max} 的整数`);
+      return n;
+    };
+    const numIn = (v: unknown, fallback: number, min: number, max: number, label: string) => {
+      if (v === undefined) return fallback;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < min || n > max) throw badRequest(`${label}必须在 ${min}-${max} 之间`);
+      return Math.round(n * 100) / 100;
+    };
+    next.riskAlerts = {
+      days: intIn(raw.days, cur.days, 1, 365, '统计天数'),
+      regearEnabled: raw.regearEnabled === undefined ? cur.regearEnabled : raw.regearEnabled === true,
+      regearMinClaims: intIn(raw.regearMinClaims, cur.regearMinClaims, 1, 1000, '补装次数门槛'),
+      regearMinCoins: intIn(raw.regearMinCoins, cur.regearMinCoins, 0, 2_000_000_000, '补装 BA币门槛'),
+      lowAttendanceScore: numIn(raw.lowAttendanceScore, cur.lowAttendanceScore, 0, 10000, '低出勤分数线'),
+      ocbEnabled: raw.ocbEnabled === undefined ? cur.ocbEnabled : raw.ocbEnabled === true,
+      ocbMinCount: intIn(raw.ocbMinCount, cur.ocbMinCount, 1, 1000, 'OCB 次数门槛'),
+      ocbMinValue: intIn(raw.ocbMinValue, cur.ocbMinValue, 0, 2_000_000_000, 'OCB 估值门槛'),
+      cashoutEnabled: raw.cashoutEnabled === undefined ? cur.cashoutEnabled : raw.cashoutEnabled === true,
+      cashoutMinAmount: intIn(raw.cashoutMinAmount, cur.cashoutMinAmount, 0, 2_000_000_000, '离会前兑现门槛'),
+      cashoutWindowDaysBefore: intIn(raw.cashoutWindowDaysBefore, cur.cashoutWindowDaysBefore, 0, 90, '离会前观察天数'),
+      cashoutWindowDaysAfter: intIn(raw.cashoutWindowDaysAfter, cur.cashoutWindowDaysAfter, 0, 90, '离会后观察天数'),
+    };
+  }
 
   if ('seasons' in patch) {
     if (!Array.isArray(patch.seasons)) throw badRequest('赛季格式不对');

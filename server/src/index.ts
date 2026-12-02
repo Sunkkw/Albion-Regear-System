@@ -11,6 +11,7 @@ import { getRuleSets } from './services/regearRules';
 import { lockDueEvents } from './services/cta';
 import { settleDueAuctions } from './services/auctions';
 import { expireResources } from './services/resources';
+import { closeDuePolls } from './services/polls';
 import { retireMealPacks, linkLegacyMealRefunds } from './services/mealTickets';
 
 fs.mkdirSync(config.uploadsDir, { recursive: true });
@@ -47,6 +48,8 @@ void initDb()
     setInterval(() => void settleDueAuctions().catch(error => console.warn('[auction] 自动结算失败:', (error as Error).message)), 30_000).unref();
     // 资源刷新过了 30 分钟：申报结束；转成的组队自动提交审批
     setInterval(() => void expireResources().catch(error => console.warn('[resource] 自动结束失败:', (error as Error).message)), 30_000).unref();
+    // 投票到截止时间自动结束并刷新卡片
+    setInterval(() => void closeDuePolls().catch(error => console.warn('[poll] 自动结束失败:', (error as Error).message)), 30_000).unref();
   }));
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

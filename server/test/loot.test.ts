@@ -337,7 +337,7 @@ test('流程：上传（Looter 标签）→ 贴箱子日志 → 截止 → 扣�
   const ask = await loot.uploadLootLog(looter, { date: '2026-11-20', fileName: 'a2.csv', text: mostlyOff });
   assert.equal((ask as { needConfirm?: boolean }).needConfirm, true);
   const up = await loot.uploadLootLog(looter, { date: '2026-11-13', fileName: 'a.csv', text: csvA });
-  assert.equal((up as { upload: { keptRows: number } }).upload.keptRows, 6, '敌对公会的那行不存');
+  assert.equal((up as { upload: { keptRows: number } }).upload.keptRows, 6, 'keptRows 只算我们公会的拾取');
   await loot.uploadLootLog(looter, { date: '2026-11-13', fileName: 'b.csv', text: csvB });
   await loot.pasteChestLog(actor, '2026-11-13', chest);
   await loot.pasteChestLog(actor, '2026-11-13', chest); // 贴两次
@@ -459,4 +459,128 @@ test('隐藏豁免名单从环境变量读（逗号 / 空格分隔，不区分�
   delete process.env.LOOT_EXEMPT_NAMES;
   assert.equal(lootExemptSet().size, 0);
   if (before !== undefined) process.env.LOOT_EXEMPT_NAMES = before;
+});
+
+test('下载拾取日志：多份文件去重、包括对面公会之间的拾取、隐藏豁免名单不出', async () => {
+  const { default: prisma } = await import('../src/db');
+  const loot = await import('../src/services/loot');
+  const looter = await prisma.member.create({ data: { displayName: 'Looter3' } });
+  await prisma.memberTag.create({ data: { memberId: looter.id, tag: 'BS:Looter' } });
+  const at = (sec: number) => new Date(Date.parse('2026-11-25T20:00:00Z') + sec * 1000).toISOString();
+  const rows = (shift: number) => [
+    line(at(0 + shift), 'Alice', 'T8_MAIN_SWORD', 'Sword', 1, ENEMY, 1000),
+    line(at(10 + shift), 'Hidden', 'T8_CAPE', 'Cape', 1, ENEMY, 1000),
+    line(at(20 + shift), 'Foe', 'T8_BAG', 'Bag', 1, ['YY', 'Other Guild', 'Victim2'], 500, 'Enemy Guild'),
+    line(at(30 + shift), 'Foe', 'T8_HEAD', 'Head', 1, ['WSND', 'Boar Army', 'Hidden'], 500, 'Enemy Guild'),
+  ];
+  const before = process.env.LOOT_EXEMPT_NAMES;
+  process.env.LOOT_EXEMPT_NAMES = 'hidden';
+  try {
+    await loot.uploadLootLog(looter, { date: '2026-11-25', fileName: 'p.csv', text: [HEADER, ...rows(0)].join('\n') });
+    // 另一个人同时记录，时钟慢 2 秒：同样 4 条
+    await loot.uploadLootLog(looter, { date: '2026-11-25', fileName: 'q.csv', text: [HEADER, ...rows(-2)].join('\n') });
+    const out = await loot.lootPickupExportRows('2026-11-24', '2026-11-26');
+    // 去重后 4 条；Hidden 拾取的、舔 Hidden 尸体的都不出；对面公会之间的（Foe 舔 Other Guild）要有
+    assert.deepEqual(out.rows.map(r => [r[0], r[2], r[6], r[5]]), [
+      ['2026-11-25', 'Alice', 'T8_MAIN_SWORD', 'Y'],
+      ['2026-11-25', 'Foe', 'T8_BAG', ''],
+    ]);
+    await assert.rejects(loot.lootPickupExportRows('2026-11-26', '2026-11-25'), /不能早于/);
+    await assert.rejects(loot.lootPickupExportRows('2026-01-01', '2026-12-31'), /最多导出/);
+  } finally {
+    if (before === undefined) delete process.env.LOOT_EXEMPT_NAMES;
+    else process.env.LOOT_EXEMPT_NAMES = before;
+  }
+});
+
+test('对账：别的日期已经用掉的箱子记录不再算；共享记录先用独有的，剩下的报告给后面的日期', () => {
+  const pickup = (at: number, qty: number) => ({ at: new Date(at), looter: 'Dave', looterGuild: 'Boar Army', looterAlliance: 'WSND', itemId: 'T6_2H_AXE', itemName: '大师级巨斧', quantity: qty, fromName: 'e', fromGuild: 'Enemy', fromAlliance: '', value: 200000, uploadId: 'a' });
+  const dep = (at: number, pasteId: string) => ({ at: new Date(at), player: 'Dave', rawName: '大师级巨斧', enchant: 0, quality: 1, amount: 1, pasteId, itemId: 'T6_2H_AXE' });
+  const base = { rules: DEFAULT_LOOT_RULES, ourGuilds: GUILDS, staff: new Set<string>(), exempt: new Set<string>(), closedAt: null, waived: new Map() };
+  const shared = dep(10_000_000, 'p1');
+  const key = `${shared.at.getTime()}|dave|大师级巨斧|0|1|1`;
+  // 要交 1，有 1 条只在这天的 + 1 条共享：先用独有的，共享的没用
+  const own = reconcileLoot({ ...base, pickups: [pickup(9_000_000, 1)], deposits: [dep(9_500_000, 'p1'), shared], sharedRows: new Set([key]) });
+  assert.equal(own.players[0].missingCount, 0);
+  assert.equal(own.sharedUse.get(key) ?? 0, 0);
+  // 只有共享的：用掉 1
+  const use = reconcileLoot({ ...base, pickups: [pickup(9_000_000, 1)], deposits: [shared], sharedRows: new Set([key]) });
+  assert.equal(use.sharedUse.get(key), 1);
+  // 更早的日期已经用掉了：这一天不算
+  const later = reconcileLoot({ ...base, pickups: [pickup(9_000_000, 1)], deposits: [shared], sharedRows: new Set([key]), claimedRows: new Map([[key, 1]]) });
+  assert.equal(later.players[0].missingCount, 1);
+  assert.equal(later.stats.claimedElsewhere, 1);
+});
+
+test('同一份箱子日志贴到两天：一件只抵一次，早的那天先用；删掉后恢复', async () => {
+  const { default: prisma } = await import('../src/db');
+  const loot = await import('../src/services/loot');
+  const { updateSettings } = await import('../src/services/settings');
+  await updateSettings({ loot: { guilds: ['Boar Army'] } }, 'admin');
+  const looter = await prisma.member.create({ data: { displayName: 'Looter4' } });
+  await prisma.memberTag.create({ data: { memberId: looter.id, tag: 'BS:Looter' } });
+  const actor = { id: looter.id, name: 'Looter4' } as never;
+  // Dave 第一天、第二天各捡了一把同样的斧子
+  await loot.uploadLootLog(looter, { date: '2026-11-26', fileName: 'd1.csv', text: [HEADER, line('2026-11-26T14:00:00.000Z', 'Dave', 'T6_2H_AXE', '大师级巨斧', 1, ENEMY, 200000)].join('\n') });
+  await loot.uploadLootLog(looter, { date: '2026-11-27', fileName: 'd2.csv', text: [HEADER, line('2026-11-27T14:00:00.000Z', 'Dave', 'T6_2H_AXE', '大师级巨斧', 1, ENEMY, 200000)].join('\n') });
+  // 第二天只交了一把
+  const chest2 = ['"日期"\t"玩家"\t"物品"\t"附魔"\t"品质"\t"数量"', '"11/27/2026 15:00:00"\t"Dave"\t"大师级巨斧"\t"0"\t"1"\t"1"'].join('\r\n');
+  const missing = async (date: string) => (await loot.lootDayView(date)).players.find(p => p.name === 'Dave')!.missingCount;
+  const dueOf = async (date: string) => (await prisma.lootDue.findFirstOrThrow({ where: { player: 'dave', day: { date } } })).missingCount;
+
+  await loot.pasteChestLog(actor, '2026-11-27', chest2);
+  assert.equal(await missing('2026-11-26'), 1);
+  assert.equal(await missing('2026-11-27'), 0);
+
+  // 同一份也贴到第一天：算给第一天，第二天不能再用（以前两天都会显示交清）
+  const { pastes } = await loot.lootDayView('2026-11-26');
+  assert.equal(pastes.length, 0);
+  await loot.pasteChestLog(actor, '2026-11-26', chest2);
+  assert.equal(await dueOf('2026-11-27'), 1, '第二天的 LootDue 跟着联动');
+  assert.equal(await missing('2026-11-26'), 0);
+  assert.equal(await missing('2026-11-27'), 1);
+  assert.equal((await loot.lootDayView('2026-11-27')).stats.claimedElsewhere, 1);
+
+  // 删掉第一天那份：恢复成第二天用
+  const paste = (await loot.lootDayView('2026-11-26')).pastes[0];
+  await loot.deleteChestPaste(actor, paste.id);
+  assert.equal(await dueOf('2026-11-27'), 0);
+  assert.equal(await missing('2026-11-26'), 1);
+});
+
+test('下载未交表（Excel）：选几天合并，每行带装等、件数、从谁身上舔到的', async () => {
+  const { default: prisma } = await import('../src/db');
+  const loot = await import('../src/services/loot');
+  const { lootMissingWorkbook, parseLootDates } = await import('../src/services/lootExport');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const ExcelJS = require('exceljs/dist/exceljs.min.js');
+  const looter = await prisma.member.create({ data: { displayName: 'Looter4' } });
+  await prisma.memberTag.create({ data: { memberId: looter.id, tag: 'BS:Looter' } });
+  const V1: [string, string, string] = ['XX', 'Enemy Guild', 'Victim1'];
+  const V2: [string, string, string] = ['XX', 'Enemy Guild', 'Victim2'];
+  await loot.uploadLootLog(looter, {
+    date: '2026-11-27',
+    fileName: 'a.csv',
+    text: [HEADER, line('2026-11-27T20:00:00Z', 'Dave', 'T8_MAIN_SWORD@3', 'Sword', 1, V1, 900000), line('2026-11-27T20:00:10Z', 'Dave', 'T8_MAIN_SWORD@3', 'Sword', 1, V2, 900000)].join('\n'),
+  });
+  await loot.uploadLootLog(looter, { date: '2026-11-29', fileName: 'b.csv', text: [HEADER, line('2026-11-29T20:00:00Z', 'Dave', 'T7_HEAD_PLATE_SET1@1', 'Helm', 1, V1, 300000)].join('\n') });
+
+  assert.deepEqual(parseLootDates('2026-11-29, 2026-11-27,2026-11-29'), ['2026-11-27', '2026-11-29']);
+  assert.throws(() => parseLootDates(''), /请选择日期/);
+
+  // 11-28 没有记录：跳过
+  const { filename, buffer } = await lootMissingWorkbook('2026-11-27,2026-11-28,2026-11-29', 'zh');
+  assert.equal(filename, 'loot-missing-2026-11-27_2026-11-29.xlsx');
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  const ws = wb.getWorksheet('未交明细');
+  const values = (r: number) => (ws.getRow(r).values as unknown[]).slice(1);
+  assert.deepEqual(values(1).slice(0, 13), ['日期', '角色 ID', '成员', '公会', '状态', '物品', '装等', '未交件数', '应交', '已交', '单价', '未交估值', '从谁身上舔到的']);
+  const dave = [2, 3].map(values).filter(v => v[1] === 'Dave');
+  assert.equal(dave.length, 2);
+  assert.deepEqual([dave[0][0], dave[0][6], dave[0][7], dave[0][12]], ['2026-11-27', '8.3', 2, 'Victim1 [Enemy Guild], Victim2 [Enemy Guild]']);
+  assert.deepEqual([dave[1][0], dave[1][6], dave[1][7], dave[1][12]], ['2026-11-29', '7.1', 1, 'Victim1 [Enemy Guild]']);
+  const summary = wb.getWorksheet('按人汇总');
+  const sumDave = [2, 3, 4].map(r => (summary.getRow(r).values as unknown[]).slice(1)).find(v => v[0] === 'Dave')!;
+  assert.deepEqual([sumDave[3], sumDave[4], sumDave[6]], [2, 3, '2026-11-27, 2026-11-29']);
 });

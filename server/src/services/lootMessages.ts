@@ -95,6 +95,8 @@ export async function postStaffLootMessage(staff: Member, dueId: string, text: u
   const memberId = due.memberId;
   inBackground(() =>
     notifyMember(memberId, {
+      kind: 'loot',
+      href: '/loot',
       zh: `📦 查 loot（${due.day.date}，${due.displayName}）：管理给你留言${preview ? `\n${preview}` : ''}${pics ? `\n[${pics} 张截图]` : ''}\n请到网站「我的 loot」查看和回复。`,
       en: `📦 Loot check (${due.day.date}, ${due.displayName}): an officer left you a message${preview ? `\n${preview}` : ''}${pics ? `\n[${pics} screenshot(s)]` : ''}\nView and reply under "My loot" on the site.`,
       ko: `📦 루트 확인 (${due.day.date}, ${due.displayName}): 관리자가 메시지를 남겼습니다${preview ? `\n${preview}` : ''}${pics ? `\n[스크린샷 ${pics}장]` : ''}\n사이트의 "내 루트"에서 확인하고 답장해 주세요.`,

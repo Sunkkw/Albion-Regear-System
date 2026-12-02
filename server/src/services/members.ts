@@ -29,6 +29,7 @@ export async function mergeMembers(fromId: string, intoId: string): Promise<Memb
     await tx.pointsLedger.updateMany(move);
     await tx.mealTicket.updateMany(move);
     await tx.feedback.updateMany(move);
+    await tx.notification.updateMany(move);
     await tx.attendanceClaim.updateMany(move);
     await tx.ticket.updateMany(move);
     await tx.ctaActivity.updateMany(move);

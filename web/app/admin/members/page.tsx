@@ -2,7 +2,8 @@
 
 import { tr } from '@/lib/i18n';
 import { KeyRound, Search, Trash2, Upload, Users } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { del, post, put, useApi } from '@/lib/api';
 import { ago } from '@/lib/format';
 import { Confirm, Empty, ErrorBox, Loading, Modal, PageHeader, Spinner, TagBadge, useToast } from '@/components/ui';
@@ -32,9 +33,21 @@ interface MemberRow {
 }
 
 export default function MembersPage() {
+  return (
+    <Suspense fallback={<Loading />}>
+      <MembersInner />
+    </Suspense>
+  );
+}
+
+function MembersInner() {
+  const initialQ = useSearchParams().get('q') ?? '';
   const toast = useToast();
   const { data, error, loading, reload, setData } = useApi<{ members: MemberRow[]; guilds: Array<{ id: string; name: string }>; tagRoleSync: Record<string, boolean> }>('/admin/members');
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialQ);
+  useEffect(() => {
+    if (initialQ) setSearch(initialQ);
+  }, [initialQ]);
   const [onlyTag, setOnlyTag] = useState('');
   const [onlyGuild, setOnlyGuild] = useState('');
   const [importing, setImporting] = useState(false);

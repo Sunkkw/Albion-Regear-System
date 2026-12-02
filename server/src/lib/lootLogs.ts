@@ -415,6 +415,11 @@ export function parseChestDate(text: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+/** 箱子日志一行的身份：同一条记录不管贴到哪一天都是这个 key */
+export function chestRowKey(row: Pick<ChestRow, 'at' | 'player' | 'rawName' | 'enchant' | 'quality' | 'amount'>): string {
+  return `${row.at.getTime()}|${row.player.toLowerCase()}|${row.rawName}|${row.enchant}|${row.quality}|${row.amount}`;
+}
+
 /**
  * 同一段日志贴两次不能算两次：完全一样的行（时间、玩家、物品、附魔、品质、数量），
  * 取各次粘贴里出现次数的最大值，而不是相加。
@@ -422,7 +427,7 @@ export function parseChestDate(text: string): Date | null {
 export function mergeChestPastes<T extends ChestRow & { pasteId: string }>(rows: T[]): T[] {
   const perPaste = new Map<string, Map<string, T[]>>();
   for (const row of rows) {
-    const key = `${row.at.getTime()}|${row.player.toLowerCase()}|${row.rawName}|${row.enchant}|${row.quality}|${row.amount}`;
+    const key = chestRowKey(row);
     const byPaste = perPaste.get(key) ?? new Map<string, T[]>();
     byPaste.set(row.pasteId, [...(byPaste.get(row.pasteId) ?? []), row]);
     perPaste.set(key, byPaste);
@@ -458,6 +463,10 @@ export interface ReconcileInput {
   deaths?: DeathInput[];
   /** 小写角色名：管理关掉了死亡抵扣 */
   noDeathOffset?: Set<string>;
+  /** 同一条箱子记录也贴在了别的日期（chestRowKey）：要报告这一天用掉了多少，给后面的日期扣掉 */
+  sharedRows?: Set<string>;
+  /** 更早的日期已经用掉的箱子记录：chestRowKey → 件数（这一天不能再算） */
+  claimedRows?: Map<string, number>;
 }
 
 export interface DeathInput {
@@ -487,6 +496,8 @@ export interface ItemLine {
   manualDone: boolean;
   /** 带着死了（官方死亡背包 / 拾取日志里被别人舔走），已从未交里扣掉的数量 */
   lost: number;
+  /** 从谁身上舔到的（拾取日志 Looted From；怪物 / 箱子也会出现在这里），按数量从多到少 */
+  sources: Array<{ name: string; guild: string; quantity: number }>;
 }
 
 export interface ExcludedLine {
@@ -541,7 +552,11 @@ export interface ReconcileResult {
     missingValue: number;
     lostCount: number;
     lostValue: number;
+    /** 同一条箱子记录已经算给了更早的日期，这一天不再算的件数 */
+    claimedElsewhere: number;
   };
+  /** 这一天用掉的、也贴在别的日期的箱子记录：chestRowKey → 件数 */
+  sharedUse: Map<string, number>;
 }
 
 /** 存入时间窗口：第一条拾取前 30 分钟开始 */
@@ -595,13 +610,15 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
     firstAt: Map<string, number>;
     lastAt: number;
     excluded: Map<string, ExcludedLine>;
+    /** item → 来源（小写名 → 原样名 / 公会 / 数量） */
+    sources: Map<string, Map<string, { name: string; guild: string; quantity: number }>>;
   }
   const players = new Map<string, Acc>();
   const accOf = (name: string, guild: string) => {
     const key = name.toLowerCase();
     let acc = players.get(key);
     if (!acc) {
-      acc = { name, guild, due: new Map(), firstAt: new Map(), lastAt: 0, excluded: new Map() };
+      acc = { name, guild, due: new Map(), firstAt: new Map(), lastAt: 0, excluded: new Map(), sources: new Map() };
       players.set(key, acc);
     }
     return acc;
@@ -624,6 +641,11 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
     }
     dueRows++;
     acc.due.set(p.itemId, (acc.due.get(p.itemId) ?? 0) + p.quantity);
+    const bySource = acc.sources.get(p.itemId) ?? new Map<string, { name: string; guild: string; quantity: number }>();
+    const src = bySource.get(p.fromName.toLowerCase()) ?? { name: p.fromName, guild: p.fromGuild, quantity: 0 };
+    src.quantity += p.quantity;
+    bySource.set(p.fromName.toLowerCase(), src);
+    acc.sources.set(p.itemId, bySource);
     const t = p.at.getTime();
     if (!acc.firstAt.has(p.itemId) || t < acc.firstAt.get(p.itemId)!) acc.firstAt.set(p.itemId, t);
     acc.lastAt = Math.max(acc.lastAt, t);
@@ -637,28 +659,68 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
   const net = new Map<string, Map<string, { dep: number; wd: number }>>(); // 玩家 → item → 存 / 取
   const displayOf = new Map<string, string>();
   let outOfWindow = 0;
+  // 同一条记录贴在了多天：按日期先后分，早的日期先用（交第二天的东西也能抵第一天欠的），用掉的后面的日期不再算
+  const claimLeft = new Map(input.claimedRows ?? []);
+  const shared = input.sharedRows ?? new Set<string>();
+  const sharedUse = new Map<string, number>();
+  const use = (rk: string, units: number) => {
+    if (units > 0 && shared.has(rk)) sharedUse.set(rk, (sharedUse.get(rk) ?? 0) + units);
+  };
+  let claimedElsewhere = 0;
+  /** 玩家|item → 存入的行（按时间），算用掉了哪些 */
+  const depositRows = new Map<string, Array<{ rk: string; units: number }>>();
   for (const d of merged) {
     const key = d.player.toLowerCase();
     if (input.exempt.has(key)) continue;
+    const rk = chestRowKey(d);
+    let units = Math.abs(d.amount);
+    const claimed = Math.min(claimLeft.get(rk) ?? 0, units);
+    if (claimed > 0) {
+      claimLeft.set(rk, (claimLeft.get(rk) ?? 0) - claimed);
+      claimedElsewhere += claimed;
+      units -= claimed;
+      if (units === 0) continue;
+    }
     if ((windowStart && d.at < windowStart) || (input.closedAt && d.at > input.closedAt)) {
       outOfWindow++;
       continue;
     }
     if (d.amount < 0 && input.staff.has(key)) {
-      staffWithdrawals.push({ player: d.player, itemId: d.itemId, rawName: d.rawName, enchant: d.enchant, amount: d.amount, at: d.at });
+      staffWithdrawals.push({ player: d.player, itemId: d.itemId, rawName: d.rawName, enchant: d.enchant, amount: -units, at: d.at });
       continue;
     }
     if (!d.itemId) {
-      unrecognized.set(d.rawName, (unrecognized.get(d.rawName) ?? 0) + Math.abs(d.amount));
+      unrecognized.set(d.rawName, (unrecognized.get(d.rawName) ?? 0) + units);
       continue;
     }
     displayOf.set(key, d.player);
     const byItem = net.get(key) ?? new Map();
     const cell = byItem.get(d.itemId) ?? { dep: 0, wd: 0 };
-    if (d.amount > 0) cell.dep += d.amount;
-    else cell.wd += -d.amount;
+    if (d.amount > 0) {
+      cell.dep += units;
+      const rowsKey = `${key}|${d.itemId}`;
+      depositRows.set(rowsKey, [...(depositRows.get(rowsKey) ?? []), { rk, units }]);
+    } else {
+      cell.wd += units;
+      use(rk, units); // 取出：算在最早的那一天
+    }
     byItem.set(d.itemId, cell);
     net.set(key, byItem);
+  }
+  // 存入用掉了多少：要交的 + 取出抵掉的；先用只贴在这一天的记录，剩下的共享记录留给后面的日期
+  for (const [key, byItem] of net) {
+    for (const [itemId, cell] of byItem) {
+      let consumed = Math.min(cell.dep, (players.get(key)?.due.get(itemId) ?? 0) + cell.wd);
+      const rows = depositRows.get(`${key}|${itemId}`) ?? [];
+      for (const r of rows) if (!shared.has(r.rk)) consumed -= Math.min(consumed, r.units);
+      for (const r of rows) {
+        if (consumed <= 0) break;
+        if (!shared.has(r.rk)) continue;
+        const take = Math.min(consumed, r.units);
+        use(r.rk, take);
+        consumed -= take;
+      }
+    }
   }
 
   // 死亡：按死者归类
@@ -720,7 +782,7 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
       const lost = isWaived || isDone || deathOffsetOff ? 0 : Math.min(short, Math.max(deathLost.get(itemId) ?? 0, corpseLost.get(itemId) ?? 0));
       const missing = isWaived || isDone ? 0 : short - lost;
       const unitValue = unitOf(itemId);
-      items.push({ itemId, due, deposited: isDone ? due : Math.min(netDep, due), withdrawn: cell.wd, missing, unitValue, missingValue: missing * unitValue, waived: isWaived, manualDone: isDone, lost });
+      items.push({ itemId, due, deposited: isDone ? due : Math.min(netDep, due), withdrawn: cell.wd, missing, unitValue, missingValue: missing * unitValue, waived: isWaived, manualDone: isDone, lost, sources: [...(acc.sources.get(itemId)?.values() ?? [])].sort((a, b) => b.quantity - a.quantity) });
     }
     const extra: PlayerResult['extra'] = [];
     for (const [itemId, cell] of deposits) {
@@ -786,7 +848,9 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
       missingValue: totalMissingValue,
       lostCount: totalLost,
       lostValue: totalLostValue,
+      claimedElsewhere,
     },
+    sharedUse,
   };
 }
 

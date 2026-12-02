@@ -8,11 +8,10 @@ import { useEffect, useState } from 'react';
 import { post, put, qs, useApi } from '@/lib/api';
 import { silver, utc } from '@/lib/format';
 import { Lightbox } from '@/components/attendance';
-import { MEAL_STATUS, MealItemList, MealRejectModal as RejectModal, MealSummaryPanel, type MealSummary, type MealTicket } from '@/components/meal';
+import { MEAL_STATUS, MealGuildFilter, MealItemList, MealRejectModal as RejectModal, MealSummaryPanel, type MealSummary, type MealTicket } from '@/components/meal';
 import { OnSiteChip } from '@/components/meal';
 import { useMe } from '@/components/shell';
 import { LockerAssign } from '@/components/locker';
-import { Select } from '@/components/select';
 import { Confirm, Empty, ErrorBox, Loading, PageHeader, Pager, Spinner, Tabs, useToast } from '@/components/ui';
 
 type Tab = 'pending' | 'mine' | 'approved' | 'delivered' | 'returned' | 'rejected' | 'withdrawn';
@@ -33,19 +32,20 @@ export default function MealTicketsAdminPage() {
   const [autoMine, setAutoMine] = useState(true);
   const [qInput, setQInput] = useState('');
   const [q, setQ] = useState('');
-  const [guild, setGuild] = useState('');
+  const [selectedGuilds, setSelectedGuilds] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [viewing, setViewing] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<MealTicket | null>(null);
+  const guildParam = selectedGuilds.join(',');
 
   useEffect(() => {
     const timer = setTimeout(() => setQ(qInput.trim()), 300);
     return () => clearTimeout(timer);
   }, [qInput]);
-  useEffect(() => setPage(1), [tab, q, guild]);
+  useEffect(() => setPage(1), [tab, q, guildParam]);
 
   const { data, error, loading, reload: reloadList } = useApi<ListResponse>(
-    `/admin/meal-tickets${qs({ status: tab === 'mine' ? 'pending' : tab, mine: tab === 'mine' ? 1 : undefined, q, guild, page, pageSize: 24 })}`
+    `/admin/meal-tickets${qs({ status: tab === 'mine' ? 'pending' : tab, mine: tab === 'mine' ? 1 : undefined, q, guild: guildParam, page, pageSize: 24 })}`
   );
   const pending = useApi<MealSummary>('/admin/meal-tickets-pending');
   useEffect(() => {
@@ -75,8 +75,8 @@ export default function MealTicketsAdminPage() {
         <MealSummaryPanel
           title={tr('待审批的东西汇总')}
           data={pending.data}
-          guild={guild}
-          onGuild={setGuild}
+          guilds={selectedGuilds}
+          onGuilds={setSelectedGuilds}
           picked={q}
           onPick={label => {
             setQInput(label);
@@ -107,15 +107,7 @@ export default function MealTicketsAdminPage() {
             <Send className="h-3.5 w-3.5" /> {tr('去饭票发放')}
           </Link>
         )}
-        {guilds.length > 0 && (
-          <Select className="input w-auto" value={guild} onChange={e => setGuild(e.target.value)}>
-            <option value="">{tr('全部公会')}</option>
-            {guilds.map(g => (
-              <option key={g.id} value={g.id}>{g.name}</option>
-            ))}
-            <option value="-">{tr('不在公会')}</option>
-          </Select>
-        )}
+        <MealGuildFilter guilds={guilds} selected={selectedGuilds} onChange={setSelectedGuilds} />
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-slate-500" />
           <input className="input w-72 pl-8" placeholder={tr('搜成员 / 角色 / 物品 / 内容…')} value={qInput} onChange={e => setQInput(e.target.value)} />
