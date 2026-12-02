@@ -3,7 +3,7 @@
 import { tr } from '@/lib/i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getLang } from './i18n';
-import { activityEntryUrl, activityToken, clearActivitySession } from './activity';
+import { activityToken, clearActivitySession, REAUTH_EVENT } from './activity';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -37,9 +37,9 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   if (!response.ok) {
     if (response.status === 401 && typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
       if (bearer) {
-        // Activity 会话过期：回入口重新授权（入口页自己 401 就别再跳了）
+        // Activity 会话过期：让 Activity 页面重新授权（不能整页跳转，会断开和 Discord 客户端的连接）
         clearActivitySession();
-        if (!window.location.pathname.startsWith('/activity')) window.location.href = activityEntryUrl();
+        window.dispatchEvent(new Event(REAUTH_EVENT));
       } else window.location.href = loginUrl();
     }
     throw new ApiError(response.status, (data as { error?: string }).error ?? tr('请求失败（{0}）', response.status));

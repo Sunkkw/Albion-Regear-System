@@ -64,6 +64,13 @@ export function hasStoredLang(): boolean {
   }
 }
 
+/** 不刷新页面就换语言（Discord Activity 里不能刷新）：调用方负责让界面重新渲染 */
+export function applyLang(lang: Lang): void {
+  storeLang(lang);
+  current = lang;
+  if (typeof document !== 'undefined') document.documentElement.lang = HTML_LANG[lang];
+}
+
 /** 切换语言（登录页 / 账号设置页的按钮） */
 export function switchLang(lang: Lang): void {
   if (storeLang(lang)) window.location.reload();

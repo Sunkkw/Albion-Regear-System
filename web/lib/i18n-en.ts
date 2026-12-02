@@ -3305,4 +3305,13 @@ export const EN: Record<string, string> = {
   "参加活动后，自己在「出勤」里提交出勤申请，管理批准后才计分。出勤率按已结束、你有位置的 CTA 算。": "After an activity, submit an attendance request under Attendance yourself; it scores once an admin approves it. Attendance rate counts finished CTAs where you had a slot.",
   "网站、DC、KOOK 的报名卡片是同一张表，在哪报都行。开打前 1 小时内不能自己取消报名。集合时在语音频道打开这个 Activity，就能看到谁到了。": "The site, DC and KOOK sign-up cards share one sheet — sign up anywhere. You can't cancel yourself within 1 hour of start. At muster time, open this Activity in the voice channel to see who's here.",
   "网站没有配置 Discord 应用": "The site has no Discord application configured",
+  "正在读取网站配置…": "Loading site settings…",
+  "正在加载 Discord SDK…": "Loading the Discord SDK…",
+  "正在连接 Discord 客户端…": "Connecting to the Discord client…",
+  "等待 Discord 授权…（第一次会弹授权框）": "Waiting for Discord authorization… (a prompt appears the first time)",
+  "正在登录网站…": "Signing in to the site…",
+  "正在完成 Discord 认证…": "Finishing Discord authentication…",
+  "连不上 Discord 客户端（握手超时）。请关掉这个 Activity 重新打开。": "Can't reach the Discord client (handshake timed out). Close this Activity and open it again.",
+  "等待 Discord 授权超时。请重试，并在弹出的授权框里点「授权」。": "Timed out waiting for Discord authorization. Try again and press \"Authorize\" in the prompt.",
+  "{0}超时，请重试。": "{0} timed out, please try again.",
 };

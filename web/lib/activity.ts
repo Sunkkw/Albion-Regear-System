@@ -54,12 +54,6 @@ export function activityToken(): string | null {
   return read(TOKEN_KEY);
 }
 
-/** 会话失效时回到 Activity 入口重新授权（带上 Discord 给的启动参数，不然 SDK 连不上） */
-export function activityEntryUrl(): string {
-  const query = read(QUERY_KEY);
-  return `/activity${query ? `?${query}` : ''}`;
-}
-
 export function clearActivitySession() {
   write(TOKEN_KEY, null);
 }
@@ -82,42 +76,104 @@ export function activityContext(): ActivityContext | null {
 
 export class ActivityAuthError extends Error {}
 
+/** 启动进行到哪一步（卡住时显示在页面上，方便看是哪一步出的问题） */
+export type BootStep = 'config' | 'sdk' | 'ready' | 'authorize' | 'login' | 'authenticate';
+
+/** 等太久就报错，不要一直转圈 */
+function withTimeout<T>(promise: Promise<T>, ms: number, step: BootStep): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new ActivityAuthError(`timeout:${step}`)), ms);
+    promise.then(
+      value => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      error => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
+/**
+ * SDK 实例一页只建一个：握手（ready）只在 iframe 第一次加载时做，重建实例 / 整页刷新都会连不上 Discord 客户端。
+ * 所以 Activity 里切语言、重新授权都不刷新页面。
+ */
+let connecting: Promise<{ instance: DiscordSDK; clientId: string }> | null = null;
+
+function connect(onStep: (step: BootStep) => void) {
+  if (!connecting) {
+    connecting = (async () => {
+      write(QUERY_KEY, window.location.search.replace(/^\?/, ''));
+      onStep('config');
+      const configResponse = await withTimeout(fetch('/api/auth/activity/config'), 15_000, 'config');
+      const { clientId } = (await configResponse.json().catch(() => ({}))) as { clientId?: string | null };
+      if (!clientId) throw new ActivityAuthError('网站没有配置 Discord 应用');
+      onStep('sdk');
+      const { DiscordSDK } = await withTimeout(import('@discord/embedded-app-sdk'), 20_000, 'sdk');
+      const instance = new DiscordSDK(clientId);
+      onStep('ready');
+      await withTimeout(instance.ready(), 20_000, 'ready');
+      sdk = instance;
+      return { instance, clientId };
+    })();
+    // 握手前就失败（拿配置 / 加载 SDK）可以重试；握手超时重建实例也连不上，只能关掉 Activity 重开
+    connecting.catch(error => {
+      if (!(error instanceof ActivityAuthError && error.message === 'timeout:ready')) connecting = null;
+    });
+  }
+  return connecting;
+}
+
 /**
  * 启动：连上 Discord 客户端 → 授权（第一次会弹 Discord 自己的授权框，之后静默）→ 后端换会话。
- * 同一页只跑一次。
+ * 同时只跑一个；失败后可以再调（会话过期重新授权也走这里）。
  */
-export function bootActivity(): Promise<{ sdk: DiscordSDK; context: ActivityContext; language: string | null }> {
+export function bootActivity(onStep: (step: BootStep) => void = () => undefined): Promise<{ sdk: DiscordSDK; context: ActivityContext; language: string | null }> {
   if (booting) return booting;
   booting = (async () => {
-    write(QUERY_KEY, window.location.search.replace(/^\?/, ''));
-    const configResponse = await fetch('/api/auth/activity/config');
-    const { clientId } = (await configResponse.json().catch(() => ({}))) as { clientId?: string | null };
-    if (!clientId) throw new ActivityAuthError('网站没有配置 Discord 应用');
-
-    const { DiscordSDK } = await import('@discord/embedded-app-sdk');
-    const instance = new DiscordSDK(clientId);
-    await instance.ready();
-    sdk = instance;
-
-    const { code } = await instance.commands.authorize({
-      client_id: clientId,
-      response_type: 'code',
-      prompt: 'none',
-      // identify：知道是谁；rpc.activities.write：在资料上显示「正在集结」
-      scope: ['identify', 'rpc.activities.write'],
-    });
-    const response = await fetch('/api/auth/activity', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lang': getLang() }, body: JSON.stringify({ code }) });
+    const { instance, clientId } = await connect(onStep);
+    onStep('authorize');
+    // 第一次要用户在 Discord 的授权框里点同意，给足时间
+    const { code } = await withTimeout(
+      instance.commands.authorize({
+        client_id: clientId,
+        response_type: 'code',
+        prompt: 'none',
+        // identify：知道是谁；rpc.activities.write：在资料上显示「正在集结」
+        scope: ['identify', 'rpc.activities.write'],
+      }),
+      180_000,
+      'authorize'
+    );
+    onStep('login');
+    const response = await withTimeout(
+      fetch('/api/auth/activity', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lang': getLang() }, body: JSON.stringify({ code }) }),
+      20_000,
+      'login'
+    );
     const data = (await response.json().catch(() => ({}))) as { token?: string; accessToken?: string; language?: string | null; error?: string };
     if (!response.ok || !data.token || !data.accessToken) throw new ActivityAuthError(data.error ?? `HTTP ${response.status}`);
     write(TOKEN_KEY, data.token);
-    await instance.commands.authenticate({ access_token: data.accessToken });
+    onStep('authenticate');
+    await withTimeout(instance.commands.authenticate({ access_token: data.accessToken }), 20_000, 'authenticate');
     return { sdk: instance, context: { guildId: instance.guildId, channelId: instance.channelId, instanceId: instance.instanceId }, language: data.language ?? null };
   })();
-  booting.catch(() => {
-    booting = null;
-  });
-  return booting;
+  const current = booting;
+  current.then(
+    () => {
+      booting = null;
+    },
+    () => {
+      booting = null;
+    }
+  );
+  return current;
 }
+
+/** 会话过期：通知 Activity 页面重新授权（不刷新页面） */
+export const REAUTH_EVENT = 'br-activity-reauth';
 
 /** 资料上显示「正在做什么」（失败不要紧） */
 export function setPresence(details: string, state?: string) {

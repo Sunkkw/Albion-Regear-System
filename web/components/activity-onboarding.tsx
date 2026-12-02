@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Check, ChevronLeft, ChevronRight, Coins, ShieldCheck, Skull, Swords, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { post, put } from '@/lib/api';
-import { getLang, switchLang, tr, type Lang } from '@/lib/i18n';
+import { getLang, tr, type Lang } from '@/lib/i18n';
 import { roleLabel } from '@/lib/roles';
 import { levelExamples, levelText, ruleSummary, tierLabel } from '@/lib/regearLevel';
 import type { MeResponse } from '@/lib/types';
@@ -59,7 +59,7 @@ const LANGS: Array<{ value: Lang; label: string; hint: string }> = [
   { value: 'ko', label: '한국어', hint: '한국어' },
 ];
 
-export function Onboarding({ me, onReload, onFinish }: { me: MeResponse; onReload: () => Promise<void>; onFinish: () => void }) {
+export function Onboarding({ me, onLang, onReload, onFinish }: { me: MeResponse; onLang: (lang: Lang) => void; onReload: () => Promise<void>; onFinish: () => void }) {
   const [step, setStepState] = useState(savedStep);
   const setStep = (next: number) => {
     saveStep(next);
@@ -84,7 +84,7 @@ export function Onboarding({ me, onReload, onFinish }: { me: MeResponse; onReloa
         ))}
       </ol>
 
-      {step === 0 && <LanguageStep onNext={() => setStep(1)} />}
+      {step === 0 && <LanguageStep onLang={onLang} onNext={() => setStep(1)} />}
       {step === 1 && <CharacterStep me={me} onReload={onReload} onBack={() => setStep(0)} onNext={() => setStep(2)} />}
       {step === 2 && <RulesStep me={me} onBack={() => setStep(1)} onNext={() => setStep(3)} />}
       {step === 3 && (
@@ -133,20 +133,17 @@ function Nav({ onBack, onNext, nextLabel, nextDisabled }: { onBack?: () => void;
   );
 }
 
-function LanguageStep({ onNext }: { onNext: () => void }) {
+function LanguageStep({ onLang, onNext }: { onLang: (lang: Lang) => void; onNext: () => void }) {
   const [busy, setBusy] = useState<Lang | null>(null);
   const current = getLang();
   const choose = async (lang: Lang) => {
     setBusy(lang);
     await put('/me/language', { language: lang }).catch(() => undefined);
-    if (lang === current) {
-      setBusy(null);
-      onNext();
-      return;
-    }
-    // 换语言要刷新页面：先记好下一步
+    // 不刷新页面（Activity 里刷新会断开 Discord）：先记好下一步，再整棵重新渲染
     saveStep(1);
-    switchLang(lang);
+    setBusy(null);
+    onNext();
+    if (lang !== current) onLang(lang);
   };
   return (
     <section className="card space-y-4 p-5">
