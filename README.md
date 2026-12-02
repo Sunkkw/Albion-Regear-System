@@ -185,6 +185,24 @@ cd web && npm install && npm run dev
   - 建议勾上 **Server Members Intent**（身份组变化实时刷新、DC 身份组同步；不勾会自动退回轮询模式）。
   - Bot 身份组需要：查看频道、发送消息、嵌入链接、附加文件、读取消息历史、管理频道、管理权限、管理 Webhook、管理身份组（身份组同步）、管理活动（CTA 原生活动）。
 
+### Discord Activity（在语音频道里打开网站）
+
+网站可以作为 Discord Activity 嵌在 Discord 客户端里打开（入口页 `/activity`）：**CTA 集结室**（报名表 × 语音频道里的人）、**抽奖开奖仪式**、**新人引导**。用的是上面同一个 Discord 应用：
+
+1. Developer Portal → 应用 → **Activities → Settings**：打开 Enable Activities，按需勾选支持的平台（桌面 / iOS / Android）。
+2. **Activities → URL Mappings**：Root Mapping `/` → `PUBLIC_URL` 的域名（不带 `https://`）。整个网站经 `<应用ID>.discordsays.com` 代理访问。
+3. 开启 Activities 后 Discord 会自动建一个 Entry Point 命令（「Launch」）；成员在语音频道点 🚀（应用启动器）选这个应用就能打开。
+4. 反代（Caddy / Nginx）**不要**加 `X-Frame-Options` 或限制 `frame-ancestors` 的 CSP，否则 iframe 打不开。
+
+说明：
+
+- Activity 里不用 Cookie：SDK 授权拿到 code → `POST /api/auth/activity` 换成会话 → 前端用 `Authorization: Bearer` 带上（只存在这个 iframe 的 sessionStorage 里）。权限判断和网站登录完全一样（要有成员身份组）。
+- 集结室看「谁在语音里」读的是机器人的语音状态缓存，机器人没连上时只显示报名名单；只在设置里配置过的 DC 服务器生效。**语音在场只给指挥参考，不算出勤。**
+- 「提醒没到的人」只有出勤统计权限（或管理员）能点，同一场 3 分钟一次，走站内消息 + DC 私信。
+- 抽奖「现在开奖」用的是后台同一个开奖接口（只有管理员），中奖结果照常发到 DC / KOOK 频道。
+- 带文件上传的页面（OCB、饭票、拍卖、反馈等）在 Activity 里用不了，到网站上操作。
+- 不在 Discord 里时直接打开 `/activity` 是预览模式（用网站登录态），网址加 `?guild_id=…&channel_id=…` 可以模拟语音频道。
+
 ### KOOK（开发者中心）
 
 - 机器人**连接模式选 WebSocket**。

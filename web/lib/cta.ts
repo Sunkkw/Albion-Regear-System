@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { inActivity } from './activity';
 import { api } from './api';
 import { getLang, tr } from './i18n';
 
@@ -242,6 +243,11 @@ export function useCtaBoard(path: string | null, streamPath: string | null, onAc
       poll = setInterval(() => void load(), 5000);
     };
     const connect = () => {
+      // Discord Activity 里 EventSource 带不了 Bearer：直接轮询（4 秒）
+      if (inActivity()) {
+        poll = setInterval(() => void load(), 4000);
+        return;
+      }
       source = new EventSource(`/api${streamPath}`);
       source.onmessage = event => {
         failures = 0;

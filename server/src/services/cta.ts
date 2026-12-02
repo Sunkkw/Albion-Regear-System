@@ -246,7 +246,7 @@ function parseTeams(json: string): TeamInput[] {
   }
 }
 
-function parseTeamNames(json: string): string[] {
+export function parseTeamNames(json: string): string[] {
   try {
     const parsed = JSON.parse(json);
     return Array.isArray(parsed) ? parsed.map(name => String(name ?? '')) : [];

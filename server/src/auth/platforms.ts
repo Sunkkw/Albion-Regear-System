@@ -42,16 +42,28 @@ export function discordAuthorizeUrl(state: string): string {
 }
 
 export async function discordExchange(code: string): Promise<PlatformUser> {
-  const { user } = await exchangeDiscordCode({
+  return (await discordExchangeWithToken(code, redirectUri('discord'))).user;
+}
+
+/** Discord Activity：code 来自 Embedded App SDK（没有回调地址）；access_token 要还给前端去 authenticate */
+export async function discordActivityExchange(code: string): Promise<{ user: PlatformUser; accessToken: string }> {
+  return discordExchangeWithToken(code);
+}
+
+async function discordExchangeWithToken(code: string, redirect?: string): Promise<{ user: PlatformUser; accessToken: string }> {
+  const { user, accessToken } = await exchangeDiscordCode({
     clientId: config.discord.clientId,
     clientSecret: config.discord.clientSecret,
-    redirectUri: redirectUri('discord'),
+    redirectUri: redirect,
     code,
   });
   return {
-    id: user.id,
-    name: user.global_name || user.username,
-    avatarUrl: user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=128` : null,
+    accessToken,
+    user: {
+      id: user.id,
+      name: user.global_name || user.username,
+      avatarUrl: user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=128` : null,
+    },
   };
 }
 

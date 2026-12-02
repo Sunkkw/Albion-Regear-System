@@ -270,3 +270,22 @@ export async function stopDiscord() {
   await client?.destroy().catch(() => undefined);
   client = null;
 }
+
+/**
+ * 现在某个语音频道里有谁（读 discord.js 的语音状态缓存，GuildVoiceStates 不是特权 Intent）。
+ * 机器人没连上 / 没开时返回 null（调用方显示「机器人没连上，看不到语音里的人」）。
+ */
+export function discordVoiceMembers(guildId: string, channelId: string): Array<{ userId: string; name: string | null }> | null {
+  if (!client?.isReady()) return null;
+  const guild = client.guilds.cache.get(guildId);
+  if (!guild) return null;
+  return [...guild.voiceStates.cache.values()]
+    .filter(state => state.channelId === channelId)
+    .map(state => ({ userId: state.id, name: state.member?.displayName ?? null }));
+}
+
+/** 语音频道的名字（缓存里有就给） */
+export function discordChannelName(channelId: string): string | null {
+  const channel = client?.channels.cache.get(channelId);
+  return channel && 'name' in channel ? String(channel.name ?? '') || null : null;
+}

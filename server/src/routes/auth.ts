@@ -3,9 +3,9 @@ import type { Member } from '@prisma/client';
 import prisma from '../db';
 import { config } from '../config';
 import { clearCookie, createSignedOAuthState, parseCookies, secureStringEqual, serializeCookie, verifySignedOAuthState } from '../lib/oauth';
-import { route, notFound, badRequest } from '../http';
-import { authorizeUrl, exchange, platformConfigured, type Platform } from '../auth/platforms';
-import { accessFields, checkAccess, createSession, destroySession, refreshAccess, syncRoleTags } from '../auth/session';
+import { route, notFound, badRequest, forbidden } from '../http';
+import { authorizeUrl, discordActivityExchange, exchange, platformConfigured, type Platform, type PlatformUser } from '../auth/platforms';
+import { accessFields, checkAccess, createBearerSession, createSession, destroySession, refreshAccess, syncRoleTags } from '../auth/session';
 import { mergeMembers } from '../services/members';
 import { audit } from '../services/audit';
 import { admitPasswordMember, finishRegister, finishReset, passwordLogin, startRegister, startReset } from '../services/accounts';
@@ -106,48 +106,87 @@ router.get(
     }
 
     // ---- 普通登录 ----
-    const probe = { discordId: platform === 'discord' ? user.id : existing?.discordId ?? null, kookId: platform === 'kook' ? user.id : existing?.kookId ?? null };
-    const access = await checkAccess(probe);
-    if (!access.isMember && !access.isAdmin) {
-      if (access.uncertain && existing?.isMember) {
-        // 平台查询出错：老成员沿用上次结果放行
-      } else {
-        return fail(access.reason ?? '你不是 Boar Army 成员');
-      }
-    }
-
-    let member: Member;
-    if (existing) {
-      member = await prisma.member.update({
-        where: { id: existing.id },
-        data: {
-          [nameField]: user.name,
-          avatarUrl: user.avatarUrl ?? existing.avatarUrl,
-          ...(access.uncertain ? {} : accessFields(access)),
-          lastLoginAt: new Date(),
-          lastRoleSync: new Date(),
-        },
-      });
-    } else {
-      member = await prisma.member.create({
-        data: {
-          displayName: user.name,
-          avatarUrl: user.avatarUrl,
-          [idField]: user.id,
-          [nameField]: user.name,
-          ...accessFields(access),
-          lastLoginAt: new Date(),
-          lastRoleSync: new Date(),
-        } as never,
-      });
-    }
-
-    await syncRoleTags(member.id, access);
+    const admitted = await admitPlatformUser(platform, user, existing);
+    if ('error' in admitted) return fail(admitted.error);
+    const member = admitted.member;
     const [mode, next] = (verified.returnTo ?? '').split('|');
     await createSession(res, member.id, platform, mode !== 'login:r0');
     res.redirect(landing(member, next));
   })
 );
+
+/**
+ * 平台账号登录：核对身份组（不是成员就不让进），有账号就更新名字和权限，没有就建一个。
+ * OAuth 回调和 Discord Activity 共用。
+ */
+async function admitPlatformUser(platform: Platform, user: PlatformUser, existing: Member | null): Promise<{ member: Member } | { error: string }> {
+  const idField = platform === 'discord' ? 'discordId' : 'kookId';
+  const nameField = platform === 'discord' ? 'discordName' : 'kookName';
+  const probe = { discordId: platform === 'discord' ? user.id : existing?.discordId ?? null, kookId: platform === 'kook' ? user.id : existing?.kookId ?? null };
+  const access = await checkAccess(probe);
+  if (!access.isMember && !access.isAdmin) {
+    // 平台查询出错：老成员沿用上次结果放行
+    if (!(access.uncertain && existing?.isMember)) return { error: access.reason ?? '你不是 Boar Army 成员' };
+  }
+
+  let member: Member;
+  if (existing) {
+    member = await prisma.member.update({
+      where: { id: existing.id },
+      data: {
+        [nameField]: user.name,
+        avatarUrl: user.avatarUrl ?? existing.avatarUrl,
+        ...(access.uncertain ? {} : accessFields(access)),
+        lastLoginAt: new Date(),
+        lastRoleSync: new Date(),
+      },
+    });
+  } else {
+    member = await prisma.member.create({
+      data: {
+        displayName: user.name,
+        avatarUrl: user.avatarUrl,
+        [idField]: user.id,
+        [nameField]: user.name,
+        ...accessFields(access),
+        lastLoginAt: new Date(),
+        lastRoleSync: new Date(),
+      } as never,
+    });
+  }
+  await syncRoleTags(member.id, access);
+  return { member };
+}
+
+/* ------------------------------ Discord Activity ------------------------------ */
+
+/**
+ * Activity 里的登录：前端用 Embedded App SDK authorize 拿到 code → 这里换成 Discord 用户 → 建 Bearer 会话。
+ * 返回 access_token 给前端调 SDK authenticate（Discord 那边要），token = 我们自己的会话 id。
+ */
+router.post(
+  '/activity',
+  route(async req => {
+    if (!platformConfigured('discord')) throw notFound();
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    if (!code || code.length > 200) throw badRequest('授权已过期或被取消，请重试');
+    let exchanged;
+    try {
+      exchanged = await discordActivityExchange(code);
+    } catch (error) {
+      console.error('[auth] Discord Activity 授权失败:', error);
+      throw badRequest('授权已过期或被取消，请重试');
+    }
+    const existing = await prisma.member.findUnique({ where: { discordId: exchanged.user.id } });
+    const admitted = await admitPlatformUser('discord', exchanged.user, existing);
+    if ('error' in admitted) throw forbidden(admitted.error);
+    const token = await createBearerSession(admitted.member.id);
+    return { token, accessToken: exchanged.accessToken, language: admitted.member.language };
+  })
+);
+
+/** Activity 用：Developer Portal 里的 Client ID（前端 SDK 初始化要用；不是秘密） */
+router.get('/activity/config', route(() => ({ clientId: platformConfigured('discord') ? config.discord.clientId : null })));
 
 /* ------------------------------ 账号密码（KOOK Bot 验证码） ------------------------------ */
 

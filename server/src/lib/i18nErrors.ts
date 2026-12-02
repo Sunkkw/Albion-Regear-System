@@ -12,6 +12,14 @@ import { ERRORS_KO } from './i18nErrors-ko';
 export type ErrorTable = Record<string, string>;
 
 const ERRORS: ErrorTable = {
+  // ---- Discord Activity ----
+  "授权已过期或被取消，请重试": "Authorization expired or was cancelled, please try again",
+  "这场已经结束或取消了": "This event has ended or was cancelled",
+  "刚提醒过，过几分钟再提醒": "Just reminded — try again in a few minutes",
+  "看不到语音频道里的人（机器人没连上，或者不是在公会服务器的语音频道里打开的）": "Can't see who's in the voice channel (the bot isn't connected, or this wasn't opened in a guild server voice channel)",
+  "缺少场次": "Missing event",
+  "抽奖不存在或已取消": "Giveaway not found or cancelled",
+  "需要连接 Discord 账号": "A linked Discord account is required",
   // ---- DC 机器人自动化 ----
   "需要管理权限（先用这个 DC 账号登录一次网站）": "Officer permission required (log in to the site with this Discord account first)",
   "来不及弹出表单，请再点一次": "Too slow to open the form, please press again",

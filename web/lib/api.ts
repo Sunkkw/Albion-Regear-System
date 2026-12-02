@@ -3,6 +3,7 @@
 import { tr } from '@/lib/i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getLang } from './i18n';
+import { activityEntryUrl, activityToken, clearActivitySession } from './activity';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -12,10 +13,12 @@ export class ApiError extends Error {
 
 export async function api<T = unknown>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const { json, ...rest } = init;
+  // Discord Activity 里用 Bearer（iframe 里 Cookie 靠不住）
+  const bearer = activityToken();
   const response = await fetch(`/api${path}`, {
     credentials: 'include',
     ...rest,
-    headers: { 'X-Lang': getLang(), ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(rest.headers ?? {}) },
+    headers: { 'X-Lang': getLang(), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(rest.headers ?? {}) },
     body: json !== undefined ? JSON.stringify(json) : rest.body,
   });
   // 响应体可能读到一半连接就断了（比如部署重启），或者不是 JSON（代理错误页）
@@ -33,7 +36,11 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   if (response.ok && broken) throw new ApiError(response.status, tr('请求失败（{0}）', response.status));
   if (!response.ok) {
     if (response.status === 401 && typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-      window.location.href = loginUrl();
+      if (bearer) {
+        // Activity 会话过期：回入口重新授权（入口页自己 401 就别再跳了）
+        clearActivitySession();
+        if (!window.location.pathname.startsWith('/activity')) window.location.href = activityEntryUrl();
+      } else window.location.href = loginUrl();
     }
     throw new ApiError(response.status, (data as { error?: string }).error ?? tr('请求失败（{0}）', response.status));
   }

@@ -38,6 +38,7 @@ import { getRuleSets } from '../services/regearRules';
 import { ruleSetForTags } from '../lib/regearLevel';
 import { canUploadLoot, deleteLootProof, deleteLootUpload, disputeLoot, LOOT_DISPUTE_IMAGES_MAX, LOOT_PROOF_IMAGES_MAX, saveLootProof, markLootDone, myLoot, myLootUploads, uploadLootLog } from '../services/loot';
 import { LOOT_MEMBER_SHOWN, LOOT_MESSAGE_IMAGES_MAX, markMemberLootRead, memberUnreadCount, postMemberLootMessage } from '../services/lootMessages';
+import { ceremony, ceremonyJoin, ceremonyList, musterRoom, remindMissing } from '../services/activity';
 import { listNotifications, markAllNotificationsRead, markNotificationRead, unreadNotificationCount } from '../services/notify';
 
 const router = Router();
@@ -746,6 +747,24 @@ router.get(
     return searchCatalog(String(req.query.q ?? ''), typeof req.query.slot === 'string' && req.query.slot ? req.query.slot : undefined, limit, Number.isInteger(tier) && tier >= 1 && tier <= 8 ? tier : undefined, kind);
   })
 );
+
+/* ------------------------------ Discord Activity ------------------------------ */
+
+const qs = (value: unknown, max = 40) => (typeof value === 'string' && value.length <= max && /^[A-Za-z0-9_-]+$/.test(value) ? value : undefined);
+const voiceQuery = (source: Record<string, unknown> | undefined) => ({ guildId: qs(source?.guildId, 25), channelId: qs(source?.channelId, 25) });
+
+router.get('/activity/muster', route(req => musterRoom(req.member!, { code: qs(req.query.code, 12), ...voiceQuery(req.query) })));
+router.post(
+  '/activity/muster/remind',
+  route(req => {
+    const code = qs(req.body?.code, 12);
+    if (!code) throw badRequest('缺少场次');
+    return remindMissing(req.member!, { code, ...voiceQuery(req.body) });
+  })
+);
+router.get('/activity/giveaways', route(() => ceremonyList()));
+router.get('/activity/giveaways/:id', route(req => ceremony(req.member!, req.params.id)));
+router.post('/activity/giveaways/:id/join', route(req => ceremonyJoin(req.member!, req.params.id)));
 
 /* ------------------------------ 查 loot ------------------------------ */
 

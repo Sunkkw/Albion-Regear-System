@@ -331,10 +331,33 @@ function setSessionCookie(res: Response, id: string, remember: boolean) {
 }
 
 export async function createSession(res: Response, memberId: string, platform: string, remember = true): Promise<void> {
+  const id = await createSessionRow(memberId, platform, remember);
+  setSessionCookie(res, id, remember);
+}
+
+async function createSessionRow(memberId: string, platform: string, remember: boolean): Promise<string> {
   const id = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + (remember ? REMEMBER_DAYS * 86400_000 : SHORT_MS));
   await prisma.session.create({ data: { id, memberId, platform, remember, expiresAt } });
-  setSessionCookie(res, id, remember);
+  return id;
+}
+
+/**
+ * Discord Activity（内嵌在 Discord 客户端里的 iframe）：第三方 iframe 里 Cookie 靠不住（iOS 直接拦），
+ * 会话 id 交给前端，之后用 `Authorization: Bearer <id>` 带上。不记住（1 天，用着会顺延），关掉 Activity 重新授权一次就行。
+ */
+export async function createBearerSession(memberId: string): Promise<string> {
+  return createSessionRow(memberId, ACTIVITY_PLATFORM, false);
+}
+
+export const ACTIVITY_PLATFORM = 'discord-activity';
+
+/** 会话 id：先看 Bearer（Activity），再看 Cookie */
+export function sessionIdOf(req: Request): { id: string | undefined; bearer: boolean } {
+  const header = req.headers.authorization;
+  const match = typeof header === 'string' ? /^Bearer\s+([A-Za-z0-9_-]{20,100})$/.exec(header.trim()) : null;
+  if (match) return { id: match[1], bearer: true };
+  return { id: parseCookies(req.headers.cookie)[SESSION_COOKIE], bearer: false };
 }
 
 /** 续期：记住我的会话剩不到 89 天就续回 90 天（等于每天最多续一次）；不记住的剩不到 23 小时就顺延 1 天 */
@@ -345,7 +368,7 @@ export function renewedExpiry(session: { remember: boolean; expiresAt: Date }, n
 }
 
 export async function destroySession(req: Request, res: Response): Promise<void> {
-  const id = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+  const { id } = sessionIdOf(req);
   if (id) await prisma.session.deleteMany({ where: { id } });
   res.append('Set-Cookie', clearCookie(SESSION_COOKIE, { path: '/', httpOnly: true, sameSite: 'Lax' }));
 }
@@ -353,7 +376,7 @@ export async function destroySession(req: Request, res: Response): Promise<void>
 /** 读 cookie → 挂上 req.member（没登录不报错，交给 requireMember 判断） */
 export async function loadSession(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const id = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    const { id, bearer } = sessionIdOf(req);
     if (!id) return next();
 
     const session = await prisma.session.findUnique({ where: { id }, include: { member: true } });
@@ -362,7 +385,7 @@ export async function loadSession(req: Request, res: Response, next: NextFunctio
     const renewed = renewedExpiry(session);
     if (renewed) {
       await prisma.session.update({ where: { id }, data: { expiresAt: renewed } });
-      if (session.remember) setSessionCookie(res, id, true);
+      if (session.remember && !bearer) setSessionCookie(res, id, true);
     }
 
     let member = session.member;

@@ -181,7 +181,8 @@ async function readJson(response: Response): Promise<unknown> {
 export async function exchangeDiscordCode(options: {
   clientId: string;
   clientSecret: string;
-  redirectUri: string;
+  /** Discord Activity（Embedded App SDK 的 authorize）拿到的 code 不带回调地址 */
+  redirectUri?: string;
   code: string;
 }): Promise<{ user: DiscordUser; accessToken: string }> {
   const tokenResponse = await fetch('https://discord.com/api/v10/oauth2/token', {
@@ -194,7 +195,7 @@ export async function exchangeDiscordCode(options: {
       client_secret: options.clientSecret,
       grant_type: 'authorization_code',
       code: options.code,
-      redirect_uri: options.redirectUri,
+      ...(options.redirectUri ? { redirect_uri: options.redirectUri } : {}),
     }),
     signal: AbortSignal.timeout(10_000),
   });
