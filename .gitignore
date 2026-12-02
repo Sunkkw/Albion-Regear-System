@@ -14,7 +14,6 @@ backups/
 server/prisma/dev.db
 # 不上传：内部文档、截图、本地配置、一次性脚本
 PLAN*.md
-README.md
 docs/
 scripts/
 .claude/
