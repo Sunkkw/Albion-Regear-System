@@ -3,7 +3,7 @@
 import clsx from 'clsx';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { CalendarDays, CalendarRange, LayoutTemplate, Link2, List, Plus, RefreshCw } from 'lucide-react';
+import { CalendarDays, CalendarRange, Headphones, LayoutTemplate, Link2, List, Plus, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { post, qs, useApi } from '@/lib/api';
 import { utc } from '@/lib/format';
@@ -250,6 +250,9 @@ export default function AdminCtaPage() {
                 <CalendarDays className="h-3.5 w-3.5" /> {tr('周历')}
               </button>
             </div>
+            <Link href="/admin/cta/muster" className="btn-ghost" title={tr('报名表 × DC / KOOK 语音频道里的人')}>
+              <Headphones className="h-4 w-4" /> {tr('集结')}
+            </Link>
             <Link href="/admin/cta/templates" className="btn-ghost">
               <LayoutTemplate className="h-4 w-4" /> {tr('阵容模板')}
             </Link>

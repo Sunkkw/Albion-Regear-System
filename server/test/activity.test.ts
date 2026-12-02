@@ -93,7 +93,8 @@ test('集结室：报名名单、职责数、看不到语音时不分在不在',
     ],
   });
 
-  const room = await musterRoom(a, { guildId: 'g1', channelId: 'v1' });
+  const offline = async () => ({ discord: false, kook: false, users: [] });
+  const room = await musterRoom(a, { channelId: 'v1' }, offline);
   assert.equal(room.event?.code, 'MUSTER01');
   assert.equal(room.event?.caller, 'Caller1');
   assert.equal(room.canLead, false);
@@ -114,10 +115,63 @@ test('集结室：报名名单、职责数、看不到语音时不分在不在',
   assert.equal(bob.tentative, true);
   assert.equal(bob.slot, null);
 
-  assert.equal((await musterRoom(lead, {})).canLead, true);
+  assert.equal((await musterRoom(lead, {}, offline)).canLead, true);
   // 普通成员不能提醒；指挥在看不到语音时也不能提醒
-  await assert.rejects(remindMissing(a, { code: 'MUSTER01' }), /权限/);
-  await assert.rejects(remindMissing(lead, { code: 'MUSTER01', guildId: 'g1', channelId: 'v1' }), /看不到语音频道/);
+  await assert.rejects(remindMissing(a, 'MUSTER01', new Date(), offline), /权限/);
+  await assert.rejects(remindMissing(lead, 'MUSTER01', new Date(), offline), /看不到语音频道/);
+});
+
+test('集结室：DC 和 KOOK 语音一起算，任意语音频道都算到了', async () => {
+  const { default: prisma } = await import('../src/db');
+  const { musterRoom, remindMissing } = await import('../src/services/activity');
+  const lead = await prisma.member.findUniqueOrThrow({ where: { id: 'lead' } });
+  // dora 只绑了 KOOK；erin 两边都绑了但都不在；frank 没报名但在 KOOK 语音
+  const dora = await member('dora', { discordId: null, kookId: 'k-dora' });
+  const erin = await member('erin', { kookId: 'k-erin' });
+  await member('frank', { discordId: null, kookId: 'k-frank' });
+  const event = await prisma.ctaEvent.findUniqueOrThrow({ where: { code: 'MUSTER01' } });
+  await prisma.ctaSignup.createMany({
+    data: [
+      { eventId: event.id, memberId: dora.id, characterId: 'c-d', characterName: 'DoraIGN', tentative: true },
+      { eventId: event.id, memberId: erin.id, characterId: 'c-e', characterName: 'ErinIGN', tentative: true },
+    ],
+  });
+  const both = async () => ({
+    discord: true,
+    kook: true,
+    users: [
+      { platform: 'discord' as const, userId: 'd-alice', name: 'alice', channelName: '闲聊' },
+      { platform: 'kook' as const, userId: 'k-dora', name: 'dora', channelName: 'CTA 集合' },
+      { platform: 'kook' as const, userId: 'k-frank', name: 'frank', channelName: 'CTA 集合' },
+      { platform: 'discord' as const, userId: 'stranger', name: 'Guest', channelName: '闲聊' },
+    ],
+  });
+  const room = await musterRoom(lead, { code: 'MUSTER01' }, both);
+  const by = (id: string) => room.people.find(p => p.memberId === id);
+  assert.equal(room.voice.discord && room.voice.kook, true);
+  assert.equal(by('alice')?.inVoice, true);
+  assert.deepEqual(by('alice')?.where, { platform: 'discord', channelName: '闲聊' });
+  assert.equal(by('dora')?.inVoice, true);
+  assert.equal(by('dora')?.where?.platform, 'kook');
+  assert.equal(by('bob')?.inVoice, false);
+  assert.equal(by('erin')?.inVoice, false);
+  const frank = by('frank')!;
+  assert.equal(frank.signedUp, false);
+  assert.equal(frank.where?.platform, 'kook');
+  const guest = room.people.find(p => p.key === 'discord:stranger')!;
+  assert.equal(guest.memberId, null);
+  assert.equal(guest.signedUp, false);
+
+  // KOOK 查不到：只绑 KOOK 的人变成「不知道」，两边都绑的按 DC 算
+  const dcOnly = async () => ({ ...(await both()), kook: false, users: (await both()).users.filter(u => u.platform === 'discord') });
+  const room2 = await musterRoom(lead, { code: 'MUSTER01' }, dcOnly);
+  assert.equal(room2.people.find(p => p.memberId === 'dora')?.inVoice, null);
+  assert.equal(room2.people.find(p => p.memberId === 'erin')?.inVoice, false);
+
+  // 提醒：bob、erin 不在（alice、dora 在）
+  const result = await remindMissing(lead, 'MUSTER01', new Date(), both);
+  assert.equal(result.reminded, 2);
+  await assert.rejects(remindMissing(lead, 'MUSTER01', new Date(), both), /刚提醒过/);
 });
 
 test('集结室：没有报名中的场次', async () => {
@@ -125,7 +179,7 @@ test('集结室：没有报名中的场次', async () => {
   const { musterRoom } = await import('../src/services/activity');
   await prisma.ctaEvent.updateMany({ data: { status: 'ended' } });
   const viewer = await prisma.member.findUniqueOrThrow({ where: { id: 'alice' } });
-  const room = await musterRoom(viewer, {});
+  const room = await musterRoom(viewer, {}, async () => ({ discord: false, kook: false, users: [] }));
   assert.equal(room.event, null);
   assert.deepEqual(room.people, []);
 });

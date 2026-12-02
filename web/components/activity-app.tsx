@@ -173,7 +173,7 @@ export function ActivityApp() {
         </div>
       )}
       <main key={langKey} className="mx-auto max-w-[1200px] px-3 py-4 sm:px-5">
-        {view === 'muster' && <MusterRoom me={me} context={context} />}
+        {view === 'muster' && <MusterRoom context={context} />}
         {view === 'ceremony' && <GiveawayCeremony me={me} />}
         {view === 'onboarding' && <Onboarding me={me} onLang={changeLang} onReload={async () => setMe(await api<MeResponse>('/me'))} onFinish={() => setView('muster')} />}
       </main>

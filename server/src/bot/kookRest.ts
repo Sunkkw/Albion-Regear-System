@@ -66,13 +66,28 @@ export interface KookChannel {
 }
 
 export async function kookChannels(guildId: string): Promise<KookChannel[]> {
+  return (await kookAllChannels(guildId)).filter(c => c.type === 1 && !c.is_category);
+}
+
+/** 服务器的语音频道 */
+export async function kookVoiceChannels(guildId: string): Promise<KookChannel[]> {
+  return (await kookAllChannels(guildId)).filter(c => c.type === 2 && !c.is_category);
+}
+
+/** 语音频道里现在有谁：GET /channel/user-list（不分页） */
+export async function kookVoiceUsers(channelId: string): Promise<Array<{ id: string; username: string; nickname?: string; bot?: boolean }>> {
+  const data = await kookApi<Array<{ id: string; username: string; nickname?: string; bot?: boolean }> | null>('GET', `/channel/user-list?channel_id=${encodeURIComponent(channelId)}`);
+  return Array.isArray(data) ? data : [];
+}
+
+async function kookAllChannels(guildId: string): Promise<KookChannel[]> {
   const out: KookChannel[] = [];
   for (let page = 1; page <= 10; page += 1) {
     const data = await kookApi<{ items: KookChannel[]; meta?: { page_total?: number } }>('GET', `/channel/list?guild_id=${encodeURIComponent(guildId)}&page=${page}&page_size=100`);
     out.push(...(data.items ?? []));
     if (!data.meta?.page_total || page >= data.meta.page_total) break;
   }
-  return out.filter(c => c.type === 1 && !c.is_category);
+  return out;
 }
 
 /** 上传图片，返回 KOOK 的图片地址（发 type 2 消息用） */

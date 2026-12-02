@@ -9,7 +9,6 @@ import { setPresence, watchParticipants, type ActivityContext } from '@/lib/acti
 import { getLang, tr } from '@/lib/i18n';
 import { roleLabel } from '@/lib/roles';
 import { statusLabel, teamLabel } from '@/lib/cta';
-import type { MeResponse } from '@/lib/types';
 import { Empty, ErrorBox, Loading, RoleBadge, Spinner, useToast } from '@/components/ui';
 
 interface MusterPerson {
@@ -22,6 +21,8 @@ interface MusterPerson {
   tentative: boolean;
   /** null = 不知道（没绑 DC / 看不到语音） */
   inVoice: boolean | null;
+  /** 在哪：DC / KOOK + 频道名 */
+  where: { platform: 'discord' | 'kook'; channelName: string | null } | null;
   slot: { team: number; position: number; role: string; weaponName: string | null; bsGroup: string | null } | null;
   mine: boolean;
 }
@@ -29,7 +30,7 @@ interface MusterPerson {
 interface MusterData {
   events: Array<{ code: string; title: string; startTime: string; status: 'open' | 'locked' }>;
   canLead: boolean;
-  voice: { available: boolean; reason: 'no-channel' | 'bot-offline' | null; channelName: string | null; count: number };
+  voice: { available: boolean; reason: 'bot-offline' | null; discord: boolean; kook: boolean; channelName: string | null; count: number };
   event: null | {
     code: string;
     title: string;
@@ -67,9 +68,14 @@ function useCountdown(target: string | null) {
   return { started: diff <= 0, text };
 }
 
-export function MusterRoom({ me, context }: { me: MeResponse; context: ActivityContext }) {
+/**
+ * 集结室：Discord Activity 里（所有成员）和网站管理页（指挥 / 管理）共用。
+ * apiBase：/activity/muster 或 /admin/cta/muster；判断到没到看 DC + KOOK 全服任意语音频道。
+ */
+export function MusterRoom({ apiBase = '/activity/muster', context, initialCode }: { apiBase?: string; context?: ActivityContext; initialCode?: string | null }) {
   const toast = useToast();
-  const [code, setCode] = useState<string | null>(null);
+  const [code, setCode] = useState<string | null>(initialCode ?? null);
+  const inDiscord = apiBase === '/activity/muster';
   const [data, setData] = useState<MusterData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [watching, setWatching] = useState<Set<string>>(new Set());
@@ -80,17 +86,16 @@ export function MusterRoom({ me, context }: { me: MeResponse; context: ActivityC
     const id = ++seq.current;
     const params = new URLSearchParams();
     if (code) params.set('code', code);
-    if (context.guildId) params.set('guildId', context.guildId);
-    if (context.channelId) params.set('channelId', context.channelId);
+    if (context?.channelId) params.set('channelId', context.channelId);
     try {
-      const next = await api<MusterData>(`/activity/muster?${params}`);
+      const next = await api<MusterData>(`${apiBase}?${params}`);
       if (id !== seq.current) return;
       setData(next);
       setError(null);
     } catch (e) {
       if (id === seq.current) setError((e as Error).message);
     }
-  }, [code, context.guildId, context.channelId]);
+  }, [code, apiBase, context?.channelId]);
 
   useEffect(() => {
     void load();
@@ -117,15 +122,15 @@ export function MusterRoom({ me, context }: { me: MeResponse; context: ActivityC
 
   // Discord 资料上显示「集结中」
   useEffect(() => {
-    if (!data?.event) return;
+    if (!data?.event || !inDiscord) return;
     setPresence(tr('集结中 · {0}', data.event.title), data.voice.available ? tr('已到 {0} / 报名 {1}', groups.here.length, signedUp) : undefined);
-  }, [data?.event, data?.voice.available, groups.here.length, signedUp]);
+  }, [data?.event, data?.voice.available, groups.here.length, signedUp, inDiscord]);
 
   const remind = async () => {
     if (!data?.event) return;
     setReminding(true);
     try {
-      const result = await post<{ reminded: number }>('/activity/muster/remind', { code: data.event.code, guildId: context.guildId, channelId: context.channelId });
+      const result = await post<{ reminded: number }>(`${apiBase}/remind`, { code: data.event.code });
       toast.ok(tr('已私信提醒 {0} 人', result.reminded));
       void load();
     } catch (e) {
@@ -193,7 +198,7 @@ export function MusterRoom({ me, context }: { me: MeResponse; context: ActivityC
             </span>
           )}
           {data.canLead && data.voice.available && (
-            <button type="button" className="btn-ghost btn-sm ml-auto" disabled={reminding || groups.missing.length === 0} onClick={() => void remind()} title={tr('私信报了名但不在这个语音频道的人')}>
+            <button type="button" className="btn-ghost btn-sm ml-auto" disabled={reminding || groups.missing.length === 0} onClick={() => void remind()} title={tr('私信报了名但不在任何语音频道（DC / KOOK）的人')}>
               {reminding ? <Spinner /> : <BellRing className="h-4 w-4" />}
               {tr('提醒没到的人（{0}）', groups.missing.filter(p => p.discordId).length)}
             </button>
@@ -205,14 +210,18 @@ export function MusterRoom({ me, context }: { me: MeResponse; context: ActivityC
       {/* 数字 */}
       <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Counter icon={<Users className="h-4 w-4" />} label={tr('已报名')} value={signedUp} />
-        <Counter icon={<Headphones className="h-4 w-4" />} label={data.voice.channelName ? tr('在 {0}', data.voice.channelName) : tr('在语音')} value={data.voice.available ? data.voice.count : '–'} />
+        <Counter icon={<Headphones className="h-4 w-4" />} label={tr('在语音（DC + KOOK）')} value={data.voice.available ? data.voice.count : '–'} />
         <Counter icon={<UserX className="h-4 w-4" />} label={tr('报了名没进语音')} value={data.voice.available ? groups.missing.length : '–'} tone="rose" />
         <Counter icon={<Megaphone className="h-4 w-4" />} label={tr('在语音没报名')} value={data.voice.available ? groups.extra.length : '–'} tone="amber" />
       </section>
 
-      {!data.voice.available && (
+      {(!data.voice.discord || !data.voice.kook) && (
         <p className="rounded-lg border border-white/[0.08] bg-ink-800 px-3 py-2 text-sm text-slate-400">
-          {data.voice.reason === 'bot-offline' ? tr('机器人没连上，暂时看不到语音频道里的人。') : tr('在公会服务器的语音频道里打开，才能对照谁到了。')}
+          {!data.voice.available
+            ? tr('DC 和 KOOK 机器人都没连上，暂时看不到语音频道里的人。')
+            : !data.voice.kook
+              ? tr('KOOK 机器人没连上，现在只统计了 DC 语音。')
+              : tr('DC 机器人没连上，现在只统计了 KOOK 语音。')}
         </p>
       )}
 
@@ -245,7 +254,7 @@ export function MusterRoom({ me, context }: { me: MeResponse; context: ActivityC
         {data.voice.available && <PeopleList title={tr('已到位')} tone="emerald" people={groups.here} watching={watching} team={team} empty={tr('还没人到')} />}
         {groups.unknown.length > 0 && (
           <div className={clsx(!data.voice.available && 'lg:col-span-2')}>
-            <PeopleList title={data.voice.available ? tr('没绑 Discord（看不到在不在）') : tr('报名名单')} tone="slate" people={groups.unknown} watching={watching} team={team} empty="" />
+            <PeopleList title={data.voice.available ? tr('看不到在不在（没绑能查到的平台账号）') : tr('报名名单')} tone="slate" people={groups.unknown} watching={watching} team={team} empty="" />
           </div>
         )}
       </div>
@@ -309,6 +318,12 @@ function PeopleList({ title, tone, people, watching, team, empty }: { title: str
                         : tr('没登录过网站')}
                 </span>
               </span>
+              {p.where && (
+                <span className="hidden shrink-0 items-center gap-1 text-xs text-slate-400 sm:inline-flex" title={p.where.channelName ?? ''}>
+                  <span className={clsx('chip px-1.5', p.where.platform === 'kook' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-indigo-500/15 text-indigo-300')}>{p.where.platform === 'kook' ? 'KOOK' : 'DC'}</span>
+                  <span className="max-w-[120px] truncate">{p.where.channelName}</span>
+                </span>
+              )}
               {p.slot && <RoleBadge role={p.slot.role} />}
             </li>
           ))}

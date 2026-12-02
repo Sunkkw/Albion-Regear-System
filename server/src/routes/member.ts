@@ -751,15 +751,13 @@ router.get(
 /* ------------------------------ Discord Activity ------------------------------ */
 
 const qs = (value: unknown, max = 40) => (typeof value === 'string' && value.length <= max && /^[A-Za-z0-9_-]+$/.test(value) ? value : undefined);
-const voiceQuery = (source: Record<string, unknown> | undefined) => ({ guildId: qs(source?.guildId, 25), channelId: qs(source?.channelId, 25) });
-
-router.get('/activity/muster', route(req => musterRoom(req.member!, { code: qs(req.query.code, 12), ...voiceQuery(req.query) })));
+router.get('/activity/muster', route(req => musterRoom(req.member!, { code: qs(req.query.code, 12), channelId: qs(req.query.channelId, 25) })));
 router.post(
   '/activity/muster/remind',
   route(req => {
     const code = qs(req.body?.code, 12);
     if (!code) throw badRequest('缺少场次');
-    return remindMissing(req.member!, { code, ...voiceQuery(req.body) });
+    return remindMissing(req.member!, code);
   })
 );
 router.get('/activity/giveaways', route(() => ceremonyList()));

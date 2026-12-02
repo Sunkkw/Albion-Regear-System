@@ -120,6 +120,7 @@ import { applyRoleChanges, dismissRoleChanges, listRoleChanges, scanRoleChanges 
 import { postAuctionCard } from '../services/auctionCard';
 import { postLootUploadPanel } from '../services/lootBot';
 import { ctaVoiceReport } from '../services/voice';
+import { musterRoom, remindMissing } from '../services/activity';
 
 const router = Router();
 router.use(requireAdminPath);
@@ -1043,6 +1044,18 @@ router.post('/cta/events/:id/battles', route(req => bindBattle(actorOf(req), req
 router.delete('/cta/events/:id/battles/:battleId', route(req => unbindBattle(actorOf(req), req.params.id, int(req.params.battleId, '战斗 ID', { min: 1 }))));
 router.get('/cta/events/:id/check', route(req => eventCheck(req.params.id)));
 router.get('/cta/events/:id/voice', route(req => ctaVoiceReport(req.params.id)));
+
+/** 网站上的集结页（只给指挥 / 管理）：报名表 × DC + KOOK 全服语音频道里的人 */
+const musterCode = (value: unknown) => (typeof value === 'string' && /^[A-Za-z0-9]{1,12}$/.test(value) ? value : undefined);
+router.get('/cta/muster', route(req => musterRoom(req.member!, { code: musterCode(req.query.code) })));
+router.post(
+  '/cta/muster/remind',
+  route(req => {
+    const code = musterCode(req.body?.code);
+    if (!code) throw badRequest('缺少场次');
+    return remindMissing(req.member!, code);
+  })
+);
 router.get(
   '/cta/events/:id/report',
   route(req => ctaPostBattleReport(req.params.id, { minIp: req.query.minIp ? Number(req.query.minIp) : undefined }))

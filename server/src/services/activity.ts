@@ -2,7 +2,9 @@ import type { Member } from '@prisma/client';
 import prisma from '../db';
 import { badRequest, forbidden, notFound } from '../http';
 import { hasPermission } from '../auth/session';
-import { discordChannelName, discordVoiceMembers } from '../bot/discordGateway';
+import { discordChannelName, discordGuildVoice } from '../bot/discordGateway';
+import { botStatus } from '../bot/events';
+import { config } from '../config';
 import { gameName } from './members';
 import { parseTeamNames, weaponNames } from './cta';
 import { getSettings, platformServers } from './settings';
@@ -33,34 +35,120 @@ export function pickMusterEvent<T extends { startTime: Date }>(events: T[], now 
 
 interface MusterQuery {
   code?: string;
-  guildId?: string;
+  /** Activity 打开时所在的语音频道（只用来显示「你在哪」，判断到没到看全服） */
   channelId?: string;
 }
 
-/** 这个服务器是不是配置过的 DC 服务器（主服务器或友会）：别的服务器的语音频道不查 */
-async function knownGuild(guildId: string | undefined): Promise<boolean> {
-  if (!guildId) return false;
-  const settings = await getSettings();
-  return platformServers(settings, 'discord').some(s => s.guildId === guildId);
+/* ---------- 语音在场：DC + KOOK，公会服务器里任意语音频道都算到了 ---------- */
+
+export interface VoiceUser {
+  platform: 'discord' | 'kook';
+  userId: string;
+  name: string | null;
+  channelName: string | null;
 }
 
-async function voiceIn(query: MusterQuery) {
-  if (!query.channelId || !(await knownGuild(query.guildId))) return { available: false as const, reason: 'no-channel' as const, users: [] };
-  const users = discordVoiceMembers(query.guildId!, query.channelId);
-  if (!users) return { available: false as const, reason: 'bot-offline' as const, users: [] };
-  return { available: true as const, reason: null, users };
+export interface VoicePresence {
+  /** 这个平台查到了（机器人连着、配了服务器、接口没出错） */
+  discord: boolean;
+  kook: boolean;
+  users: VoiceUser[];
 }
+
+/** KOOK 要一个个语音频道去查：结果缓存一会儿，几个人同时开着面板也不会刷爆接口 */
+const VOICE_CACHE_MS = 15_000;
+const KOOK_CHANNEL_CACHE_MS = 10 * 60_000;
+let voiceCache: { at: number; promise: Promise<VoicePresence> } | null = null;
+const kookChannelCache = new Map<string, { at: number; channels: Array<{ id: string; name: string }> }>();
+
+async function kookGuildVoice(guildId: string): Promise<VoiceUser[]> {
+  const { kookVoiceChannels, kookVoiceUsers } = await import('../bot/kookRest');
+  let cached = kookChannelCache.get(guildId);
+  if (!cached || Date.now() - cached.at > KOOK_CHANNEL_CACHE_MS) {
+    cached = { at: Date.now(), channels: (await kookVoiceChannels(guildId)).map(c => ({ id: c.id, name: c.name })) };
+    kookChannelCache.set(guildId, cached);
+  }
+  const out: VoiceUser[] = [];
+  for (const channel of cached.channels) {
+    for (const user of await kookVoiceUsers(channel.id)) {
+      if (user.bot) continue;
+      out.push({ platform: 'kook', userId: String(user.id), name: user.nickname || user.username || null, channelName: channel.name });
+    }
+  }
+  return out;
+}
+
+async function loadVoicePresence(): Promise<VoicePresence> {
+  const settings = await getSettings();
+  const users: VoiceUser[] = [];
+  let discord = false;
+  for (const server of platformServers(settings, 'discord')) {
+    const list = discordGuildVoice(server.guildId);
+    if (!list) continue;
+    discord = true;
+    users.push(...list.map(u => ({ platform: 'discord' as const, userId: u.userId, name: u.name, channelName: u.channelName })));
+  }
+  let kook = false;
+  if (config.kook.botToken && botStatus.kook.connected) {
+    for (const server of platformServers(settings, 'kook')) {
+      try {
+        users.push(...(await kookGuildVoice(server.guildId)));
+        kook = true;
+      } catch (error) {
+        console.warn('[activity] 查 KOOK 语音频道失败:', (error as Error).message);
+      }
+    }
+  }
+  // 同一个人在两个服务器 / 平台都在：都留着，按人匹配时自然合并
+  return { discord, kook, users };
+}
+
+export function voicePresence(now = Date.now()): Promise<VoicePresence> {
+  if (!voiceCache || now - voiceCache.at > VOICE_CACHE_MS) {
+    const promise = loadVoicePresence();
+    voiceCache = { at: now, promise };
+    promise.catch(() => {
+      if (voiceCache?.promise === promise) voiceCache = null;
+    });
+  }
+  return voiceCache.promise;
+}
+
+/** 测试用：清缓存 */
+export function resetVoiceCache() {
+  voiceCache = null;
+  kookChannelCache.clear();
+}
+
+/** 这个人在不在语音：有一个平台在就算在；绑了的平台都查不到才是「不知道」 */
+export function presenceOf(member: { discordId: string | null; kookId: string | null } | undefined, voice: VoicePresence, index: Map<string, VoiceUser>): { inVoice: boolean | null; where: VoiceUser | null } {
+  if (!member) return { inVoice: null, where: null };
+  const hit = (member.discordId && index.get(`discord:${member.discordId}`)) || (member.kookId && index.get(`kook:${member.kookId}`)) || null;
+  if (hit) return { inVoice: true, where: hit };
+  const checkable = (member.discordId && voice.discord) || (member.kookId && voice.kook);
+  return { inVoice: checkable ? false : null, where: null };
+}
+
+const voiceIndex = (voice: VoicePresence) => new Map(voice.users.map(u => [`${u.platform}:${u.userId}`, u]));
 
 export const canLeadMuster = (member: Member) => hasPermission(member, 'attendance');
 
-export async function musterRoom(viewer: Member, query: MusterQuery) {
+export async function musterRoom(viewer: Member, query: MusterQuery, voiceSource: () => Promise<VoicePresence> = voicePresence) {
   const events = await prisma.ctaEvent.findMany({ where: { status: { in: ['open', 'locked'] } }, orderBy: { startTime: 'asc' }, select: { id: true, code: true, title: true, startTime: true, status: true } });
   const chosen = query.code ? events.find(e => e.code === query.code) ?? null : pickMusterEvent(events);
-  const voice = await voiceIn(query);
+  const voice = await voiceSource();
+  const available = voice.discord || voice.kook;
   const base = {
     events: events.map(e => ({ code: e.code, title: e.title, startTime: e.startTime, status: e.status })),
     canLead: canLeadMuster(viewer),
-    voice: { available: voice.available, reason: voice.reason, channelName: query.channelId ? discordChannelName(query.channelId) : null, count: voice.users.length },
+    voice: {
+      available,
+      reason: available ? null : ('bot-offline' as const),
+      discord: voice.discord,
+      kook: voice.kook,
+      channelName: query.channelId ? discordChannelName(query.channelId) : null,
+      count: voice.users.length,
+    },
   };
   if (!chosen) return { ...base, event: null, roles: [], people: [], remindedAt: null };
 
@@ -72,14 +160,19 @@ export async function musterRoom(viewer: Member, query: MusterQuery) {
     },
   });
   const memberIds = event.signups.map(s => s.memberId);
-  const voiceIds = voice.users.map(u => u.userId);
+  const discordIds = voice.users.filter(u => u.platform === 'discord').map(u => u.userId);
+  const kookIds = voice.users.filter(u => u.platform === 'kook').map(u => u.userId);
   const members = await prisma.member.findMany({
-    where: { OR: [{ id: { in: memberIds } }, ...(voiceIds.length ? [{ discordId: { in: voiceIds } }] : [])] },
-    select: { id: true, displayName: true, discordId: true, avatarUrl: true, characters: { select: { name: true, inGuild: true } } },
+    where: { OR: [{ id: { in: memberIds } }, ...(discordIds.length ? [{ discordId: { in: discordIds } }] : []), ...(kookIds.length ? [{ kookId: { in: kookIds } }] : [])] },
+    select: { id: true, displayName: true, discordId: true, kookId: true, avatarUrl: true, characters: { select: { name: true, inGuild: true } } },
   });
   const byId = new Map(members.map(m => [m.id, m]));
-  const byDiscord = new Map(members.filter(m => m.discordId).map(m => [m.discordId!, m]));
-  const inVoice = new Set(voiceIds);
+  const byPlatform = new Map<string, (typeof members)[number]>();
+  for (const m of members) {
+    if (m.discordId) byPlatform.set(`discord:${m.discordId}`, m);
+    if (m.kookId) byPlatform.set(`kook:${m.kookId}`, m);
+  }
+  const index = voiceIndex(voice);
   const slotById = new Map(event.slots.map(s => [s.id, s]));
   const names = await weaponNames(event.slots.flatMap(s => [s.weaponId]).concat(event.signups.map(s => s.weaponId)));
 
@@ -92,15 +185,21 @@ export async function musterRoom(viewer: Member, query: MusterQuery) {
     signedUp: boolean;
     tentative: boolean;
     inVoice: boolean | null;
+    /** 在哪：DC / KOOK + 频道名 */
+    where: { platform: 'discord' | 'kook'; channelName: string | null } | null;
     slot: { team: number; position: number; role: string; weaponName: string | null; bsGroup: string | null } | null;
     mine: boolean;
   }> = [];
-  const seen = new Set<string>();
+  const seenMembers = new Set<string>();
+  const seenVoice = new Set<string>();
   for (const signup of event.signups) {
     const member = byId.get(signup.memberId);
     const slot = signup.slotId ? slotById.get(signup.slotId) ?? null : null;
     const weaponId = signup.weaponId ?? slot?.weaponId ?? null;
-    if (member?.discordId) seen.add(member.discordId);
+    seenMembers.add(signup.memberId);
+    if (member?.discordId) seenVoice.add(`discord:${member.discordId}`);
+    if (member?.kookId) seenVoice.add(`kook:${member.kookId}`);
+    const presence = presenceOf(member, voice, index);
     people.push({
       key: `m:${signup.memberId}`,
       memberId: signup.memberId,
@@ -109,24 +208,29 @@ export async function musterRoom(viewer: Member, query: MusterQuery) {
       avatarUrl: member?.avatarUrl ?? null,
       signedUp: true,
       tentative: !slot,
-      // 没绑 DC 的人（只用 KOOK）不知道在不在语音
-      inVoice: voice.available ? (member?.discordId ? inVoice.has(member.discordId) : null) : null,
+      inVoice: available ? presence.inVoice : null,
+      where: presence.where ? { platform: presence.where.platform, channelName: presence.where.channelName } : null,
       slot: slot ? { team: slot.team, position: slot.position, role: slot.role, weaponName: weaponId ? names.get(weaponId) ?? null : null, bsGroup: slot.bsGroup } : null,
       mine: signup.memberId === viewer.id,
     });
   }
   for (const user of voice.users) {
-    if (seen.has(user.userId)) continue;
-    const member = byDiscord.get(user.userId);
+    const key = `${user.platform}:${user.userId}`;
+    if (seenVoice.has(key)) continue;
+    const member = byPlatform.get(key);
+    if (member && seenMembers.has(member.id)) continue;
+    seenVoice.add(key);
+    if (member) seenMembers.add(member.id);
     people.push({
-      key: `d:${user.userId}`,
+      key: member ? `m:${member.id}` : `${user.platform}:${user.userId}`,
       memberId: member?.id ?? null,
-      discordId: user.userId,
-      name: member ? gameName(member) : user.name ?? `Discord ${user.userId.slice(-4)}`,
+      discordId: member?.discordId ?? (user.platform === 'discord' ? user.userId : null),
+      name: member ? gameName(member) : user.name ?? `${user.platform === 'kook' ? 'KOOK' : 'Discord'} ${user.userId.slice(-4)}`,
       avatarUrl: member?.avatarUrl ?? null,
       signedUp: false,
       tentative: false,
       inVoice: true,
+      where: { platform: user.platform, channelName: user.channelName },
       slot: null,
       mine: member?.id === viewer.id,
     });
@@ -166,32 +270,30 @@ export async function musterRoom(viewer: Member, query: MusterQuery) {
 export const REMIND_COOLDOWN_MS = 3 * 60_000;
 const lastRemind = new Map<string, Date>();
 
-/** 指挥一键提醒：报了名、绑了 DC、但现在不在这个语音频道的人，私信「来集合」 */
-export async function remindMissing(actor: Member, query: MusterQuery & { code: string }, now = new Date()) {
+/** 指挥一键提醒：报了名、但 DC 和 KOOK 的语音频道里都没有的人，私信「来集合」（DC 和 KOOK 私信都会发） */
+export async function remindMissing(actor: Member, code: string, now = new Date(), voiceSource: () => Promise<VoicePresence> = voicePresence) {
   if (!canLeadMuster(actor)) throw forbidden('需要出勤统计权限');
-  const event = await prisma.ctaEvent.findUnique({ where: { code: query.code }, include: { signups: { select: { memberId: true } } } });
+  const event = await prisma.ctaEvent.findUnique({ where: { code }, include: { signups: { select: { memberId: true } } } });
   if (!event) throw notFound('场次不存在');
   if (event.status !== 'open' && event.status !== 'locked') throw badRequest('这场已经结束或取消了');
   const last = lastRemind.get(event.id);
   if (last && now.getTime() - last.getTime() < REMIND_COOLDOWN_MS) throw badRequest('刚提醒过，过几分钟再提醒');
-  const voice = await voiceIn(query);
-  if (!voice.available) throw badRequest('看不到语音频道里的人（机器人没连上，或者不是在公会服务器的语音频道里打开的）');
-  const inVoice = new Set(voice.users.map(u => u.userId));
-  const members = await prisma.member.findMany({ where: { id: { in: event.signups.map(s => s.memberId) }, discordId: { not: null } }, select: { id: true, discordId: true } });
-  const targets = members.filter(m => !inVoice.has(m.discordId!));
+  const voice = await voiceSource();
+  if (!voice.discord && !voice.kook) throw badRequest('看不到语音频道里的人（DC 和 KOOK 机器人都没连上）');
+  const index = voiceIndex(voice);
+  const members = await prisma.member.findMany({ where: { id: { in: event.signups.map(s => s.memberId) } }, select: { id: true, discordId: true, kookId: true } });
+  const targets = members.filter(m => presenceOf(m, voice, index).inVoice === false);
   lastRemind.set(event.id, now);
-  const channel = (query.channelId && discordChannelName(query.channelId)) || null;
-  const where = { zh: channel ? `语音频道「${channel}」` : '语音频道', en: channel ? `voice channel "${channel}"` : 'the voice channel', ko: channel ? `음성 채널 「${channel}」` : '음성 채널' };
   for (const target of targets) {
     void notifyMember(target.id, {
       kind: 'attendance',
       href: `/cta-event?c=${event.code}`,
-      zh: `📣 「${event.title}」正在集结，你报了名但还不在${where.zh}，快来集合！`,
-      en: `📣 "${event.title}" is mustering — you signed up but aren't in ${where.en} yet. Come join!`,
-      ko: `📣 「${event.title}」 집결 중입니다 — 신청하셨지만 아직 ${where.ko}에 없습니다. 어서 오세요!`,
+      zh: `📣 「${event.title}」正在集结，你报了名但还不在语音频道（DC / KOOK），快来集合！`,
+      en: `📣 "${event.title}" is mustering — you signed up but aren't in a voice channel (DC / KOOK) yet. Come join!`,
+      ko: `📣 「${event.title}」 집결 중입니다 — 신청하셨지만 아직 음성 채널(DC / KOOK)에 없습니다. 어서 오세요!`,
     }).catch(error => console.warn('[activity] 集结提醒失败:', (error as Error).message));
   }
-  await audit({ id: actor.id, name: actor.displayName }, 'cta.muster-remind', event.id, { count: targets.length, channel });
+  await audit({ id: actor.id, name: actor.displayName }, 'cta.muster-remind', event.id, { count: targets.length });
   return { reminded: targets.length };
 }
 

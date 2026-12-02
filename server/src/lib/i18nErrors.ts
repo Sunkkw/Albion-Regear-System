@@ -13,6 +13,7 @@ export type ErrorTable = Record<string, string>;
 
 const ERRORS: ErrorTable = {
   // ---- Discord Activity ----
+  "看不到语音频道里的人（DC 和 KOOK 机器人都没连上）": "Can't see who's in voice channels (neither the DC nor the KOOK bot is connected)",
   "授权已过期或被取消，请重试": "Authorization expired or was cancelled, please try again",
   "这场已经结束或取消了": "This event has ended or was cancelled",
   "刚提醒过，过几分钟再提醒": "Just reminded — try again in a few minutes",

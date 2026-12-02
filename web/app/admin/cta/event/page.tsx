@@ -3,7 +3,7 @@
 import clsx from 'clsx';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ArrowLeft, Award, BookmarkPlus, Download, UserCheck, Link2, Lock, LockOpen, Megaphone, PanelRight, Pencil, Plus, RefreshCw, Rows3, Search, Send, Square, Trash2, Undo2, X } from 'lucide-react';
+import { ArrowLeft, Award, Headphones, BookmarkPlus, Download, UserCheck, Link2, Lock, LockOpen, Megaphone, PanelRight, Pencil, Plus, RefreshCw, Rows3, Search, Send, Square, Trash2, Undo2, X } from 'lucide-react';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { api, del, post, put } from '@/lib/api';
 import { utc } from '@/lib/format';
@@ -870,6 +870,11 @@ function EventInner() {
               <button className="btn-ghost" onClick={() => void copyLink()}>
                 <Link2 className="h-4 w-4" /> {tr('复制链接')}
               </button>
+            )}
+            {(ev.status === 'open' || ev.status === 'locked') && (
+              <Link href={`/admin/cta/muster?c=${ev.code}`} className="btn-ghost" title={tr('报名表 × DC / KOOK 语音频道里的人')}>
+                <Headphones className="h-4 w-4" /> {tr('集结')}
+              </Link>
             )}
             {ev.status === 'draft' && (
               <button className="btn-primary" disabled={busy} onClick={() => setChannelsFor('publish')}>

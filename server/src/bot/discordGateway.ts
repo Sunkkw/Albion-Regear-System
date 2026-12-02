@@ -289,3 +289,13 @@ export function discordChannelName(channelId: string): string | null {
   const channel = client?.channels.cache.get(channelId);
   return channel && 'name' in channel ? String(channel.name ?? '') || null : null;
 }
+
+/** 服务器里所有语音频道现在有谁（带频道名）；机器人没连上 / 不在这个服务器返回 null */
+export function discordGuildVoice(guildId: string): Array<{ userId: string; name: string | null; channelId: string; channelName: string | null }> | null {
+  if (!client?.isReady()) return null;
+  const guild = client.guilds.cache.get(guildId);
+  if (!guild) return null;
+  return [...guild.voiceStates.cache.values()]
+    .filter(state => state.channelId && !state.member?.user.bot)
+    .map(state => ({ userId: state.id, name: state.member?.displayName ?? null, channelId: state.channelId!, channelName: state.channel?.name ?? null }));
+}
