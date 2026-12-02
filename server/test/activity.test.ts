@@ -140,10 +140,10 @@ test('集结室：DC 和 KOOK 语音一起算，任意语音频道都算到了',
     discord: true,
     kook: true,
     users: [
-      { platform: 'discord' as const, userId: 'd-alice', name: 'alice', channelName: '闲聊' },
-      { platform: 'kook' as const, userId: 'k-dora', name: 'dora', channelName: 'CTA 集合' },
-      { platform: 'kook' as const, userId: 'k-frank', name: 'frank', channelName: 'CTA 集合' },
-      { platform: 'discord' as const, userId: 'stranger', name: 'Guest', channelName: '闲聊' },
+      { platform: 'discord' as const, userId: 'd-alice', name: 'alice', channelId: 'dc-chat', channelName: '闲聊' },
+      { platform: 'kook' as const, userId: 'k-dora', name: 'dora', channelId: 'kk-mass', channelName: 'CTA 集合' },
+      { platform: 'kook' as const, userId: 'k-frank', name: 'frank', channelId: 'kk-mass', channelName: 'CTA 集合' },
+      { platform: 'discord' as const, userId: 'stranger', name: 'Guest', channelId: 'dc-chat', channelName: '闲聊' },
     ],
   });
   const room = await musterRoom(lead, { code: 'MUSTER01' }, both);
@@ -172,6 +172,51 @@ test('集结室：DC 和 KOOK 语音一起算，任意语音频道都算到了',
   const result = await remindMissing(lead, 'MUSTER01', new Date(), both);
   assert.equal(result.reminded, 2);
   await assert.rejects(remindMissing(lead, 'MUSTER01', new Date(), both), /刚提醒过/);
+
+  // 选了监测频道：只看这些频道。只选了 KOOK 的「CTA 集合」→ alice 在 DC 闲聊不算，DC 这边当作不看
+  await prisma.ctaEvent.update({ where: { id: event.id }, data: { musterChannelsJson: JSON.stringify([{ platform: 'kook', id: 'kk-mass', name: 'CTA 集合' }]) } });
+  const scoped = await musterRoom(lead, { code: 'MUSTER01' }, both);
+  const s = (id: string) => scoped.people.find(p => p.memberId === id);
+  assert.equal(scoped.channels.length, 1);
+  assert.equal(scoped.voice.discord, false);
+  assert.equal(scoped.voice.kook, true);
+  assert.equal(s('dora')?.inVoice, true);
+  assert.equal(s('erin')?.inVoice, false); // 绑了 KOOK、不在 KOOK 集合频道
+  assert.equal(s('alice')?.inVoice, null); // 只绑 DC，DC 不看
+  assert.equal(scoped.people.some(p => p.key === 'discord:stranger'), false);
+});
+
+test('集结室：BS 位置上的人不计入统计、不显示、不提醒', async () => {
+  const { default: prisma } = await import('../src/db');
+  const { musterRoom } = await import('../src/services/activity');
+  const lead = await prisma.member.findUniqueOrThrow({ where: { id: 'lead' } });
+  const event = await prisma.ctaEvent.findUniqueOrThrow({ where: { code: 'MUSTER01' } });
+  await prisma.ctaEvent.update({ where: { id: event.id }, data: { musterChannelsJson: null } });
+  const bsSlot = await prisma.ctaSlot.create({ data: { eventId: event.id, team: 1, position: 9, role: 'tank', bsGroup: 'Alpha' } });
+  const gina = await member('gina');
+  await prisma.ctaSignup.create({ data: { eventId: event.id, memberId: gina.id, characterId: 'c-g', characterName: 'GinaIGN', slotId: bsSlot.id } });
+  const voice = async () => ({ discord: true, kook: false, users: [{ platform: 'discord' as const, userId: 'd-gina', name: 'gina', channelId: 'dc-bs', channelName: 'BS' }] });
+  const room = await musterRoom(lead, { code: 'MUSTER01' }, voice);
+  assert.equal(room.bsExcluded, 1);
+  assert.equal(room.people.some(p => p.memberId === gina.id), false);
+  assert.equal(room.roles.find(r => r.role === 'tank')?.total, 1);
+});
+
+test('集结室：按频道过滤 scopeVoice', async () => {
+  const { scopeVoice } = await import('../src/services/activity');
+  const voice = {
+    discord: true,
+    kook: true,
+    users: [
+      { platform: 'discord' as const, userId: 'a', name: null, channelId: 'd1', channelName: 'Mass A' },
+      { platform: 'discord' as const, userId: 'b', name: null, channelId: 'd2', channelName: 'Mass B' },
+      { platform: 'kook' as const, userId: 'c', name: null, channelId: 'k1', channelName: 'Mass A' },
+    ],
+  };
+  assert.equal(scopeVoice(voice, []), voice);
+  const a = scopeVoice(voice, [{ platform: 'discord', id: 'd1', name: 'Mass A' }, { platform: 'kook', id: 'k1', name: 'Mass A' }]);
+  assert.deepEqual(a.users.map(u => u.userId), ['a', 'c']);
+  assert.equal(a.discord && a.kook, true);
 });
 
 test('集结室：没有报名中的场次', async () => {

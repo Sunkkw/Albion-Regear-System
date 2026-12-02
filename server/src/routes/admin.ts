@@ -120,7 +120,7 @@ import { applyRoleChanges, dismissRoleChanges, listRoleChanges, scanRoleChanges 
 import { postAuctionCard } from '../services/auctionCard';
 import { postLootUploadPanel } from '../services/lootBot';
 import { ctaVoiceReport } from '../services/voice';
-import { musterRoom, remindMissing } from '../services/activity';
+import { musterChannelOptions, musterRoom, remindMissing, setMusterChannels } from '../services/activity';
 
 const router = Router();
 router.use(requireAdminPath);
@@ -1048,6 +1048,16 @@ router.get('/cta/events/:id/voice', route(req => ctaVoiceReport(req.params.id)))
 /** 网站上的集结页（只给指挥 / 管理）：报名表 × DC + KOOK 全服语音频道里的人 */
 const musterCode = (value: unknown) => (typeof value === 'string' && /^[A-Za-z0-9]{1,12}$/.test(value) ? value : undefined);
 router.get('/cta/muster', route(req => musterRoom(req.member!, { code: musterCode(req.query.code) })));
+/** 选监测频道：两个主服务器的语音频道（带现在人数）；保存到场次上 */
+router.get('/cta/muster/channels', route(() => musterChannelOptions()));
+router.put(
+  '/cta/muster/channels',
+  route(req => {
+    const code = musterCode(req.body?.code);
+    if (!code) throw badRequest('缺少场次');
+    return setMusterChannels(req.member!, code, req.body?.channels);
+  })
+);
 router.post(
   '/cta/muster/remind',
   route(req => {

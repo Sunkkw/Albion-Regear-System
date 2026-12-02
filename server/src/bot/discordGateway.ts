@@ -299,3 +299,16 @@ export function discordGuildVoice(guildId: string): Array<{ userId: string; name
     .filter(state => state.channelId && !state.member?.user.bot)
     .map(state => ({ userId: state.id, name: state.member?.displayName ?? null, channelId: state.channelId!, channelName: state.channel?.name ?? null }));
 }
+
+/** 服务器的语音频道（含舞台频道）和现在各有几个人；机器人没连上返回 null */
+export function discordVoiceChannelList(guildId: string): Array<{ id: string; name: string; count: number }> | null {
+  if (!client?.isReady()) return null;
+  const guild = client.guilds.cache.get(guildId);
+  if (!guild) return null;
+  const counts = new Map<string, number>();
+  for (const state of guild.voiceStates.cache.values()) if (state.channelId && !state.member?.user.bot) counts.set(state.channelId, (counts.get(state.channelId) ?? 0) + 1);
+  return [...guild.channels.cache.values()]
+    .filter(channel => channel.isVoiceBased())
+    .sort((a, b) => ('rawPosition' in a ? a.rawPosition : 0) - ('rawPosition' in b ? b.rawPosition : 0))
+    .map(channel => ({ id: channel.id, name: channel.name, count: counts.get(channel.id) ?? 0 }));
+}

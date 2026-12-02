@@ -2,9 +2,9 @@
 
 import clsx from 'clsx';
 import Link from 'next/link';
-import { BellRing, CalendarRange, Eye, Headphones, MapPin, Megaphone, UserX, Users } from 'lucide-react';
+import { BellRing, CalendarRange, Eye, Headphones, MapPin, Megaphone, Settings2, UserX, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, post } from '@/lib/api';
+import { api, post, put } from '@/lib/api';
 import { setPresence, watchParticipants, type ActivityContext } from '@/lib/activity';
 import { getLang, tr } from '@/lib/i18n';
 import { roleLabel } from '@/lib/roles';
@@ -27,10 +27,16 @@ interface MusterPerson {
   mine: boolean;
 }
 
+interface MusterChannel {
+  platform: 'discord' | 'kook';
+  id: string;
+  name: string;
+}
+
 interface MusterData {
   events: Array<{ code: string; title: string; startTime: string; status: 'open' | 'locked' }>;
   canLead: boolean;
-  voice: { available: boolean; reason: 'bot-offline' | null; discord: boolean; kook: boolean; channelName: string | null; count: number };
+  voice: { available: boolean; reason: 'bot-offline' | null; discord: boolean; kook: boolean; bots: { discord: boolean; kook: boolean }; channelName: string | null; count: number };
   event: null | {
     code: string;
     title: string;
@@ -43,6 +49,10 @@ interface MusterData {
     teams: string[];
     version: number;
   };
+  /** 这一场监测的语音频道；空 = 主服务器任意语音频道 */
+  channels: MusterChannel[];
+  /** BS 位置上的人数（不计入统计） */
+  bsExcluded: number;
   roles: Array<{ role: string; total: number; filled: number }>;
   people: MusterPerson[];
   remindedAt: string | null;
@@ -76,6 +86,9 @@ export function MusterRoom({ apiBase = '/activity/muster', context, initialCode 
   const toast = useToast();
   const [code, setCode] = useState<string | null>(initialCode ?? null);
   const inDiscord = apiBase === '/activity/muster';
+  /** 监测频道只在网站管理页设置 */
+  const canPickChannels = !inDiscord;
+  const [picking, setPicking] = useState(false);
   const [data, setData] = useState<MusterData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [watching, setWatching] = useState<Set<string>>(new Set());
@@ -198,7 +211,7 @@ export function MusterRoom({ apiBase = '/activity/muster', context, initialCode 
             </span>
           )}
           {data.canLead && data.voice.available && (
-            <button type="button" className="btn-ghost btn-sm ml-auto" disabled={reminding || groups.missing.length === 0} onClick={() => void remind()} title={tr('私信报了名但不在任何语音频道（DC / KOOK）的人')}>
+            <button type="button" className="btn-ghost btn-sm ml-auto" disabled={reminding || groups.missing.length === 0} onClick={() => void remind()} title={tr('私信报了名（BS 除外）但不在监测语音频道里的人')}>
               {reminding ? <Spinner /> : <BellRing className="h-4 w-4" />}
               {tr('提醒没到的人（{0}）', groups.missing.filter(p => p.discordId).length)}
             </button>
@@ -215,11 +228,39 @@ export function MusterRoom({ apiBase = '/activity/muster', context, initialCode 
         <Counter icon={<Megaphone className="h-4 w-4" />} label={tr('在语音没报名')} value={data.voice.available ? groups.extra.length : '–'} tone="amber" />
       </section>
 
-      {(!data.voice.discord || !data.voice.kook) && (
+      {/* 监测频道 */}
+      <section className="card flex flex-wrap items-center gap-2 px-4 py-3 text-sm">
+        <Headphones className="h-4 w-4 text-slate-400" />
+        <span className="text-slate-400">{tr('监测频道')}</span>
+        {data.channels.length ? (
+          data.channels.map(c => <PlatformChip key={`${c.platform}:${c.id}`} platform={c.platform} name={c.name} />)
+        ) : (
+          <span className="text-slate-300">{tr('没指定：DC / KOOK 主服务器任意语音频道都算到了')}</span>
+        )}
+        {data.bsExcluded > 0 && <span className="text-xs text-slate-500">· {tr('BS 有自己的频道，不计入（{0} 人）', data.bsExcluded)}</span>}
+        {canPickChannels && (
+          <button type="button" className="btn-ghost btn-sm ml-auto" onClick={() => setPicking(p => !p)}>
+            <Settings2 className="h-4 w-4" />
+            {tr('设置')}
+          </button>
+        )}
+      </section>
+      {canPickChannels && picking && (
+        <ChannelPicker
+          code={event.code}
+          selected={data.channels}
+          onSaved={() => {
+            setPicking(false);
+            void load();
+          }}
+        />
+      )}
+
+      {(!data.voice.bots.discord || !data.voice.bots.kook) && (
         <p className="rounded-lg border border-white/[0.08] bg-ink-800 px-3 py-2 text-sm text-slate-400">
-          {!data.voice.available
+          {!data.voice.bots.discord && !data.voice.bots.kook
             ? tr('DC 和 KOOK 机器人都没连上，暂时看不到语音频道里的人。')
-            : !data.voice.kook
+            : !data.voice.bots.kook
               ? tr('KOOK 机器人没连上，现在只统计了 DC 语音。')
               : tr('DC 机器人没连上，现在只统计了 KOOK 语音。')}
         </p>
@@ -319,9 +360,8 @@ function PeopleList({ title, tone, people, watching, team, empty }: { title: str
                 </span>
               </span>
               {p.where && (
-                <span className="hidden shrink-0 items-center gap-1 text-xs text-slate-400 sm:inline-flex" title={p.where.channelName ?? ''}>
-                  <span className={clsx('chip px-1.5', p.where.platform === 'kook' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-indigo-500/15 text-indigo-300')}>{p.where.platform === 'kook' ? 'KOOK' : 'DC'}</span>
-                  <span className="max-w-[120px] truncate">{p.where.channelName}</span>
+                <span className="hidden shrink-0 sm:inline-flex">
+                  <PlatformChip platform={p.where.platform} name={p.where.channelName ?? ''} />
                 </span>
               )}
               {p.slot && <RoleBadge role={p.slot.role} />}
@@ -338,4 +378,111 @@ function Avatar({ url, name }: { url: string | null; name: string }) {
   const [broken, setBroken] = useState(false);
   if (!url || broken) return <span className="avatar">{name.slice(0, 1)}</span>;
   return <img src={url} alt="" className="h-7 w-7 shrink-0 rounded-full" onError={() => setBroken(true)} />;
+}
+
+function PlatformChip({ platform, name }: { platform: 'discord' | 'kook'; name: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 text-xs text-slate-300" title={name}>
+      <span className={clsx('chip px-1.5', platform === 'kook' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-indigo-500/15 text-indigo-300')}>{platform === 'kook' ? 'KOOK' : 'DC'}</span>
+      <span className="max-w-[140px] truncate">{name}</span>
+    </span>
+  );
+}
+
+interface ChannelOption {
+  id: string;
+  name: string;
+  count: number;
+}
+
+/** 选这一场监测哪些语音频道（DC / KOOK 主服务器），保存到场次上 */
+function ChannelPicker({ code, selected, onSaved }: { code: string; selected: MusterChannel[]; onSaved: () => void }) {
+  const toast = useToast();
+  const [options, setOptions] = useState<{ discord: ChannelOption[] | null; kook: ChannelOption[] | null } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(selected.map(c => `${c.platform}:${c.id}`)));
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    api<{ discord: ChannelOption[] | null; kook: ChannelOption[] | null }>('/admin/cta/muster/channels')
+      .then(setOptions)
+      .catch(e => setError((e as Error).message));
+  }, []);
+
+  const toggle = (key: string) =>
+    setPicked(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const channels = [...picked].map(key => {
+        const [platform, ...rest] = key.split(':');
+        return { platform, id: rest.join(':') };
+      });
+      await put('/admin/cta/muster/channels', { code, channels });
+      toast.ok(tr('已保存监测频道'));
+      onSaved();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const column = (platform: 'discord' | 'kook', list: ChannelOption[] | null | undefined) => {
+    // 已选但现在列不出来（机器人掉线 / 频道删了）的也显示，方便取消
+    const extra = selected.filter(c => c.platform === platform && !list?.some(o => o.id === c.id)).map(c => ({ id: c.id, name: c.name, count: 0 }));
+    const all = [...(list ?? []), ...extra];
+    return (
+      <div className="min-w-0 flex-1">
+        <div className="mb-2 flex items-center gap-2">
+          <PlatformChip platform={platform} name={tr('主服务器')} />
+        </div>
+        {!list && <p className="mb-1 text-xs text-slate-500">{tr('机器人没连上，列不出频道')}</p>}
+        <ul className="max-h-72 space-y-0.5 overflow-y-auto pr-1">
+          {all.map(c => {
+            const key = `${platform}:${c.id}`;
+            return (
+              <li key={key}>
+                <label className={clsx('flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm', picked.has(key) ? 'bg-boar-500/15 text-slate-100' : 'text-slate-300 hover:bg-white/[0.04]')}>
+                  <input type="checkbox" checked={picked.has(key)} onChange={() => toggle(key)} />
+                  <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                  {c.count > 0 && <span className="font-mono text-xs text-slate-400">{c.count}</span>}
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    );
+  };
+
+  return (
+    <section className="card space-y-3 p-4">
+      <p className="text-sm text-slate-400">{tr('勾选这一场集合用的语音频道（可以 DC 和 KOOK 各选几个）。不选 = 主服务器任意语音频道都算到了。只选了一边的话，另一边只绑了那边账号的人显示「看不到」。')}</p>
+      {error && <ErrorBox error={error} />}
+      {!options && !error ? (
+        <Loading />
+      ) : (
+        <div className="flex flex-col gap-4 sm:flex-row">
+          {column('discord', options?.discord)}
+          {column('kook', options?.kook)}
+        </div>
+      )}
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn-ghost btn-sm" disabled={saving || picked.size === 0} onClick={() => setPicked(new Set())}>
+          {tr('全部取消')}
+        </button>
+        <button type="button" className="btn-primary btn-sm" disabled={saving} onClick={() => void save()}>
+          {saving ? <Spinner /> : null}
+          {tr('保存')}
+        </button>
+      </div>
+    </section>
+  );
 }

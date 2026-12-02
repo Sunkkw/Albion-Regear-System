@@ -917,6 +917,7 @@ model CtaEvent {
   resetSets63   Int              @default(0) // 补装：6.3 的人这一场前几套按 7.3 补（resetday 填 1）；按死亡所在战报绑定的 CTA 算
   sets73Limit   Int? // 补装：7.3 的人这一场前几套按 7.3 补，超出的按 6.3；空 = 不限
   discordEventId String? // 同步建的 DC 原生活动（Scheduled Event）ID
+  musterChannelsJson String? // 集结室监测哪些语音频道 [{ platform: discord|kook, id, name }]；空 = 主服务器任意语音频道
   battleHintAt   DateTime? // 已经往运营频道发过「疑似本场战斗」提示
   slots         CtaSlot[]
   signups       CtaSignup[]
