@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import {
   ArrowLeftRight,
   BarChart3,
+  Bot,
   Boxes,
   CalendarCheck,
   CalendarPlus,
@@ -365,6 +366,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
         { href: '/admin/tickets', label: 'Ticket', icon: TicketIcon },
         { href: '/admin/bridge', label: tr('消息互通'), icon: ArrowLeftRight },
         { href: '/admin/servers', label: tr('服务器与身份组'), icon: KeyRound },
+        { href: '/admin/discord-bot', label: tr('DC 机器人'), icon: Bot },
       ],
     },
     {

@@ -1,7 +1,7 @@
 import prisma from '../db';
 import { config } from '../config';
 import { kookSendDirectMessage } from '../auth/platforms';
-import { discordApi } from '../bot/discordRest';
+import { discordApi, discordButtons } from '../bot/discordRest';
 import { getSettings } from './settings';
 import { LANGS, currentLang, withLang, type Lang } from '../lib/lang';
 import { mealItemLabels } from './mealMenu';
@@ -27,7 +27,22 @@ export interface Notice {
   ko: string;
   kind?: NotificationKind;
   href?: string;
+  /** DC 私信上的快捷按钮（按钮值 = "<功能前缀>:<动作>:<参数>"，由 Bot 分发）；KOOK 私信不带 */
+  actions?: NoticeAction[];
 }
+
+export interface NoticeAction {
+  value: string;
+  zh: string;
+  en: string;
+  ko: string;
+  style?: 1 | 2 | 3 | 4;
+}
+
+/** 站内页面的完整链接 */
+export const siteUrl = (href?: string | null) => `${config.publicUrl.replace(/\/+$/, '')}${href && href.startsWith('/') ? href : '/'}`;
+
+const OPEN_LABEL = { zh: '打开网站', en: 'Open on site', ko: '사이트에서 열기' };
 
 type Platform = 'discord' | 'kook';
 
@@ -98,15 +113,27 @@ export async function markAllNotificationsRead(memberId: string) {
   await prisma.notification.updateMany({ where: { memberId, readAt: null }, data: { readAt: new Date() } });
 }
 
-async function discordDm(userId: string, content: string) {
+async function discordDm(userId: string, content: string, components: unknown[] = []) {
   const channel = await discordApi<{ id: string }>('POST', '/users/@me/channels', { recipient_id: userId });
-  await discordApi('POST', `/channels/${channel.id}/messages`, { content, allowed_mentions: { parse: [] } });
+  await discordApi('POST', `/channels/${channel.id}/messages`, { content, components, allowed_mentions: { parse: [] } });
+}
+
+/** DC 私信：正文 + 「打开网站」链接按钮（直达具体页面）+ 快捷按钮 */
+export function discordNoticePayload(notice: Notice, lang: Lang) {
+  const url = siteUrl(notice.href);
+  const components = discordButtons([
+    { url, label: OPEN_LABEL[lang] },
+    ...(notice.actions ?? []).map(a => ({ customId: a.value, label: a[lang], style: a.style ?? 2 })),
+  ]);
+  return { content: notice[lang], components };
 }
 
 async function send(memberId: string, notice: Notice) {
   const member = await prisma.member.findUnique({ where: { id: memberId } });
   if (!member) return;
-  const text = `${member.language === 'en' || member.language === 'ko' ? notice[member.language] : notice.zh}\n${config.publicUrl}`;
+  const lang: Lang = member.language === 'en' || member.language === 'ko' ? member.language : 'zh';
+  // KOOK 只有文字：链接直接拼到具体页面
+  const text = `${notice[lang]}\n${siteUrl(notice.href)}`;
 
   const last = await prisma.session.findFirst({ where: { memberId, platform: { in: ['discord', 'kook', 'password'] } }, orderBy: { createdAt: 'desc' } });
   const order: Platform[] = last?.platform === 'discord' ? ['discord', 'kook'] : last ? ['kook', 'discord'] : ['discord', 'kook'];
@@ -115,7 +142,10 @@ async function send(memberId: string, notice: Notice) {
   const errors: string[] = [];
   for (const platform of targets) {
     try {
-      if (platform === 'discord') await discordDm(member.discordId!, text);
+      if (platform === 'discord') {
+        const payload = discordNoticePayload(notice, lang);
+        await discordDm(member.discordId!, payload.content, payload.components);
+      }
       else await kookSendDirectMessage(member.kookId!, text);
       logNotify({ memberId, platform, text });
       // 发成功也记一行（第一行就是消息类型），查「为什么没收到」时能看到发去了哪边

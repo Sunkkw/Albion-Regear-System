@@ -12,6 +12,25 @@ import { ERRORS_KO } from './i18nErrors-ko';
 export type ErrorTable = Record<string, string>;
 
 const ERRORS: ErrorTable = {
+  // ---- DC 机器人自动化 ----
+  "需要管理权限（先用这个 DC 账号登录一次网站）": "Officer permission required (log in to the site with this Discord account first)",
+  "来不及弹出表单，请再点一次": "Too slow to open the form, please press again",
+  "文件太大": "File too large",
+  "下载失败（{0}）": "Download failed ({0})",
+  "文件里没有我们公会的拾取": "No pickups by our guild in this file",
+  "机器人没开（BOT_ENABLED=0）": "The bot is not running (BOT_ENABLED=0)",
+  "请选择频道": "Choose a channel",
+  "请先勾选": "Select some rows first",
+  "一次最多 500 条": "At most 500 at a time",
+  "运营频道 格式不对": "Ops channel ID is invalid",
+  "风控日报时间必须是 0-23 点": "Risk report hour must be 0-23",
+  "疑似战斗命中比例必须是 1-100": "Battle match percentage must be 1-100",
+  "公会身份组格式不对": "Invalid guild role mapping",
+  "身份组 ID 格式不对：{0}": "Invalid role ID: {0}",
+  "同一个公会只能对应一个身份组": "Each guild can map to only one role",
+  "没打开身份组同步": "Role sync is turned off",
+  "没配 DC 主服务器": "No main Discord server configured",
+  "机器人没开": "The bot is not running",
   // ---- 资源申报 ----
   "请选择资源类型": "Choose a resource type",
   "地图名不对，是不是：{0}": "Unknown zone name. Did you mean: {0}",

@@ -267,6 +267,70 @@ function Fold({ title, count, tone, children, defaultOpen = false }: { title: st
   );
 }
 
+interface VoiceRow {
+  memberId: string | null;
+  name: string;
+  discordUserId: string | null;
+  minutes: number;
+  channels: string[];
+  signedUp: boolean;
+  slotted: boolean;
+  hasDiscord: boolean;
+}
+
+/** DC 语音在麦时长（测试）：开打前 30 分钟 ~ 开打后 3 小时，只给管理参考，不算出勤 */
+function VoiceFold({ eventId }: { eventId: string }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<{ enabled: boolean; rows: VoiceRow[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || data) return;
+    api<{ enabled: boolean; rows: VoiceRow[] }>(`/admin/cta/events/${eventId}/voice`).then(setData, e => setError((e as Error).message));
+  }, [open, data, eventId]);
+  const inVoice = data?.rows.filter(r => r.minutes > 0) ?? [];
+  const signedNoVoice = data?.rows.filter(r => r.signedUp && r.minutes === 0 && r.hasDiscord) ?? [];
+  const voiceNoSignup = inVoice.filter(r => !r.signedUp);
+  return (
+    <div>
+      <button className="flex items-center gap-1 text-[13px] text-slate-300 hover:text-slate-100" onClick={() => setOpen(!open)}>
+        <ChevronRight className={clsx('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
+        <span>{tr('DC 语音在麦（测试，不计出勤）')}</span>
+      </button>
+      {open && (
+        <div className="mt-1 space-y-1.5 pl-5 text-[13px]">
+          {error && <span className="text-rose-300">{error}</span>}
+          {!data && !error && <Spinner />}
+          {data && !data.enabled && inVoice.length === 0 && <span className="text-slate-500">{tr('没打开语音记录（DC 机器人 → 设置）')}</span>}
+          {data && (data.enabled || inVoice.length > 0) && (
+            <>
+              <div className="flex flex-wrap gap-x-3 text-slate-400">
+                <span className="text-emerald-300">{tr('在语音 {0}', inVoice.length)}</span>
+                <span className={signedNoVoice.length ? 'text-amber-300' : ''}>{tr('报了名没进语音 {0}', signedNoVoice.length)}</span>
+                <span>{tr('进了语音没报名 {0}', voiceNoSignup.length)}</span>
+                <span className="text-xs text-slate-500">{tr('只能对上绑定了 DC 的人；BS / 只用 KOOK 的看不到')}</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {inVoice.map(r => (
+                  <span key={`${r.discordUserId}`} title={r.channels.join(' / ')} className={clsx('rounded-lg border px-2 py-0.5', r.signedUp ? 'border-emerald-400/30 text-emerald-100' : 'border-white/[0.08] text-slate-300')}>
+                    {r.name} <span className="font-mono text-xs text-slate-400">{tr('{0} 分钟', r.minutes)}</span>
+                  </span>
+                ))}
+              </div>
+              {signedNoVoice.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {signedNoVoice.map(r => (
+                    <span key={r.memberId ?? r.name} className="rounded-lg border border-amber-400/40 bg-amber-500/[0.08] px-2 py-0.5 text-amber-100">{r.name}</span>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * 活动页上的「战报核对」：绑定的战斗 + 三类结果。没绑定就什么都不判断，发分照旧。
  * 未报名参战的人逐个「加入待安排」，之后在发分弹窗里选职责再发。
@@ -395,6 +459,9 @@ export function CtaCheckSection({ board, check, onChanged }: { board: CtaBoard; 
           </Fold>
         </div>
       )}
+      <div className="mt-2">
+        <VoiceFold eventId={ev.id} />
+      </div>
       {binding && <BindBattleModal eventId={ev.id} onClose={() => setBinding(false)} onChanged={onChanged} />}
       {reportOpen && <CtaReportModal eventId={ev.id} onClose={() => setReportOpen(false)} />}
     </section>

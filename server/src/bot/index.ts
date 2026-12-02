@@ -6,6 +6,13 @@ import { handleBridgeMessage } from '../services/bridge';
 import { handleTimeMessage } from '../services/timeCalc';
 import { handleResourceButton, handleResourceMessage, resourceSlashCommand } from '../services/resourceBot';
 import { handlePollButton } from '../services/polls';
+import { handleOpsButton } from '../services/discordOps';
+import { handleLootDmButton, handleLootUploadButton, handleLootUploadMessage } from '../services/lootBot';
+import { meSlashCommand } from '../services/meCommand';
+import { onDiscordMemberChanged } from '../services/discordRoles';
+import { closeOpenVoiceSessions, recordVoiceState } from '../services/voice';
+import { listenCtaScheduledEvents } from '../services/discordEvents';
+import { listenAuctionCards } from '../services/auctionCard';
 import { botStatus, type BotHandlers } from './events';
 import { startDiscord, stopDiscord } from './discordGateway';
 import { startKook, stopKook } from './kookGateway';
@@ -16,6 +23,8 @@ import { startKook, stopKook } from './kookGateway';
  *   - 每 30 秒检查一次到时间的抽奖，自动开奖
  *   - 时间计算器：任何频道发「/time 3h20m」回复那时的 UTC / 当地时间
  *   - 资源申报：「/res 金球 地图名 20m」（见 resourceBot.ts）
+ *   - 运营频道（待办看板 / 风控日报 / 疑似战斗）、查 loot 私信按钮和上传面板、/me、DC 原生活动、拍卖展示卡片、
+ *     语音记录、DC 成员变化实时刷新权限（见 discordOps / lootBot / meCommand / discordEvents / auctionCard / voice / discordRoles）
  */
 
 export const handlers: BotHandlers = {
@@ -25,9 +34,14 @@ export const handlers: BotHandlers = {
     cta: handleCtaButton,
     rs: handleResourceButton,
     pl: handlePollButton,
+    op: handleOpsButton,
+    ld: handleLootDmButton,
+    lu: handleLootUploadButton,
   },
-  messages: [handleBridgeMessage, handleTimeMessage, handleResourceMessage],
-  slash: { res: resourceSlashCommand },
+  messages: [handleBridgeMessage, handleTimeMessage, handleResourceMessage, handleLootUploadMessage],
+  slash: { res: resourceSlashCommand, me: meSlashCommand },
+  memberChanged: onDiscordMemberChanged,
+  voiceState: recordVoiceState,
 };
 
 let drawTimer: NodeJS.Timeout | null = null;
@@ -38,6 +52,9 @@ export async function startBot() {
     return;
   }
   botStatus.enabled = true;
+  await closeOpenVoiceSessions().catch(() => undefined);
+  listenCtaScheduledEvents();
+  listenAuctionCards();
   drawTimer = setInterval(() => void drawDueGiveaways().catch(error => console.error('[bot] 自动开奖出错:', (error as Error).message)), 30_000);
   await Promise.all([
     startDiscord(handlers).catch(error => console.error('[bot:discord] 启动失败:', (error as Error).message)),

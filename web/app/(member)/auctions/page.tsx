@@ -14,6 +14,7 @@ import { DateInput } from '@/components/date-input';
 import { Empty, ErrorBox, Field, Loading, Modal, PageHeader, Spinner, Stat, Tabs, useToast } from '@/components/ui';
 import { compressImage } from '@/lib/image';
 import { useMe } from '@/components/shell';
+import { ChannelSelect, ChannelsProvider } from '@/components/bot';
 
 interface AuctionItem {
   itemId: string;
@@ -261,6 +262,49 @@ function AuctionCard({ auction: a, labels, now, meId, onOpen }: { auction: Aucti
 
 /* ------------------------------ 详情 + 出价 ------------------------------ */
 
+/** 管理把这个拍卖的展示卡片发到 DC 频道（只展示现价 / 倒计时 + 跳转链接，DC 里不能出价；成员没有这个按钮） */
+function DiscordCardPost({ id }: { id: string }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [channel, setChannel] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!open)
+    return (
+      <button className="btn-ghost btn-sm" onClick={() => setOpen(true)}>
+        {tr('发到 DC 频道')}
+      </button>
+    );
+  return (
+    <ChannelsProvider>
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.1] p-3">
+        <span className="text-xs text-slate-400">{tr('卡片只显示现价和倒计时，按钮跳回网站出价；有人出价后自动刷新')}</span>
+        <ChannelSelect platform="discord" value={channel} onChange={setChannel} placeholder={tr('选频道')} className="w-56" />
+        <button
+          className="btn-primary btn-sm"
+          disabled={!channel || busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await post(`/admin/auctions/${id}/discord`, { channelId: channel });
+              toast.ok(tr('已发到 DC'));
+              setOpen(false);
+            } catch (e) {
+              toast.error(e);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? <Spinner /> : tr('发送')}
+        </button>
+        <button className="btn-ghost btn-sm" onClick={() => setOpen(false)}>
+          {tr('取消')}
+        </button>
+      </div>
+    </ChannelsProvider>
+  );
+}
+
 function DetailModal({ id, balance, antiSnipeMinutes, onClose, onChanged }: { id: string; balance: number; antiSnipeMinutes: number; onClose: () => void; onChanged: () => void }) {
   const { data, error, reload, setData } = useApi<{ balance: number; auction: Auction; labels: Record<string, string> }>(`/auctions/${id}`);
   const toast = useToast();
@@ -272,6 +316,7 @@ function DetailModal({ id, balance, antiSnipeMinutes, onClose, onChanged }: { id
   const [viewing, setViewing] = useState<string | null>(null);
   const a = data?.auction;
   const wallet = data?.balance ?? balance;
+  const isAdmin = useMe().member.isAdmin;
 
   useEffect(() => {
     const timer = setInterval(() => void reload(), 5_000);
@@ -445,6 +490,8 @@ function DetailModal({ id, balance, antiSnipeMinutes, onClose, onChanged }: { id
               )}
             </div>
           )}
+
+          {isAdmin && <DiscordCardPost id={id} />}
 
           {reasonFor && (
             <div className="space-y-2 rounded-lg border border-white/[0.1] p-3">

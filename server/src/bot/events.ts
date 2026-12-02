@@ -31,8 +31,30 @@ export interface ButtonClick {
   messageId: string;
   /** 点击者在服务器里的身份组（Discord 有；KOOK 没带，为空） */
   roleIds: string[];
+  /** 下拉菜单选中的值（DC StringSelect；按钮点击时没有） */
+  values?: string[];
+  /** 表单弹窗提交的内容（DC Modal：输入框 ID → 文字；按钮点击时没有） */
+  fields?: Record<string, string>;
   /** 只给点击者看的回复（DC = ephemeral；KOOK = 临时消息） */
-  reply(text: string, buttons?: ReplyButton[]): Promise<void>;
+  reply(text: string, buttons?: ReplyButton[], select?: ReplySelect): Promise<void>;
+  /**
+   * 弹出表单（只有 DC 按钮 / 下拉点击能用，而且必须是第一个响应，要在 1.5 秒内调用）。
+   * 提交后按 modal.customId 再分发一次，fields 里是填的内容
+   */
+  openModal?(modal: ModalSpec): Promise<void>;
+}
+
+/** 回复里带一个下拉菜单（DC） */
+export interface ReplySelect {
+  customId: string;
+  placeholder: string;
+  options: Array<{ value: string; label: string; description?: string }>;
+}
+
+export interface ModalSpec {
+  customId: string;
+  title: string;
+  inputs: Array<{ id: string; label: string; paragraph?: boolean; required?: boolean; maxLength?: number; placeholder?: string; value?: string }>;
 }
 
 export interface ChatAttachment {
@@ -74,12 +96,25 @@ export interface SlashCommand {
   run(invocation: SlashInvocation): Promise<void>;
 }
 
+/** DC 语音状态变化：channelId 为空 = 离开语音 */
+export interface VoiceStateChange {
+  guildId: string;
+  userId: string;
+  channelId: string | null;
+  channelName: string;
+  at: Date;
+}
+
 export interface BotHandlers {
-  /** 按按钮值的前缀分发，如 "gw" → 抽奖 */
+  /** 按按钮值的前缀分发，如 "gw" → 抽奖（下拉菜单、表单弹窗也按 customId 前缀分发到这里） */
   buttons: Record<string, (click: ButtonClick) => Promise<void>>;
   messages: Array<(message: ChatMessage) => Promise<void>>;
   /** Discord 斜杠命令，按命令名 */
   slash?: Record<string, SlashCommand>;
+  /** DC 成员身份组变了 / 进服 / 退服（需要 Server Members 特权 Intent） */
+  memberChanged?(guildId: string, userId: string): Promise<void>;
+  /** DC 语音进出 */
+  voiceState?(change: VoiceStateChange): Promise<void>;
 }
 
 export async function dispatchButton(handlers: BotHandlers, click: ButtonClick): Promise<boolean> {
@@ -105,6 +140,6 @@ export async function dispatchMessage(handlers: BotHandlers, message: ChatMessag
 /** Bot 连接状态（管理后台显示） */
 export const botStatus = {
   enabled: false,
-  discord: { connected: false, user: null as string | null, messageContent: false, error: null as string | null, since: null as Date | null },
+  discord: { connected: false, user: null as string | null, messageContent: false, members: false, error: null as string | null, since: null as Date | null },
   kook: { connected: false, user: null as string | null, error: null as string | null, since: null as Date | null },
 };

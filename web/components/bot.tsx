@@ -18,6 +18,7 @@ interface PlatformStatus {
   tokenConfigured: boolean;
   guildId: string;
   messageContent?: boolean;
+  members?: boolean;
 }
 
 interface BotStatus {
@@ -51,6 +52,7 @@ export function BotStatusBar({ need = ['discord', 'kook'] }: { need?: Array<'dis
         <span className={problem ? 'text-rose-300' : 'text-slate-500'}>
           {problem ?? tr('{0} · 连上 {1}', s.user ?? '', ago(s.since))}
           {!problem && s.messageContent === false && <span className="text-amber-300">{' '}{tr('· 没有 Message Content 权限')}</span>}
+          {!problem && s.members === false && <span className="text-amber-300">{' '}{tr('· 没有 Server Members 权限（身份组变化要等定时同步）')}</span>}
         </span>
       </span>
     );

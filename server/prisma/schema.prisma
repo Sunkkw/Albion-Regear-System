@@ -916,6 +916,8 @@ model CtaEvent {
   countsForRate Boolean          @default(false) // 计入出勤率：只有勾了的已结束场次进出勤率（分母和分子）；和出勤分数无关
   resetSets63   Int              @default(0) // 补装：6.3 的人这一场前几套按 7.3 补（resetday 填 1）；按死亡所在战报绑定的 CTA 算
   sets73Limit   Int? // 补装：7.3 的人这一场前几套按 7.3 补，超出的按 6.3；空 = 不限
+  discordEventId String? // 同步建的 DC 原生活动（Scheduled Event）ID
+  battleHintAt   DateTime? // 已经往运营频道发过「疑似本场战斗」提示
   slots         CtaSlot[]
   signups       CtaSignup[]
   posts         CtaPost[]
@@ -1076,6 +1078,8 @@ model Auction {
   cancelReason     String?
   cancelledBy      String?
   endedAt          DateTime?
+  discordChannelId String? // 管理发到 DC 的展示卡片（只展示 + 跳转，不能在 DC 出价）
+  discordMessageId String?
   createdAt        DateTime     @default(now())
   seller           Member       @relation("AuctionSeller", fields: [sellerId], references: [id])
   winner           Member?      @relation("AuctionWinner", fields: [winnerId], references: [id])
@@ -1299,4 +1303,45 @@ model PollPost {
 
   @@unique([platform, messageId])
   @@index([pollId])
+}
+
+// DC 身份组 / 昵称待确认：按游戏公会状态算出来要上 / 撤的身份组，管理在「DC 身份组同步」页确认后 Bot 才真的改
+model DiscordRoleChange {
+  id            String    @id @default(cuid())
+  memberId      String
+  discordUserId String
+  guildId       String
+  action        String // add | remove | nick
+  roleId        String    @default("") // nick 时为空
+  value         String? // nick：要改成的昵称
+  reason        String
+  status        String    @default("pending") // pending | applied | dismissed | failed | stale
+  error         String?
+  createdAt     DateTime  @default(now())
+  decidedAt     DateTime?
+  decidedBy     String?
+
+  @@index([status, createdAt])
+  @@index([memberId])
+}
+
+// DC 语音频道进出记录（只给管理在 CTA 核对页参考，不计入出勤）
+model VoiceSession {
+  id            String    @id @default(cuid())
+  discordUserId String
+  guildId       String
+  channelId     String
+  channelName   String    @default("")
+  joinedAt      DateTime
+  leftAt        DateTime?
+
+  @@index([joinedAt])
+  @@index([discordUserId, joinedAt])
+}
+
+// Bot 的小状态（运营看板消息 ID、风控日报已推送过的条目等）
+model BotState {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
 }

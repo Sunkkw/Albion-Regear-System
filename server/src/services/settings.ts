@@ -155,6 +155,43 @@ export interface Settings {
   rejectPresets: RejectPresets;
   /** 异常财务风控阈值与开关 */
   riskAlerts: RiskAlertSettings;
+  /** DC 机器人自动化：运营频道、原生活动、语音记录、身份组同步 */
+  discordBot: DiscordBotSettings;
+}
+
+/** 游戏公会 → DC 身份组 */
+export interface GuildRoleMap {
+  albionGuildId: string;
+  roleId: string;
+}
+
+export interface DiscordBotSettings {
+  /** 管理运营频道（私密）：待办看板、风控日报、疑似战斗、身份组待确认、成员点「我已交」 */
+  opsChannelId: string;
+  /** 运营频道里一条原地刷新的待办看板 */
+  opsBoard: boolean;
+  /** 每天推送一次新出现的风控提醒 */
+  riskDaily: boolean;
+  /** 风控日报几点推（UTC 小时） */
+  riskDailyHourUtc: number;
+  /** 发布 CTA 时同步建 DC 原生活动（需要 Bot 有「管理活动」权限） */
+  ctaScheduledEvents: boolean;
+  /** CTA 开打后检测到疑似本场战斗 → 运营频道提示管理选择绑定 */
+  battleHints: boolean;
+  /** 命中报名者比例达到多少（%）才提示 */
+  battleHintMinPercent: number;
+  /** 记录语音频道在麦时长（只给管理参考） */
+  voiceTracking: boolean;
+  /** 只记这些语音频道；空 = 主服务器所有语音频道 */
+  voiceChannelIds: string[];
+  /** 按游戏公会状态算 DC 身份组变更（全部要管理确认才执行） */
+  roleSync: boolean;
+  /** 公会 → 身份组 */
+  guildRoles: GuildRoleMap[];
+  /** 名下角色全部离会时，除了公会身份组再撤这些身份组（成员 / 7.3 / 8.3 / BS …） */
+  stripRoleIds: string[];
+  /** 同时建议把 DC 昵称改成游戏 ID（也要管理确认），默认关 */
+  nicknameSync: boolean;
 }
 
 export interface RiskAlertSettings {
@@ -324,6 +361,21 @@ export const DEFAULT_SETTINGS: Settings = {
     cashoutMinAmount: 2_000_000,
     cashoutWindowDaysBefore: 7,
     cashoutWindowDaysAfter: 2,
+  },
+  discordBot: {
+    opsChannelId: '',
+    opsBoard: true,
+    riskDaily: true,
+    riskDailyHourUtc: 2,
+    ctaScheduledEvents: false,
+    battleHints: true,
+    battleHintMinPercent: 50,
+    voiceTracking: false,
+    voiceChannelIds: [],
+    roleSync: false,
+    guildRoles: [],
+    stripRoleIds: [],
+    nicknameSync: false,
   },
 };
 
@@ -643,6 +695,8 @@ export async function updateSettings(patch: Record<string, unknown>, actorId: st
     };
   }
 
+  if ('discordBot' in patch) next.discordBot = discordBotSettings(patch.discordBot, current.discordBot);
+
   if ('seasons' in patch) {
     if (!Array.isArray(patch.seasons)) throw badRequest('赛季格式不对');
     const seen = new Set<string>();
@@ -781,6 +835,51 @@ export async function updateSettings(patch: Record<string, unknown>, actorId: st
 
   invalidateSettingsCache();
   return getSettings();
+}
+
+/** DC 机器人自动化：只改传进来的字段 */
+function discordBotSettings(raw: unknown, current: DiscordBotSettings): DiscordBotSettings {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const next = { ...current };
+  const snowflake = (value: unknown, label: string) => {
+    const id = String(value ?? '').trim();
+    if (id && !/^\d{15,25}$/.test(id)) throw badRequest(`${label} 格式不对`);
+    return id;
+  };
+  const bool = (key: keyof DiscordBotSettings) => {
+    if (key in r) (next as unknown as Record<string, unknown>)[key] = r[key] === true;
+  };
+  if ('opsChannelId' in r) next.opsChannelId = snowflake(r.opsChannelId, '运营频道');
+  for (const key of ['opsBoard', 'riskDaily', 'ctaScheduledEvents', 'battleHints', 'voiceTracking', 'roleSync', 'nicknameSync'] as const) bool(key);
+  if ('riskDailyHourUtc' in r) {
+    const hour = Number(r.riskDailyHourUtc);
+    if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw badRequest('风控日报时间必须是 0-23 点');
+    next.riskDailyHourUtc = hour;
+  }
+  if ('battleHintMinPercent' in r) {
+    const pct = Number(r.battleHintMinPercent);
+    if (!Number.isInteger(pct) || pct < 1 || pct > 100) throw badRequest('疑似战斗命中比例必须是 1-100');
+    next.battleHintMinPercent = pct;
+  }
+  if ('voiceChannelIds' in r) next.voiceChannelIds = ids(r.voiceChannelIds, '语音频道').slice(0, 30);
+  if ('stripRoleIds' in r) next.stripRoleIds = ids(r.stripRoleIds, '离会撤掉的身份组').slice(0, 30);
+  if ('guildRoles' in r) {
+    if (!Array.isArray(r.guildRoles)) throw badRequest('公会身份组格式不对');
+    const rows: GuildRoleMap[] = [];
+    const seen = new Set<string>();
+    for (const row of r.guildRoles as Array<Record<string, unknown>>) {
+      const albionGuildId = String(row?.albionGuildId ?? '').trim();
+      const roleId = String(row?.roleId ?? '').trim();
+      if (!albionGuildId && !roleId) continue;
+      if (!/^[A-Za-z0-9_-]{10,32}$/.test(albionGuildId)) throw badRequest(`公会 ID 格式不对：${albionGuildId || '（空）'}`);
+      if (!/^\d{15,25}$/.test(roleId)) throw badRequest(`身份组 ID 格式不对：${roleId || '（空）'}`);
+      if (seen.has(albionGuildId)) throw badRequest('同一个公会只能对应一个身份组');
+      seen.add(albionGuildId);
+      rows.push({ albionGuildId, roleId });
+    }
+    next.guildRoles = rows.slice(0, 10);
+  }
+  return next;
 }
 
 const NAME_RE = /^[A-Za-z0-9_\- ]{1,40}$/;

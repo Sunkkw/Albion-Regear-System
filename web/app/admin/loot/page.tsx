@@ -2,7 +2,7 @@
 
 import { tr } from '@/lib/i18n';
 import clsx from 'clsx';
-import { Bell, ClipboardPaste, Coins, Download, FileSpreadsheet, Lock, PackageSearch, Settings2, SlidersHorizontal, Trash2, Unlock } from 'lucide-react';
+import { Bell, ClipboardPaste, Coins, Download, FileSpreadsheet, Lock, PackageSearch, Settings2, SlidersHorizontal, Trash2, Unlock, Upload } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, del, post, put, useApi } from '@/lib/api';
 import { silver, silverShort, utc } from '@/lib/format';
@@ -11,6 +11,8 @@ import { LootRulesEditor, LootStatus, LootThread, REASON_LABELS, sendLootMessage
 import { Confirm, Empty, ErrorBox, Loading, Modal, PageHeader, Spinner, Stat, useToast } from '@/components/ui';
 import { Lightbox } from '@/components/attendance';
 import { Select } from '@/components/select';
+import { useMe } from '@/components/shell';
+import { ChannelSelect, ChannelsProvider } from '@/components/bot';
 
 interface DayRow {
   date: string;
@@ -142,7 +144,8 @@ export default function AdminLootPage() {
   const [guild, setGuild] = useState('');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
-  const [modal, setModal] = useState<null | 'paste' | 'rules' | 'settings' | 'deduct' | 'notify' | 'close' | 'waive' | 'export' | 'missing'>(null);
+  const [modal, setModal] = useState<null | 'paste' | 'rules' | 'settings' | 'deduct' | 'notify' | 'close' | 'waive' | 'export' | 'missing' | 'discord'>(null);
+  const isAdmin = useMe().member.isAdmin;
 
   // 打开时默认最近一天
   useEffect(() => {
@@ -223,6 +226,12 @@ export default function AdminLootPage() {
               <Download className="h-4 w-4" />
               {tr('下载拾取日志')}
             </button>
+            {isAdmin && (
+              <button className="btn-ghost" onClick={() => setModal('discord')}>
+                <Upload className="h-4 w-4" />
+                {tr('DC 上传面板')}
+              </button>
+            )}
             <button className="btn-ghost" onClick={() => setModal('settings')}>
               <Settings2 className="h-4 w-4" />
               {tr('设置')}
@@ -434,6 +443,7 @@ export default function AdminLootPage() {
 
       {modal === 'paste' && date && <PasteModal date={date} onClose={() => setModal(null)} onDone={refresh} />}
       {modal === 'missing' && <MissingExportModal days={dayList} date={date} onClose={() => setModal(null)} />}
+      {modal === 'discord' && <DiscordPanelModal onClose={() => setModal(null)} />}
       {modal === 'export' && <ExportModal date={date ?? todayUtc()} onClose={() => setModal(null)} />}
       {modal === 'rules' && view && <DayRulesModal view={view} onClose={() => setModal(null)} act={act} />}
       {modal === 'settings' && <SettingsModal onClose={() => setModal(null)} onSaved={refresh} />}
@@ -914,6 +924,48 @@ const LOOT_EXPORT_MAX_DAYS = 62;
 const lootLogUrl = (from: string, to: string) => `/api/admin/loot/pickups/export?from=${from}&to=${to}`;
 
 /** 下载拾取日志：选日期范围，每场去掉重复，包括对面公会的 */
+/** 把「上传拾取日志」面板发到一个 DC 频道：有 Looter 标签的人点按钮后在那个频道发文件，机器人自动归到那一天 */
+function DiscordPanelModal({ onClose }: { onClose: () => void }) {
+  const toast = useToast();
+  const [channel, setChannel] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={tr('发上传面板到 DC')}
+      footer={
+        <>
+          <button className="btn-ghost" onClick={onClose}>{tr('取消')}</button>
+          <button
+            className="btn-primary"
+            disabled={!channel || busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await post('/admin/loot/discord-panel', { channelId: channel });
+                toast.ok(tr('已发到 DC'));
+                onClose();
+              } catch (e) {
+                toast.error(e);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? <Spinner /> : tr('发送')}
+          </button>
+        </>
+      }
+    >
+      <ChannelsProvider>
+        <p className="mb-3 text-sm text-slate-400">{tr('频道里会出现一条带「我要上传」按钮的消息。有 Looter 标签的人点按钮后，5 分钟内在这个频道发拾取日志文件，机器人按文件里的时间自动归到那一天并回复结果。')}</p>
+        <ChannelSelect platform="discord" value={channel} onChange={setChannel} placeholder={tr('选频道')} />
+      </ChannelsProvider>
+    </Modal>
+  );
+}
+
 function ExportModal({ date, onClose }: { date: string; onClose: () => void }) {
   const [from, setFrom] = useState(date);
   const [to, setTo] = useState(date);

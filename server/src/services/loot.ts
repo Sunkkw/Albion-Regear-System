@@ -788,6 +788,7 @@ export async function notifyLootDue(actor: Actor, date: string, players?: unknow
       notifyMember(due.memberId!, {
         kind: 'loot',
         href: '/loot',
+        actions: lootDueActions(due.id),
         zh: `📦 查 loot（${date}）：${p.name} 还有 ${p.missingCount} 件 loot 没交到公会箱子（估值约 ${value} 银）\n${list('zh')}${more > 0 ? `\n…等 ${more} 种` : ''}\n交了之后在网站「我的 loot」点「我已交」；有问题可以在那里申诉。`,
         en: `📦 Loot check (${date}): ${p.name} still has ${p.missingCount} loot item(s) not deposited to the guild chest (est. ${value} silver)\n${list('en')}${more > 0 ? `\n…and ${more} more` : ''}\nAfter depositing, click "I've deposited" under "My loot" on the site; you can also dispute there.`,
         ko: `📦 루트 확인 (${date}): ${p.name} 님이 길드 상자에 넣지 않은 루트가 ${p.missingCount}개 있습니다 (추정 ${value} 실버)\n${list('ko')}${more > 0 ? `\n…외 ${more}종` : ''}\n넣은 후 사이트의 "내 루트"에서 "넣었어요"를 눌러 주세요. 이의가 있으면 거기서 신청할 수 있습니다.`,
@@ -799,6 +800,22 @@ export async function notifyLootDue(actor: Actor, date: string, players?: unknow
   const skippedUnbound = result.players.filter(p => p.missingCount > 0 && !dueOf.get(p.key)?.memberId && !dueOf.get(p.key)?.waivedAll).length;
   await audit(actor, 'loot.notify', date, { sent: targets.length, unbound: skippedUnbound });
   return { sent: targets.length, unbound: skippedUnbound };
+}
+
+/** 催交私信上的按钮（DC）：我已交（只是给管理的提示）/ 留言申诉（弹表单） */
+export function lootDueActions(dueId: string) {
+  return [
+    { value: `ld:done:${dueId}`, zh: '✅ 我已交到箱子', en: "✅ I've deposited", ko: '✅ 상자에 넣었어요', style: 3 as const },
+    { value: `ld:msg:${dueId}`, zh: '💬 留言申诉', en: '💬 Message / dispute', ko: '💬 메시지 / 이의 신청', style: 2 as const },
+  ];
+}
+
+/** 拾取日志的日期：本公会拾取时间的中位数那天（UTC）；没有本公会拾取 → null */
+export async function lootFileDate(text: string): Promise<string | null> {
+  const rows = parseLootCsv(text);
+  const guilds = lootGuildSet(await getSettings());
+  const times = rows.filter(r => guilds.has(lower(r.looterGuild))).map(r => r.at.getTime()).sort((a, b) => a - b);
+  return times.length ? new Date(times[Math.floor(times.length / 2)]).toISOString().slice(0, 10) : null;
 }
 
 /* ------------------------------ 扣 BA币 ------------------------------ */

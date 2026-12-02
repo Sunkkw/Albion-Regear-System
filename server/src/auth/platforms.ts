@@ -57,7 +57,9 @@ export async function discordExchange(code: string): Promise<PlatformUser> {
 
 export async function discordMembership(guildId: string, userId: string): Promise<GuildMembership | null> {
   if (!config.discord.botToken) throw new PlatformError('没有配置 DISCORD_BOT_TOKEN');
-  const response = await fetch(`https://discord.com/api/v10/guilds/${guildId}/members/${userId}`, {
+  // 可用 DISCORD_API_BASE 覆盖（测试用假服务器，和 discordRest 一样）
+  const base = (process.env.DISCORD_API_BASE?.trim() || 'https://discord.com/api/v10').replace(/\/+$/, '');
+  const response = await fetch(`${base}/guilds/${guildId}/members/${userId}`, {
     headers: { Authorization: `Bot ${config.discord.botToken}` },
     signal: AbortSignal.timeout(10_000),
   }).catch(error => {

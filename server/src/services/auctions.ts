@@ -1,4 +1,5 @@
 import type { Auction, AuctionBid, Member } from '@prisma/client';
+import { EventEmitter } from 'node:events';
 import prisma from '../db';
 import { badRequest, forbidden, notFound } from '../http';
 import { uploadUrl } from '../lib/uploads';
@@ -46,6 +47,11 @@ export interface AuctionItem {
 }
 
 const auctionQueue = <T>(id: string, task: () => Promise<T>) => serialBy(`auction:${id}`, task);
+
+/** 拍卖有变化（出价 / 撤回 / 结算 / 下架 / 作废）：DC 展示卡片挂在这上面原地刷新 */
+export const auctionBus = new EventEmitter();
+auctionBus.setMaxListeners(0);
+const changed = (id: string) => auctionBus.emit('change', id);
 const fmt = (n: number) => n.toLocaleString('en-US');
 
 async function balanceOf(memberId: string) {
@@ -220,6 +226,7 @@ export async function placeBid(member: Member, auctionId: string, rawAmount: unk
     return top && top.memberId !== member.id ? { memberId: top.memberId, title: auction.title, silver: auction.currency === 'silver' } : null;
   });
   await audit({ id: member.id, name: member.displayName }, 'auction.bid', auctionId, { amount });
+  changed(auctionId);
   if (outbid) {
     inBackground(() =>
       notifyMember(outbid.memberId, {
@@ -245,6 +252,7 @@ export async function withdrawBid(member: Member, auctionId: string) {
     if (!count) throw badRequest('你还没有出价');
   });
   await audit({ id: member.id, name: member.displayName }, 'auction.bid-withdraw', auctionId);
+  changed(auctionId);
 }
 
 /* ------------------------------ 结算 ------------------------------ */
@@ -373,7 +381,10 @@ export async function settleAuction(auctionId: string, now = new Date()) {
 export async function settleDueAuctions(now = new Date()) {
   if (!(await auctionsEnabled())) return { settled: 0 };
   const due = await prisma.auction.findMany({ where: { status: 'active', endTime: { lte: now } }, select: { id: true } });
-  for (const a of due) await settleAuction(a.id, now).catch(error => console.error('[auction] 结算失败:', a.id, (error as Error).message));
+  for (const a of due) {
+    await settleAuction(a.id, now).catch(error => console.error('[auction] 结算失败:', a.id, (error as Error).message));
+    changed(a.id);
+  }
   return { settled: due.length };
 }
 
@@ -423,6 +434,7 @@ export async function cancelAuction(member: Member, id: string, reason: unknown)
     await prisma.auction.update({ where: { id }, data: { status: 'cancelled', cancelReason: note || null, cancelledBy: member.displayName, endedAt: new Date() } });
   });
   await audit({ id: member.id, name: member.displayName }, 'auction.cancel', id, { reason: note || undefined });
+  changed(id);
 }
 
 /** 作废成交（管理员，比如赢家不补银币）：买家扣的 BA币 退回，卖家收到的扣回（卖家余额不够就不让作废） */
@@ -450,6 +462,7 @@ export async function voidSale(member: Member, id: string, reason: unknown) {
     })
   );
   await audit({ id: member.id, name: member.displayName }, 'auction.void', id, { reason: note, refunded: auction.paidPoints });
+  changed(id);
 }
 
 /* ------------------------------ 查看 ------------------------------ */
@@ -518,6 +531,12 @@ function view(a: FullAuction, viewer: Member, now: Date, enabled: boolean) {
 }
 
 export type AuctionView = ReturnType<typeof view>;
+
+/** 不带任何人视角的公开信息（DC 展示卡片用）：暗标截止前不含金额 */
+export async function auctionPublicView(id: string, now = new Date()) {
+  const a = await prisma.auction.findUnique({ where: { id }, include: INCLUDE });
+  return a ? view(a as FullAuction, { id: '', isAdmin: false } as Member, now, true) : null;
+}
 
 /** 列表：进行中的全部 + 最近 60 天结束的 + 跟我有关的（开拍 / 出过价 / 拍到） */
 export async function listAuctions(viewer: Member, now = new Date()) {

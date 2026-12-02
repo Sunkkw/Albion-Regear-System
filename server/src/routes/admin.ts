@@ -116,6 +116,10 @@ import { langOf } from '../lib/lang';
 import { baseOf, listPriceBases, priceBaseDetail, refreshBase, setGroupPrice, setGrouped, setItemPrice } from '../services/prices';
 import { closeLootDay, deductLoot, deleteChestPaste, deleteLootUpload, listLootDays, lootDayRows, lootPickupExportRows, lootDayView, lootSettingsView, markLootDoneByStaff, notifyLootDue, pasteChestLog, setLootAlias, setLootDeathOffset, setLootDayRules, waiveLoot } from '../services/loot';
 import { LOOT_MESSAGE_IMAGES_MAX, postStaffLootMessage, staffLootThread } from '../services/lootMessages';
+import { applyRoleChanges, dismissRoleChanges, listRoleChanges, scanRoleChanges } from '../services/discordRoles';
+import { postAuctionCard } from '../services/auctionCard';
+import { postLootUploadPanel } from '../services/lootBot';
+import { ctaVoiceReport } from '../services/voice';
 
 const router = Router();
 router.use(requireAdminPath);
@@ -951,6 +955,15 @@ router.post('/giveaways/:id/cancel', route(async req => (await cancelGiveaway(ac
 /* ============================== Ticket ============================== */
 
 router.get('/tickets', route(async req => ({ tickets: await listTickets(q(req.query.status)) })));
+/* DC 身份组同步（只有管理员）：待确认列表、立即扫描、确认执行、忽略 */
+router.get('/discord-roles', route(req => listRoleChanges(q(req.query.status) ?? 'pending')));
+router.post('/discord-roles/scan', route(() => scanRoleChanges()));
+router.post('/discord-roles/apply', route(req => applyRoleChanges(actorOf(req), req.body?.ids)));
+router.post('/discord-roles/dismiss', route(req => dismissRoleChanges(actorOf(req), req.body?.ids)));
+/* 拍卖展示卡片发到 DC（只有管理员，成员不能发） */
+router.post('/auctions/:id/discord', route(req => postAuctionCard(actorOf(req), req.params.id, str(req.body?.channelId, '频道', { max: 25 }))));
+/* 查 loot 上传面板发到 DC */
+router.post('/loot/discord-panel', route(req => postLootUploadPanel(actorOf(req), str(req.body?.channelId, '频道', { max: 25 }))));
 router.post('/tickets/panel', route(async req => publishPanel(actorOf(req), str(req.body?.channelId, '频道', { max: 25 }))));
 router.post(
   '/tickets/:id/archive',
@@ -1029,6 +1042,7 @@ router.get(
 router.post('/cta/events/:id/battles', route(req => bindBattle(actorOf(req), req.params.id, req.body?.battleId)));
 router.delete('/cta/events/:id/battles/:battleId', route(req => unbindBattle(actorOf(req), req.params.id, int(req.params.battleId, '战斗 ID', { min: 1 }))));
 router.get('/cta/events/:id/check', route(req => eventCheck(req.params.id)));
+router.get('/cta/events/:id/voice', route(req => ctaVoiceReport(req.params.id)));
 router.get(
   '/cta/events/:id/report',
   route(req => ctaPostBattleReport(req.params.id, { minIp: req.query.minIp ? Number(req.query.minIp) : undefined }))

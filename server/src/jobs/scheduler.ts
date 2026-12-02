@@ -8,6 +8,9 @@ import { ensureState, refreshRegion } from '../lib/priceRefreshService';
 import { msUntilNextUtcHour } from '../lib/priceRefreshService';
 import { offloadOldUploads, relieveDiskPressure } from '../lib/uploadOffload';
 import { backupToCos } from '../lib/dbBackup';
+import { runDiscordOps } from '../services/discordOps';
+import { scanRoleChanges } from '../services/discordRoles';
+import { pruneVoiceSessions } from '../services/voice';
 
 /** 每天几点（UTC）备份数据库到 COS：20:00 UTC = 北京 04:00 / 首尔 05:00，人最少 */
 const BACKUP_UTC_HOUR = 20;
@@ -37,23 +40,26 @@ const JOBS: Job[] = [
   { name: 'uploads', label: `旧截图搬到 COS（本地留 ${config.uploadsLocalDays} 天）`, everyMs: 6 * 3600_000, firstDelayMs: 2 * 60_000, run: () => offloadOldUploads() },
   { name: 'backup', label: '数据库每日备份到 COS', everyMs: 24 * 3600_000, firstDelayMs: msUntilNextUtcHour(BACKUP_UTC_HOUR), run: () => backupToCos() },
   { name: 'cleanup', label: '清理过期的登录会话和验证码', everyMs: 24 * 3600_000, firstDelayMs: 10 * 60_000, run: () => cleanupExpired() },
+  { name: 'discordOps', label: 'DC 运营频道（待办看板 / 疑似战斗 / 风控日报）', everyMs: 5 * 60_000, firstDelayMs: 90_000, run: () => runDiscordOps() },
+  { name: 'discordRoles', label: 'DC 身份组同步（算出待确认的变更）', everyMs: 6 * 3600_000, firstDelayMs: 20 * 60_000, run: () => scanRoleChanges() },
   { name: 'disk', label: `磁盘快满（≥${config.diskHighPercent}%）时提前搬到 COS`, everyMs: 30 * 60_000, firstDelayMs: 3 * 60_000, run: () => relieveDiskPressure() },
 ];
 
 /** 过期的会话直接删；验证码过期一天后再删（发码的 60 秒限流只看最近的，留一天方便查问题）；站内通知已读 60 天 / 全部 180 天后清理 */
 async function cleanupExpired() {
   const now = Date.now();
-  const [sessions, codes, readNotifs, oldNotifs] = await Promise.all([
+  const [sessions, codes, readNotifs, oldNotifs, voice] = await Promise.all([
     prisma.session.deleteMany({ where: { expiresAt: { lt: new Date(now) } } }),
     prisma.verifyCode.deleteMany({ where: { expiresAt: { lt: new Date(now - 24 * 3600_000) } } }),
     prisma.notification.deleteMany({ where: { readAt: { not: null, lt: new Date(now - 60 * 86400_000) } } }),
     prisma.notification.deleteMany({ where: { createdAt: { lt: new Date(now - 180 * 86400_000) } } }),
+    pruneVoiceSessions(now),
   ]);
-  return { sessions: sessions.count, verifyCodes: codes.count, notifications: readNotifs.count + oldNotifs.count };
+  return { sessions: sessions.count, verifyCodes: codes.count, notifications: readNotifs.count + oldNotifs.count, voiceSessions: voice };
 }
 
 /** 这些任务自己不写 JobState，由 runJob 代写 */
-const MARKED_BY_RUNNER = new Set(['catalog', 'roles', 'uploads', 'icons', 'disk', 'backup', 'cleanup']);
+const MARKED_BY_RUNNER = new Set(['catalog', 'roles', 'uploads', 'icons', 'disk', 'backup', 'cleanup', 'discordOps', 'discordRoles']);
 const running = new Set<string>();
 const timers: NodeJS.Timeout[] = [];
 
