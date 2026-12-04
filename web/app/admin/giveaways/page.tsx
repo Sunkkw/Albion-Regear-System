@@ -2,7 +2,7 @@
 
 import { tr } from '@/lib/i18n';
 import clsx from 'clsx';
-import { Coins, Gift, Plus, RotateCcw, Trophy, Undo2, Users, X } from 'lucide-react';
+import { Coins, Gift, Megaphone, Plus, RotateCcw, Trophy, Undo2, Users, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { post, qs, useApi } from '@/lib/api';
 import { utc } from '@/lib/format';
@@ -14,6 +14,7 @@ interface Winner {
   id: string;
   round: number;
   credited: boolean;
+  linked: boolean;
   revokedAt: string | null;
   revokedBy: string | null;
   revokeDebit: number | null;
@@ -148,7 +149,7 @@ function Giveaways() {
                           <Undo2 className="h-3.5 w-3.5" />{' '}{tr('撤回')}</button>
                       </>
                     ) : (
-                      <span className="text-xs text-slate-500">{tr('未入账（没有网站账号）')}</span>
+                      <span className={clsx('text-xs', w.linked ? 'text-amber-300' : 'text-slate-500')}>{w.linked ? tr('未入账，点「补发 BA币」') : tr('未入账（没有网站账号）')}</span>
                     )}
                   </div>
                 ))}
@@ -175,6 +176,35 @@ function Giveaways() {
                   <button className="btn-success btn-sm" onClick={() => setConfirm({ kind: 'draw', g })}>
                     <Trophy className="h-3.5 w-3.5" />{' '}{tr('立即开奖')}</button>
                 </>
+              )}
+              {g.status === 'ended' && g.coinAmount != null && g.winners.some(w => !w.credited && !w.revokedAt && w.linked) && (
+                <button
+                  className="btn-success btn-sm"
+                  onClick={async () => {
+                    try {
+                      const r = await post<{ credited: number }>(`/admin/giveaways/${g.id}/credit-missing`, {});
+                      toast.ok(tr('已补发 {0} 人', r.credited));
+                    } catch (e) {
+                      toast.error(e);
+                    }
+                    void reload();
+                  }}
+                >
+                  <Coins className="h-3.5 w-3.5" />{' '}{tr('补发 BA币')}</button>
+              )}
+              {g.status === 'ended' && g.winners.length > 0 && (
+                <button
+                  className="btn-ghost btn-sm"
+                  onClick={async () => {
+                    try {
+                      await post(`/admin/giveaways/${g.id}/reannounce`, {});
+                      toast.ok(tr('开奖公告已重发'));
+                    } catch (e) {
+                      toast.error(e);
+                    }
+                  }}
+                >
+                  <Megaphone className="h-3.5 w-3.5" />{' '}{tr('重发公告')}</button>
               )}
               {g.status === 'ended' && g.entries > g.winners.length && (
                 <button

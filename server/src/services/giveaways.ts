@@ -326,23 +326,58 @@ async function drawInto(g: FullGiveaway, count: number, round: number) {
     count
   );
   if (picked.length) await prisma.giveawayWinner.createMany({ data: picked.map(e => ({ giveawayId: g.id, entryId: e.id, round })) });
-  if (g.coinAmount) await creditWinners(g, picked);
+  // 发币失败不能打断开奖：中奖名单已经存了，公告照发；没入账的人后台能「补发 BA币」
+  if (g.coinAmount) await creditPending(g).catch(error => console.error('[giveaway] 发 BA币失败:', (error as Error).message));
   return picked.map(e => ({ platform: e.platform, platformUserId: e.platformUserId, name: entryName(e) }));
 }
 
-/** 抽 BA币：给这批中奖者入账（没钱包的跳过，参与时已经挡掉了，正常不会有） */
-async function creditWinners(g: Giveaway, picked: GiveawayEntry[]) {
-  const amount = g.coinAmount!;
-  for (const e of picked) {
-    if (!e.memberId) continue;
-    const memberId = e.memberId;
-    await prisma.$transaction(async tx => {
-      const credit = await tx.pointsLedger.create({
-        data: { memberId, delta: amount, kind: 'giveaway', giveawayId: g.id, note: `抽奖中奖：${g.prize}`.slice(0, 200) },
-      });
-      await tx.giveawayWinner.update({ where: { giveawayId_entryId: { giveawayId: g.id, entryId: e.id } }, data: { creditId: credit.id } });
-    });
-    const shown = amount.toLocaleString('en-US');
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * 给这个抽奖里还没入账的中奖者发 BA币（没撤回、有钱包、creditId 为空的）。
+ * 开奖 / 重抽后自动调，后台「补发 BA币」也调它；已经发过的不会重复发。
+ * 每个人单独一笔、单独重试：SQLite 被别的任务（同步阵亡 / 战斗）锁住几秒时，一个人失败不影响其他人。
+ */
+async function creditPending(g: Giveaway) {
+  const amount = g.coinAmount;
+  if (!amount) return { credited: 0, failed: 0 };
+  const credited: string[] = [];
+  let failed = 0;
+  await walletSerial(async () => {
+    const pending = await prisma.giveawayWinner.findMany({ where: { giveawayId: g.id, creditId: null, revokedAt: null }, include: { entry: true } });
+    for (const w of pending) {
+      const memberId = w.entry.memberId;
+      if (!memberId) continue;
+      let ok = false;
+      for (let attempt = 1; attempt <= 4 && !ok; attempt += 1) {
+        try {
+          await prisma.$transaction(
+            async tx => {
+              // 事务里再确认一次没发过（并发的「补发」和重试都不会发两次）
+              const fresh = await tx.giveawayWinner.findUnique({ where: { id: w.id }, select: { creditId: true, revokedAt: true } });
+              if (!fresh || fresh.creditId || fresh.revokedAt) return;
+              const credit = await tx.pointsLedger.create({
+                data: { memberId, delta: amount, kind: 'giveaway', giveawayId: g.id, note: `抽奖中奖：${g.prize}`.slice(0, 200) },
+              });
+              await tx.giveawayWinner.update({ where: { id: w.id }, data: { creditId: credit.id } });
+            },
+            { maxWait: 20_000, timeout: 30_000 }
+          );
+          ok = true;
+        } catch (error) {
+          console.warn(`[giveaway] 给 ${entryName(w.entry)} 发 BA币失败（第 ${attempt} 次）:`, (error as Error).message);
+          if (attempt < 4) await sleep(attempt * 3000);
+        }
+      }
+      if (!ok) {
+        failed += 1;
+        continue;
+      }
+      credited.push(memberId);
+    }
+  });
+  const shown = amount.toLocaleString('en-US');
+  for (const memberId of credited)
     inBackground(() =>
       notifyMember(memberId, {
         kind: 'giveaway',
@@ -352,7 +387,32 @@ async function creditWinners(g: Giveaway, picked: GiveawayEntry[]) {
         ko: `🎉 「${g.prize}」에 당첨되었습니다 — ${shown} BA코인이 지갑에 지급되었습니다`,
       })
     );
-  }
+  return { credited: credited.length, failed };
+}
+
+/** 后台「补发 BA币」：给开奖时没入账成功的中奖者补发 */
+export async function creditMissingWinners(actor: Actor, id: string) {
+  const g = await prisma.giveaway.findUnique({ where: { id } });
+  if (!g) throw notFound('没有这个抽奖');
+  if (!g.coinAmount) throw badRequest('只有 BA币抽奖需要发币');
+  if (g.status !== 'ended') throw badRequest('开奖之后才能补发');
+  const result = await creditPending(g);
+  if (result.credited) await audit(actor, 'giveaway.credit_missing', id, result);
+  if (result.failed) throw badRequest(`补发了 ${result.credited} 人，还有 ${result.failed} 人失败（数据库忙），稍后再点一次`);
+  return result;
+}
+
+/** 重发开奖公告（DC + KOOK，列出所有没撤回的中奖者）：开奖时公告没发出去时用 */
+export async function reannounceGiveaway(actor: Actor, id: string) {
+  const g = await prisma.giveaway.findUnique({ where: { id }, include: { posts: true } });
+  if (!g) throw notFound('没有这个抽奖');
+  if (g.status !== 'ended') throw badRequest('开奖之后才能发公告');
+  const rows = await prisma.giveawayWinner.findMany({ where: { giveawayId: id, revokedAt: null }, include: { entry: true }, orderBy: [{ round: 'asc' }, { wonAt: 'asc' }] });
+  const winners = rows.map(w => ({ platform: w.entry.platform, platformUserId: w.entry.platformUserId, name: entryName(w.entry) }));
+  await refreshCards(id);
+  await announce(g, winners, false);
+  await audit(actor, 'giveaway.reannounce', id, { winners: winners.map(w => w.name) });
+  return { winners: winners.length };
 }
 
 /** 开奖（到时间自动开，或管理员手动提前开） */
@@ -362,7 +422,15 @@ export async function drawGiveaway(id: string, actor?: Actor) {
   if (claimed.count === 0) throw badRequest('这个抽奖已经开过奖或已取消');
   cancelPendingRefresh(id);
   const g = await prisma.giveaway.findUniqueOrThrow({ where: { id }, include: { posts: true } });
-  const winners = await drawInto(g, g.winnerCount, 1);
+  let winners: WinnerView[];
+  try {
+    winners = await drawInto(g, g.winnerCount, 1);
+  } catch (error) {
+    // 中奖名单都没存下来：退回进行中，定时任务下一轮再开
+    if ((await prisma.giveawayWinner.count({ where: { giveawayId: id } })) === 0)
+      await prisma.giveaway.update({ where: { id }, data: { status: 'active', endedAt: null } }).catch(() => undefined);
+    throw error;
+  }
   await refreshCards(id);
   await announce(g, winners, false);
   await audit(actor ?? { id: 'system', name: '系统' }, 'giveaway.draw', id, { winners: winners.map(w => w.name) });
@@ -492,6 +560,7 @@ export async function listGiveaways(status?: string) {
         platformName: w.entry.platformName,
         gameName: w.entry.gameName,
         credited: Boolean(w.creditId),
+        linked: Boolean(w.entry.memberId),
         revokedAt: w.revokedAt,
         revokedBy: w.revokedBy,
         revokeDebit: w.revokeDebit,
