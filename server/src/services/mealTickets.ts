@@ -5,7 +5,7 @@ import { uploadUrl } from '../lib/uploads';
 import { splitItemId } from '../lib/itemNames';
 import { resolveUnitPrice } from '../lib/regearPricing';
 import { assertNotSelfCredit, audit, type Actor } from './audit';
-import { itemJsonPatterns, slotOfItem } from './catalog';
+import { itemMatchSql, itemSearchIds, slotOfItem } from './catalog';
 import { getRegearPriceIndex } from './prices';
 import { assignMissingLockers, getLockerLayout, lockerSortKey } from './lockers';
 import { inBackground, noticeMealAssigned, noticeMealDelivered, noticeMealOnSite, noticeMealOnSiteVoided, noticeMealRejected, noticeMealReturned } from './notify';
@@ -343,13 +343,23 @@ export async function listMealTickets(filters: { status?: string; q?: string; gu
   if (selectedGuilds.length) andParts.push({ member: await guildMembersWhere(selectedGuilds) });
   if (statuses.length) andParts.push({ status: { in: statuses } });
   if (filters.q) {
+    // 物品名：哪些人申请了这个东西（先用 SQL 一遍找出饭票 ID，只在选中的状态里找）
+    const match = itemMatchSql('t.itemsJson', await itemSearchIds(filters.q));
+    const itemIds = match
+      ? (
+          await prisma.$queryRawUnsafe<{ id: string }[]>(
+            `SELECT t.id FROM "MealTicket" t WHERE ${statuses.length ? `t.status IN (${statuses.map(() => '?').join(',')}) AND ` : ''}${match.sql}`,
+            ...statuses,
+            ...match.args
+          )
+        ).map(r => r.id)
+      : [];
     andParts.push({
       OR: [
         { request: { contains: filters.q } },
         { member: { displayName: { contains: filters.q } } },
         { member: { characters: { some: { name: { contains: filters.q } } } } },
-        // 物品名：哪些人申请了这个东西
-        ...(await itemJsonPatterns(filters.q)).map(p => ({ itemsJson: { contains: p } })),
+        ...(itemIds.length ? [{ id: { in: itemIds } }] : []),
       ],
     });
   }

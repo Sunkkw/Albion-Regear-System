@@ -11,7 +11,7 @@ import { adminResetPassword } from '../services/accounts';
 import { gameName, MEMBER_WITH_CHARACTERS, memberSummary, setPermissionGrant, setTag, unbindCharacter } from '../services/members';
 import { clearLockerSet, importLockers, lockerOverview, saveLockerLayout, setLocker, suggestLocker } from '../services/lockers';
 import { listGuildEvents } from '../services/guildEvents';
-import { approveClaims, claimIdsInGuild, claimWhere, editClaimItems, itemLabels, parseItems, reapplyRulesToOpenClaims, rejectClaims, repriceOpenClaims, returnClaimsToPending, serializeClaims } from '../services/claims';
+import { approveClaims, claimPage, editClaimItems, itemLabels, parseItems, reapplyRulesToOpenClaims, rejectClaims, repriceOpenClaims, returnClaimsToPending, serializeClaims } from '../services/claims';
 import { cancelCutoff, createCutoff, getCutoff, listCutoffs, markDelivered, renameCutoff, takeCutoff, undoTake } from '../services/cutoff';
 import {
   approveMealTicket,
@@ -72,7 +72,7 @@ import { cancelGiveaway, createGiveaway, creditMissingWinners, drawGiveaway, giv
 import { archiveTicket, listTickets, publishPanel, ticketTranscriptFile } from '../services/tickets';
 import { botStatus } from '../bot/events';
 import { adminDashboard } from '../services/dashboard';
-import { itemJsonPatterns } from '../services/catalog';
+import { itemSearchIds } from '../services/catalog';
 import { adminCharts, chartUnit } from '../services/dashboardCharts';
 import { discordChannels } from '../bot/discordRest';
 import { kookChannels } from '../bot/kookRest';
@@ -210,26 +210,17 @@ router.get(
       mode: q(req.query.mode),
       tag: q(req.query.tag),
       q: q(req.query.q),
-      itemPatterns: await itemJsonPatterns(q(req.query.q) ?? ''),
+      items: await itemSearchIds(q(req.query.q) ?? ''),
       memberId: q(req.query.memberId),
+      guild: q(req.query.guild),
       ...parseRange(req.query as Record<string, unknown>),
     };
     const page = Math.max(Number(req.query.page) || 1, 1);
     const pageSize = Math.min(Math.max(Number(req.query.pageSize) || 24, 1), 200);
-    const where = claimWhere(filters);
-    const guild = q(req.query.guild);
-    if (guild) where.id = { in: await claimIdsInGuild(guild) };
-    const [total, claims, counts] = await Promise.all([
-      prisma.claim.count({ where }),
-      prisma.claim.findMany({
-        where,
-        orderBy: { createdAt: filters.status === 'pending' ? 'asc' : 'desc' },
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-        include: { member: { include: { tags: true } }, cutoff: true },
-      }),
-      prisma.claim.groupBy({ by: ['status'], _count: true }),
-    ]);
+    const [{ total, ids }, counts] = await Promise.all([claimPage(filters, page, pageSize), prisma.claim.groupBy({ by: ['status'], _count: true })]);
+    const rows = await prisma.claim.findMany({ where: { id: { in: ids } }, include: { member: { include: { tags: true } }, cutoff: true } });
+    const byId = new Map(rows.map(c => [c.id, c]));
+    const claims = ids.map(id => byId.get(id)).filter((c): c is NonNullable<typeof c> => Boolean(c));
     const result = await serializeClaims(claims, { withDeath: true, withContext: true });
     const mismatch = await templateMismatches(result.claims.map(c => ({ id: c.id, role: c.role, items: c.items })));
     return {

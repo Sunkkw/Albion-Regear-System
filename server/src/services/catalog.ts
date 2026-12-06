@@ -222,9 +222,10 @@ export async function prefetchIcons(options: { concurrency?: number } = {}) {
  * 「8.1 守卫盔甲」= 只找 8 阶 1 附魔；「守卫盔甲」= 所有阶和附魔。中 / 英 / 韩名都能搜，自定义饭票物品按名字搜。
  * 一个字也能搜，但最多取 limit 件物品（太宽的词只匹配到一部分）。
  */
-export async function itemJsonPatterns(query: string, limit = 150): Promise<string[]> {
+/** base = 不管附魔（itemId 去掉 @n 后相等），exact = itemId 完全相等 */
+export async function itemSearchIds(query: string, limit = 150): Promise<{ base: string[]; exact: string[] }> {
   const q = query.trim();
-  if (!q) return [];
+  if (!q) return { base: [], exact: [] };
   const match = /^(\d)(?:\.(\d))?\s+(.+)$/.exec(q);
   const tier = match ? Number(match[1]) : null;
   const enchant = match?.[2] !== undefined ? Number(match[2]) : null;
@@ -238,11 +239,27 @@ export async function itemJsonPatterns(query: string, limit = 150): Promise<stri
     }),
     prisma.mealMenuItem.findMany({ where: { name: { contains: text } }, select: { itemId: true } }),
   ]);
-  const patterns: string[] = [];
+  const base: string[] = [];
+  const exact: string[] = [];
   for (const { itemId } of rows) {
-    if (enchant === null) patterns.push(`"itemId":"${itemId}"`, `"itemId":"${itemId}@`);
-    else patterns.push(enchant ? `"itemId":"${itemId}@${enchant}"` : `"itemId":"${itemId}"`);
+    if (enchant === null) base.push(itemId);
+    else exact.push(enchant ? `${itemId}@${enchant}` : itemId);
   }
-  for (const c of custom) patterns.push(`"itemId":"${c.itemId}"`);
-  return patterns;
+  for (const c of custom) exact.push(c.itemId);
+  return { base, exact };
+}
+
+/**
+ * SQL 条件：这一列（[{itemId,...}] 的 JSON）里有没有这些物品。每行只用 json_each 解析一遍——
+ * 以前是每件物品一个 LIKE '%"itemId":"…"%'，一个字的搜索词能变成几百个 LIKE，几万行要十几秒。
+ * 没有要找的物品 → null。
+ */
+export function itemMatchSql(column: string, items: { base: string[]; exact: string[] }): { sql: string; args: string[] } | null {
+  const { base, exact } = items;
+  if (!base.length && !exact.length) return null;
+  const id = `json_extract(j.value, '$.itemId')`;
+  const parts: string[] = [];
+  if (exact.length) parts.push(`${id} IN (${exact.map(() => '?').join(',')})`);
+  if (base.length) parts.push(`(CASE instr(${id}, '@') WHEN 0 THEN ${id} ELSE substr(${id}, 1, instr(${id}, '@') - 1) END) IN (${base.map(() => '?').join(',')})`);
+  return { sql: `EXISTS (SELECT 1 FROM json_each(${column}) j WHERE ${parts.join(' OR ')})`, args: [...exact, ...base] };
 }

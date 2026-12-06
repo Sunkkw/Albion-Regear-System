@@ -8,7 +8,7 @@ import { OCB_ITEMS_MAX, OCB_NOTE_MAX } from '../lib/ocbClaim';
 import { getSettings, guildNameOf, ourGuilds, type Settings } from './settings';
 import { audit, isSelf, type Actor } from './audit';
 import { inBackground, noticeClaimsRejected, noticeClaimsReturned, noticePointsCredited } from './notify';
-import { slotOfItem } from './catalog';
+import { itemMatchSql, slotOfItem } from './catalog';
 import { baseOf, getRegearPriceIndex } from './prices';
 import { awakenedAllowed, capItemLevel, isAwakenedWeapon, overRule, slotLimit, type RegearRuleSet } from '../lib/regearLevel';
 import { getRuleSets, ruleSetForClaim, ruleSetForMember } from './regearRules';
@@ -896,53 +896,57 @@ export interface ClaimFilters {
   mode?: string;
   tag?: string;
   q?: string;
-  /** q 当物品名搜时要找的 itemsJson 片段（catalog.itemJsonPatterns） */
-  itemPatterns?: string[];
+  /** q 当物品名搜时要找的装备（catalog.itemSearchIds） */
+  items?: { base: string[]; exact: string[] };
   memberId?: string;
+  /** 自家公会：死亡申请按死亡时所在公会，OCB 按公会名单（都没记的 = 主公会） */
+  guild?: string;
   /** 按死亡 / 破损时间筛 */
   from?: Date | null;
   to?: Date | null;
 }
 
-/**
- * 某个自家公会的申请 ID：死亡申请按死亡时所在公会，OCB 按公会名单（都没记的 = 主公会）。
- */
-export async function claimIdsInGuild(guildId: string): Promise<string[]> {
-  const main = ourGuilds(await getSettings())[0].id;
-  const rows = await prisma.$queryRawUnsafe<{ id: string }[]>(
-    `SELECT c.id FROM "Claim" c
-       LEFT JOIN "Death" d ON d.eventId = c.deathEventId
-       LEFT JOIN "GuildRoster" r ON r.playerId = c.characterId
-     WHERE COALESCE(d.victimGuildId, r.guildId, ?) = ?`,
-    main,
-    guildId
-  );
-  return rows.map(r => r.id);
-}
+const likeArg = (text: string) => `%${text.replace(/[\\%_]/g, m => `\\${m}`)}%`;
 
-export function claimWhere(filters: ClaimFilters): Prisma.ClaimWhereInput {
-  const where: Prisma.ClaimWhereInput = {};
-  if (filters.status) {
-    const list = filters.status.split(',').filter(s => (CLAIM_STATUSES as readonly string[]).includes(s));
-    if (list.length) where.status = { in: list };
+/**
+ * 审核列表的一页：所有筛选在一条 SQL 里做完，只返回这一页的 ID 和总数。
+ * 以前物品名搜索是几百个 itemsJson LIKE、公会筛选是上万个 ID 的 IN，一次要十几秒到半分钟，SQLite 又是串行的，
+ * 期间别的请求（切「已审批」、选时间）全在后面排队。现在物品按 json_each 每条只解析一遍。
+ */
+export async function claimPage(filters: ClaimFilters, page: number, pageSize: number): Promise<{ total: number; ids: string[] }> {
+  const conds: string[] = [];
+  const args: unknown[] = [];
+  const list = (filters.status ?? '').split(',').filter(s => (CLAIM_STATUSES as readonly string[]).includes(s));
+  if (list.length) {
+    conds.push(`c.status IN (${list.map(() => '?').join(',')})`);
+    args.push(...list);
   }
-  if (filters.source === 'death' || filters.source === 'ocb') where.source = filters.source;
-  if (filters.role) where.role = filters.role;
-  if (filters.mode === 'items' || filters.mode === 'points') where.mode = filters.mode;
-  if (filters.memberId) where.memberId = filters.memberId;
-  if (filters.from || filters.to) where.eventTime = { ...(filters.from ? { gte: filters.from } : {}), ...(filters.to ? { lt: filters.to } : {}) };
-  const memberFilter: Prisma.MemberWhereInput = {};
-  if (filters.tag) memberFilter.tags = { some: { tag: filters.tag } };
-  if (Object.keys(memberFilter).length) where.member = memberFilter;
+  if (filters.source === 'death' || filters.source === 'ocb') (conds.push('c.source = ?'), args.push(filters.source));
+  if (filters.role) (conds.push('c.role = ?'), args.push(filters.role));
+  if (filters.mode === 'items' || filters.mode === 'points') (conds.push('c.mode = ?'), args.push(filters.mode));
+  if (filters.memberId) (conds.push('c.memberId = ?'), args.push(filters.memberId));
+  if (filters.from) (conds.push('c.eventTime >= ?'), args.push(filters.from.getTime()));
+  if (filters.to) (conds.push('c.eventTime < ?'), args.push(filters.to.getTime()));
+  if (filters.tag) (conds.push('EXISTS (SELECT 1 FROM "MemberTag" t WHERE t.memberId = c.memberId AND t.tag = ?)'), args.push(filters.tag));
+  if (filters.guild) {
+    const main = ourGuilds(await getSettings())[0].id;
+    conds.push(`COALESCE((SELECT d.victimGuildId FROM "Death" d WHERE d.eventId = c.deathEventId), (SELECT r.guildId FROM "GuildRoster" r WHERE r.playerId = c.characterId), ?) = ?`);
+    args.push(main, filters.guild);
+  }
   if (filters.q) {
-    where.OR = [
-      { characterName: { contains: filters.q } },
-      { member: { displayName: { contains: filters.q } } },
-      // 物品名（路由里先用 itemJsonPatterns 换好）：哪些申请里有这件装备
-      ...(filters.itemPatterns ?? []).map(p => ({ itemsJson: { contains: p } })),
-    ];
+    const ors = [`c.characterName LIKE ? ESCAPE '\\'`, `EXISTS (SELECT 1 FROM "Member" m WHERE m.id = c.memberId AND m.displayName LIKE ? ESCAPE '\\')`];
+    args.push(likeArg(filters.q), likeArg(filters.q));
+    const items = filters.items ? itemMatchSql('c.itemsJson', filters.items) : null;
+    if (items) (ors.push(items.sql), args.push(...items.args));
+    conds.push(`(${ors.join(' OR ')})`);
   }
-  return where;
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  const order = filters.status === 'pending' ? 'ASC' : 'DESC';
+  const [[{ n }], rows] = await Promise.all([
+    prisma.$queryRawUnsafe<{ n: bigint | number }[]>(`SELECT COUNT(*) AS n FROM "Claim" c ${where}`, ...args),
+    prisma.$queryRawUnsafe<{ id: string }[]>(`SELECT c.id FROM "Claim" c ${where} ORDER BY c.createdAt ${order}, c.id ${order} LIMIT ? OFFSET ?`, ...args, pageSize, (page - 1) * pageSize),
+  ]);
+  return { total: Number(n), ids: rows.map(r => r.id) };
 }
 
 /**
