@@ -9,6 +9,7 @@ import { silver, silverShort, utc } from '@/lib/format';
 import { ItemIcon } from '@/components/items';
 import { LootRulesEditor, LootStatus, LootThread, REASON_LABELS, sendLootMessage, type ExcludeReason, type LootDueStatus, type LootMessage, type LootRules } from '@/components/loot';
 import { Confirm, Empty, ErrorBox, Loading, Modal, PageHeader, Spinner, Stat, useToast } from '@/components/ui';
+import { StashStatusChip, type StashStatus } from '@/components/loot-stash';
 import { Lightbox } from '@/components/attendance';
 import { Select } from '@/components/select';
 import { useMe } from '@/components/shell';
@@ -68,6 +69,8 @@ interface Player {
   disputeNote: string | null;
   disputeImages: string[];
   proof: LootProof | null;
+  /** 这一天的滞留在外登记（只是提示，不影响对账） */
+  stashes: Array<{ id: string; status: StashStatus; zone: string; value: number | null }>;
   doneAll: boolean;
   dueId: string | null;
   messageCount: number;
@@ -390,6 +393,7 @@ export default function AdminLootPage() {
                           {p.doneAll && <span className="chip bg-emerald-500/15 text-emerald-300">{tr('手动已交')}</span>}
                           {p.disputeNote && <span className="chip bg-[#d6a85a]/15 text-[#d6a85a]">{tr('申诉')}</span>}
                           {p.proof && <span className="chip bg-sky-500/15 text-sky-300">{tr('截图')}</span>}
+                          {p.stashes.length > 0 && <span className="chip bg-amber-500/15 text-amber-300">{tr('滞留在外')}</span>}
                           {(p.deaths.length > 0 || p.corpseLooted.length > 0) && <span className="chip bg-ink-700 text-slate-300">{tr('带着死了')}</span>}
                           {p.memberDoneAt && p.status === 'missing' && <span className="chip bg-ink-700 text-slate-300">{tr('说已交')}</span>}
                         </div>
@@ -616,6 +620,20 @@ function PlayerDetail({
           {tr('成员主动交的截图（{0}）', utc(player.proof.updatedAt))}
           {player.proof.note && <div className="mt-1 text-slate-300">{player.proof.note}</div>}
           <ProofThumbs images={player.proof.images} onView={setViewing} />
+        </div>
+      )}
+      {player.stashes.length > 0 && (
+        <div className="rounded-lg bg-amber-500/10 p-2 text-sm text-slate-200">
+          {tr('这一天他登记了滞留在外的 loot（只是登记，不影响这里的对账）：')}
+          <div className="mt-1 flex flex-wrap gap-2">
+            {player.stashes.map(s => (
+              <a key={s.id} href={`/admin/loot-stash#${s.id}`} className="flex items-center gap-1.5 hover:underline">
+                {s.zone}
+                {s.value !== null && <span className="text-slate-400">{tr('约 {0}', silverShort(s.value))}</span>}
+                <StashStatusChip status={s.status} />
+              </a>
+            ))}
+          </div>
         </div>
       )}
       {player.dueId && <StaffThread key={player.dueId} dueId={player.dueId} canSend={Boolean(player.memberId)} onThread={onThread} />}

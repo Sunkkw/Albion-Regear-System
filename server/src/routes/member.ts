@@ -37,6 +37,7 @@ import { addSelfSlot, bsEvents, bsGroupByCode, ctaBus, resolveCode, getBoard, jo
 import { getRuleSets } from '../services/regearRules';
 import { ruleSetForTags } from '../lib/regearLevel';
 import { canUploadLoot, deleteLootProof, deleteLootUpload, disputeLoot, LOOT_DISPUTE_IMAGES_MAX, LOOT_PROOF_IMAGES_MAX, saveLootProof, markLootDone, myLoot, myLootUploads, uploadLootLog } from '../services/loot';
+import { createStash, deleteStash, LOOT_STASH_IMAGES_MAX, memberStashUpdate, myStashes, stashOptions } from '../services/lootStash';
 import { LOOT_MEMBER_SHOWN, LOOT_MESSAGE_IMAGES_MAX, markMemberLootRead, memberUnreadCount, postMemberLootMessage } from '../services/lootMessages';
 import { ceremony, ceremonyJoin, ceremonyList, musterRoom, remindMissing } from '../services/activity';
 import { listNotifications, markAllNotificationsRead, markNotificationRead, unreadNotificationCount } from '../services/notify';
@@ -823,6 +824,48 @@ router.post(
     }
   })
 );
+/* 滞留在外的 loot（Looter 登记） */
+router.get('/loot/stashes', route(async req => ({ canStash: await canUploadLoot(req.member!), ...(await myStashes(req.member!)) })));
+router.get('/loot/stashes/options', route(req => stashOptions(req.member!)));
+router.post(
+  '/loot/stashes',
+  uploadMany.array('images', LOOT_STASH_IMAGES_MAX),
+  route(async req => {
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    const saved: Array<{ name: string; abs: string }> = [];
+    try {
+      for (const file of files) saved.push(await saveUpload(file, 'loot'));
+      return await createStash(req.member!, req.body ?? {}, saved.map(s => s.name));
+    } catch (error) {
+      for (const s of saved) await fs.promises.unlink(s.abs).catch(() => undefined);
+      throw error;
+    }
+  })
+);
+router.post(
+  '/loot/stashes/:id/updates',
+  uploadMany.array('images', LOOT_STASH_IMAGES_MAX),
+  route(async req => {
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    const saved: Array<{ name: string; abs: string }> = [];
+    try {
+      for (const file of files) saved.push(await saveUpload(file, 'loot'));
+      return await memberStashUpdate(req.member!, req.params.id, req.body ?? {}, saved.map(s => s.name));
+    } catch (error) {
+      for (const s of saved) await fs.promises.unlink(s.abs).catch(() => undefined);
+      throw error;
+    }
+  })
+);
+router.delete(
+  '/loot/stashes/:id',
+  route(async req => {
+    const result = await deleteStash(req.member!, req.params.id);
+    for (const rel of result.removed) await fs.promises.unlink(path.join(config.uploadsDir, rel)).catch(() => undefined);
+    return { ok: true };
+  })
+);
+
 router.delete(
   '/loot/proofs/:id',
   route(async req => {

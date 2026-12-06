@@ -39,6 +39,11 @@ export async function mergeMembers(fromId: string, intoId: string): Promise<Memb
     await tx.mealTicket.updateMany({ where: { assigneeId: fromId }, data: { assigneeId: intoId } });
     await tx.lootDue.updateMany(move);
     await tx.lootMessage.updateMany({ where: { authorId: fromId }, data: { authorId: intoId } });
+    // 滞留在外的 loot 登记 / 更新
+    await tx.lootStash.updateMany({ where: { memberId: fromId }, data: { memberId: intoId } });
+    await tx.lootStash.updateMany({ where: { createdBy: fromId }, data: { createdBy: intoId } });
+    await tx.lootStash.updateMany({ where: { closedBy: fromId }, data: { closedBy: intoId } });
+    await tx.lootStashUpdate.updateMany({ where: { authorId: fromId }, data: { authorId: intoId } });
     await tx.auctionBid.updateMany(move);
     await tx.auction.updateMany({ where: { sellerId: fromId }, data: { sellerId: intoId } });
     await tx.auction.updateMany({ where: { winnerId: fromId }, data: { winnerId: intoId } });

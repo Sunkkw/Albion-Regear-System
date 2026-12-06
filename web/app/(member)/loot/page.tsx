@@ -1,7 +1,7 @@
 'use client';
 
 import { tr } from '@/lib/i18n';
-import { FileUp, ImagePlus, PackageCheck, Trash2, X } from 'lucide-react';
+import { FileUp, ImagePlus, PackageCheck, PackageOpen, Trash2, X } from 'lucide-react';
 import Link from 'next/link';
 import { useMe } from '@/components/shell';
 import { useEffect, useRef, useState } from 'react';
@@ -236,9 +236,14 @@ export default function MyLootPage() {
         actions={
           // looter 才有：上传拾取日志（原来侧边栏单独一项，并到这里）
           canUpload ? (
-            <Link href="/loot-upload" className="btn-ghost">
-              <FileUp className="h-4 w-4" /> {tr('上传 loot 日志')}
-            </Link>
+            <>
+              <Link href="/loot-stash" className="btn-ghost">
+                <PackageOpen className="h-4 w-4" /> {tr('滞留在外')}
+              </Link>
+              <Link href="/loot-upload" className="btn-ghost">
+                <FileUp className="h-4 w-4" /> {tr('上传 loot 日志')}
+              </Link>
+            </>
           ) : undefined
         }
       />

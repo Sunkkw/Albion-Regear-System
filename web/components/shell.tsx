@@ -46,6 +46,7 @@ import {
   Users,
   CalendarRange,
   LayoutDashboard,
+  PackageOpen,
   PackageSearch,
   ChevronDown,
   ChevronRight,
@@ -93,7 +94,7 @@ function readCollapsed(): Set<string> {
 type Permission = 'admin' | 'regear' | 'attendance' | 'mealDispatch' | 'mealPack';
 
 /** 管理页需要哪种权限（和后端 permissionForAdminPath 一致） */
-const REGEAR_PAGES = ['/admin/meal-onsite', '/admin/meal-tickets', '/admin/review', '/admin/cutoffs', '/admin/points', '/admin/members', '/admin/death-points', '/admin/lockers', '/admin/loot'];
+const REGEAR_PAGES = ['/admin/meal-onsite', '/admin/meal-tickets', '/admin/review', '/admin/cutoffs', '/admin/points', '/admin/members', '/admin/death-points', '/admin/lockers', '/admin/loot', '/admin/loot-stash'];
 const ATTENDANCE_PAGES = ['/admin/attendance-groups', '/admin/attendance-claims', '/admin/attendance', '/admin/scores', '/admin/stats', '/admin/cta'];
 /** 有其中任意一种权限就能进 */
 const SHARED_PAGES: Record<string, Permission[]> = { '/admin/meal-deliver': ['regear', 'mealDispatch', 'mealPack'] };
@@ -277,7 +278,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
         { href: '/points', label: tr('我的BA币'), icon: Coins },
         { href: '/meal-tickets', label: tr('饭票申请'), icon: Utensils },
         // 上传 loot 日志并进「我的 loot」页里的按钮
-        { href: '/loot', label: tr('我的 loot'), icon: PackageSearch, badge: pathname === '/loot' ? 0 : me.loot?.unreadMessages ?? 0, also: ['/loot-upload'] },
+        { href: '/loot', label: tr('我的 loot'), icon: PackageSearch, badge: pathname === '/loot' ? 0 : me.loot?.unreadMessages ?? 0, also: ['/loot-upload', '/loot-stash'] },
       ],
     },
     {
@@ -318,6 +319,7 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
         { href: '/admin/review', label: tr('审核申请'), icon: ClipboardCheck, badge: counts.pending },
         { href: '/admin/cutoffs', label: tr('Cut-off 任务'), icon: PackageCheck, badge: counts.ready },
         { href: '/admin/loot', label: tr('查 loot'), icon: PackageSearch, badge: counts.loot },
+        { href: '/admin/loot-stash', label: tr('滞留在外'), icon: PackageOpen },
         { href: '/admin/points', label: tr('BA币钱包'), icon: Coins },
         { href: '/admin/death-points', label: tr('死亡补装BA币'), icon: BarChart3 },
       ],

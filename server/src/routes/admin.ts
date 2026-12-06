@@ -116,6 +116,7 @@ import { langOf } from '../lib/lang';
 import { baseOf, listPriceBases, priceBaseDetail, refreshBase, setGroupPrice, setGrouped, setItemPrice } from '../services/prices';
 import { closeLootDay, deductLoot, deleteChestPaste, deleteLootUpload, listLootDays, lootDayRows, lootPickupExportRows, lootDayView, lootSettingsView, markLootDoneByStaff, notifyLootDue, pasteChestLog, setLootAlias, setLootDeathOffset, setLootDayRules, waiveLoot } from '../services/loot';
 import { LOOT_MESSAGE_IMAGES_MAX, postStaffLootMessage, staffLootThread } from '../services/lootMessages';
+import { listStashes, LOOT_STASH_IMAGES_MAX, staffStashUpdate, stashReturnCheck } from '../services/lootStash';
 import { applyRoleChanges, dismissRoleChanges, listRoleChanges, scanRoleChanges } from '../services/discordRoles';
 import { postAuctionCard } from '../services/auctionCard';
 import { postLootUploadPanel } from '../services/lootBot';
@@ -1123,6 +1124,24 @@ router.post(
     try {
       for (const file of files) saved.push(await saveUpload(file, 'loot'));
       return await postStaffLootMessage(req.member!, req.params.id, req.body?.text, saved.map(s => s.name));
+    } catch (error) {
+      for (const s of saved) await fs.promises.unlink(s.abs).catch(() => undefined);
+      throw error;
+    }
+  })
+);
+/* 滞留在外的 loot */
+router.get('/loot/stashes', route(req => listStashes({ status: req.query.status, memberId: req.query.memberId })));
+router.get('/loot/stash-returns', route(() => stashReturnCheck()));
+router.post(
+  '/loot/stashes/:id/updates',
+  uploadMany.array('images', LOOT_STASH_IMAGES_MAX),
+  route(async req => {
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    const saved: Array<{ name: string; abs: string }> = [];
+    try {
+      for (const file of files) saved.push(await saveUpload(file, 'loot'));
+      return await staffStashUpdate(actorOf(req), req.params.id, req.body ?? {}, saved.map(s => s.name));
     } catch (error) {
       for (const s of saved) await fs.promises.unlink(s.abs).catch(() => undefined);
       throw error;

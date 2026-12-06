@@ -758,6 +758,18 @@ const ERRORS: ErrorTable = {
   '离会前兑现门槛': 'Pre-leave cashout threshold',
   '离会前观察天数': 'Days before leaving',
   '离会后观察天数': 'Days after leaving',
+  // ---------------- 滞留在外的 loot ----------------
+  "只有 Looter 能登记滞留在外的 loot": "Only looters can log loot left outside",
+  "只有管理能替别人登记": "Only officers can log for someone else",
+  "请选是哪一场 CTA": "Pick which CTA",
+  "请选地图": "Pick a map",
+  "找不到地图「{0}」，是不是：{1}": "Map \"{0}\" not found. Did you mean: {1}",
+  "找不到地图「{0}」": "Map \"{0}\" not found",
+  "估值格式不对，例如 20M、1.5B、500k": "Invalid value, e.g. 20M, 1.5B, 500k",
+  "估值不对": "Invalid value",
+  "没有这条登记": "No such entry",
+  "管理已经处理过这条，不能删了": "An officer has already handled this entry; it can't be deleted",
+  "请写更新内容或附上截图": "Write an update or attach a screenshot",
 };
 
 interface Pattern {

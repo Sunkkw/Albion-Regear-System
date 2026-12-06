@@ -1349,3 +1349,44 @@ model BotState {
   value     String
   updatedAt DateTime @updatedAt
 }
+
+/// 查 loot：Looter 打完一场留在外面（走私据点 / 别的城）没搬回来的 loot。单独一本账，不影响对账。方案见 PLAN-20261207-滞留loot.md
+model LootStash {
+  id           String            @id @default(cuid())
+  memberId     String // 登记人（东西在谁手上）
+  createdBy    String // 谁登记的（管理替人登记时是管理）
+  ctaEventId   String?
+  ctaTitle     String // 登记时的快照（CTA 删了也看得到）
+  date         String // YYYY-MM-DD（UTC），这一场的日期，对应 LootDay.date
+  startAt      DateTime // 这一场开打时间：之后的存入才算「带回」
+  zone         String // 留在哪张图
+  value        Int? // 估值（手填，可空）
+  note         String?
+  images       String // JSON：uploads 相对路径
+  status       String            @default("pending") // pending 待确认 | stashed 滞留在外（管理确认过）| returned 已带回（了结）
+  lastUpdateAt DateTime          @default(now()) // 最近一次登记 / 更新（7 天没动静标黄）
+  closedBy     String? // 谁标的已带回
+  closedAt     DateTime? // 什么时候标的已带回
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  updates      LootStashUpdate[]
+
+  @@index([memberId])
+  @@index([status])
+  @@index([date])
+}
+
+model LootStashUpdate {
+  id         String    @id @default(cuid())
+  stashId    String
+  authorId   String
+  authorName String
+  staff      Boolean   @default(false)
+  text       String    @default("")
+  images     String? // JSON：uploads 相对路径
+  status     String? // 这次更新把状态改成了什么（没改 = 空）
+  createdAt  DateTime  @default(now())
+  stash      LootStash @relation(fields: [stashId], references: [id], onDelete: Cascade)
+
+  @@index([stashId])
+}

@@ -450,6 +450,43 @@ async function deathsAround(pickups: Array<{ at: Date }>): Promise<DeathInput[]>
   });
 }
 
+/**
+ * 滞留登记用：这一天里这些角色（小写名）还没交的物品（不含豁免 / 手动已交）。
+ * 只读计算结果，不写 LootDue；memo 让一批登记共用同一天的计算。这一天还没建 → null。
+ */
+export async function lootMissingFor(date: string, players: string[], memo = new Map<string, Promise<Computed>>()) {
+  const day = await prisma.lootDay.findUnique({ where: { date } });
+  if (!day) return null;
+  const { result } = await computeDay(day, memo);
+  const wanted = new Set(players.map(lower));
+  const items = new Map<string, { missing: number; unitValue: number }>();
+  for (const p of result.players) {
+    if (!wanted.has(p.key)) continue;
+    for (const i of p.items) {
+      if (i.missing <= 0 || i.waived || i.manualDone) continue;
+      const cur = items.get(i.itemId) ?? { missing: 0, unitValue: i.unitValue };
+      cur.missing += i.missing;
+      items.set(i.itemId, cur);
+    }
+  }
+  return { dayId: day.id, items };
+}
+
+/**
+ * 箱子日志的物品显示名 → item_id（含附魔），和对账同一套反查：别名 → 这一天拾取日志里的名字 → 物品名库。
+ */
+export async function chestItemResolver(dayId: string) {
+  const [aliases, library, pickups] = await Promise.all([
+    prisma.lootNameAlias.findMany(),
+    nameLibrary(),
+    prisma.lootPickup.findMany({ where: { dayId }, select: { itemId: true, itemName: true }, distinct: ['itemName'] }),
+  ]);
+  const fromPickups = new Map<string, string>();
+  for (const p of pickups) if (p.itemName && p.itemName !== p.itemId) fromPickups.set(p.itemName, baseItemId(p.itemId));
+  const lookups = { alias: new Map(aliases.map(a => [a.name, a.itemId])), fromPickups, library, pickupBases: new Set(pickups.map(p => baseItemId(p.itemId))) };
+  return (rawName: string, enchant: number) => resolveChestItemId(rawName, enchant, lookups);
+}
+
 /** 重新对账，把每个人的未交摘要写回 LootDue（补装联动、我的 loot 用） */
 export async function syncDues(dayId: string): Promise<Computed> {
   return (await syncDays([dayId]))[0];
@@ -556,12 +593,16 @@ export async function lootDayView(date: string) {
   const dueOf = new Map(dues.map(d => [d.player, d]));
   const deducted = await deductedByDue(dues.map(d => d.id));
   const memberIds = [...new Set(dues.map(d => d.memberId).filter((id): id is string => Boolean(id)))];
-  const [uploads, pastes, members, proofRows] = await Promise.all([
+  const [uploads, pastes, members, proofRows, stashRows] = await Promise.all([
     prisma.lootUpload.findMany({ where: { dayId: day.id }, orderBy: { createdAt: 'asc' } }),
     prisma.lootChestPaste.findMany({ where: { dayId: day.id }, orderBy: { createdAt: 'asc' } }),
     prisma.member.findMany({ where: { id: { in: memberIds } }, select: { id: true, displayName: true } }),
     prisma.lootProof.findMany({ where: { date: day.date }, orderBy: { updatedAt: 'asc' } }),
+    // 这一天的滞留登记（只是提示，不影响对账）
+    prisma.lootStash.findMany({ where: { date: day.date }, select: { id: true, memberId: true, status: true, zone: true, value: true } }),
   ]);
+  const stashesOf = new Map<string, Array<{ id: string; status: string; zone: string; value: number | null }>>();
+  for (const r of stashRows) stashesOf.set(r.memberId, [...(stashesOf.get(r.memberId) ?? []), { id: r.id, status: r.status, zone: r.zone, value: r.value }]);
   // 成员主动交的截图：挂到他那一条上；对不上任何一条的（没绑定 / 这天没他的拾取记录）单独列出来
   const proofView = (r: (typeof proofRows)[number]) => ({ id: r.id, note: r.note, images: imagesOf(r.images).map(uploadUrl), updatedAt: r.updatedAt });
   const proofOf = new Map(proofRows.map(r => [r.memberId, proofView(r)]));
@@ -610,6 +651,7 @@ export async function lootDayView(date: string) {
         disputeImages: imagesOf(due?.disputeImages ?? null).map(uploadUrl),
         disputedAt: due?.disputedAt ?? null,
         proof: due?.memberId ? proofOf.get(due.memberId) ?? null : null,
+        stashes: due?.memberId ? stashesOf.get(due.memberId) ?? [] : [],
         doneAll: due?.doneAll ?? false,
         dueId: due?.id ?? null,
         messageCount: due ? messageCounts.get(due.id) ?? 0 : 0,
