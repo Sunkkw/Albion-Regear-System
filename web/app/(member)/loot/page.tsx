@@ -124,6 +124,11 @@ export default function MyLootPage() {
   const [proofShots, setProofShots] = useState<Shot[]>([]);
   const [removingProof, setRemovingProof] = useState<MyProof | null>(null);
   const [showAllProofs, setShowAllProofs] = useState(false);
+  // 已交齐 / 已豁免的默认收起，不然列表很长、要往下翻才到交截图；有管理新留言的照样显示
+  const [showSettled, setShowSettled] = useState(false);
+  const isSettled = (d: MyDue) => (d.status === 'done' || d.status === 'waived') && !d.unread;
+  const settledCount = data?.dues.filter(isSettled).length ?? 0;
+  const shownDues = (data?.dues ?? []).filter(d => showSettled || !isSettled(d));
 
   const adder = (set: typeof setShots, max: number) => (list: File[]) => {
     const images = list.filter(f => f.type.startsWith('image/'));
@@ -239,9 +244,9 @@ export default function MyLootPage() {
       />
       {error && <ErrorBox error={error} onRetry={reload} />}
       {loading && !data && <Loading />}
-      {data && data.dues.length === 0 && <div className="mb-4 flex items-center gap-2 text-sm text-slate-500"><PackageCheck className="h-4 w-4" />{tr('没有被催交的 loot')}</div>}
+      {data && shownDues.length === 0 && <div className="mb-4 flex items-center gap-2 text-sm text-slate-500"><PackageCheck className="h-4 w-4" />{settledCount > 0 ? tr('催交过的 loot 都处理完了') : tr('没有被催交的 loot')}</div>}
       <div className="mb-6 space-y-4">
-        {data?.dues.map(d => (
+        {data && shownDues.map(d => (
           <div key={d.id} className="card p-4">
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <span className="font-mono text-base text-slate-100">{d.date}</span>
@@ -297,6 +302,11 @@ export default function MyLootPage() {
             </div>
           </div>
         ))}
+        {settledCount > 0 && (
+          <button className="btn-ghost btn-sm" onClick={() => setShowSettled(v => !v)}>
+            {showSettled ? tr('收起已交齐 / 已豁免的') : tr('还有 {0} 条已交齐 / 已豁免的', settledCount)}
+          </button>
+        )}
       </div>
       {data && (
         <div className="card mb-6 p-4">
