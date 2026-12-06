@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { config } from './config';
 import { createApp } from './app';
 import { startScheduler } from './jobs/scheduler';
@@ -51,6 +52,15 @@ void initDb()
     // 投票到截止时间自动结束并刷新卡片
     setInterval(() => void closeDuePolls().catch(error => console.warn('[poll] 自动结束失败:', (error as Error).message)), 30_000).unref();
   }));
+
+// 主线程卡顿：每分钟看一次事件循环最长延迟，超过 1 秒打日志（同步计算占住主线程时，所有请求都会一起变慢）
+const loopDelay = monitorEventLoopDelay({ resolution: 50 });
+loopDelay.enable();
+setInterval(() => {
+  const maxMs = Math.round(loopDelay.max / 1e6);
+  if (maxMs > 1000) console.warn(`[slow-loop] 过去一分钟主线程最长卡了 ${maxMs}ms`);
+  loopDelay.reset();
+}, 60_000).unref();
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {

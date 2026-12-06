@@ -15,11 +15,29 @@ import { objectStore, uploadKey } from './lib/objectStore';
 import { customItemImage, isCustomItem } from './services/mealMenu';
 import { canViewUpload } from './services/uploadAccess';
 
+/**
+ * 慢请求日志：接口超过 SLOW_REQUEST_MS（默认 2 秒）打一行 [slow-request]，只记路径不记参数值。
+ * 长连接（/stream）、图标（要去官方拉）、上传 / 文件下载不算。
+ */
+const SLOW_REQUEST_MS = Number(process.env.SLOW_REQUEST_MS) || 2000;
+function slowRequestLog(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (!req.path.startsWith('/api/') || req.path.endsWith('/stream') || req.path.startsWith('/api/icon/') || req.path.startsWith('/api/uploads/')) return next();
+  const started = performance.now();
+  res.on('finish', () => {
+    const ms = Math.round(performance.now() - started);
+    if (ms < SLOW_REQUEST_MS) return;
+    const keys = Object.keys(req.query);
+    console.warn(`[slow-request] ${ms}ms ${req.method} ${req.path}${keys.length ? ` ?${keys.join('&')}` : ''} → ${res.statusCode}`);
+  });
+  next();
+}
+
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '6mb' }));
+  app.use(slowRequestLog);
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
