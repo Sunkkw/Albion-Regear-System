@@ -131,6 +131,8 @@ model Character {
   name          String
   memberId      String
   inGuild       Boolean   @default(true)
+  // 在哪个自家公会（名单同步 / 绑定 / 手动标在会时写）；按公会筛选用它，不用带一长串成员 ID。空 = 还没同步到
+  guildId       String?
   leftAt        DateTime?
   boundAt       DateTime  @default(now())
   lastCheckedAt DateTime  @default(now())

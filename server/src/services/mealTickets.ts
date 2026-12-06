@@ -11,7 +11,7 @@ import { assignMissingLockers, getLockerLayout, lockerSortKey } from './lockers'
 import { inBackground, noticeMealAssigned, noticeMealDelivered, noticeMealOnSite, noticeMealOnSiteVoided, noticeMealRejected, noticeMealReturned } from './notify';
 import { getSettings, ourGuilds } from './settings';
 import { gameName, MEMBER_WITH_CHARACTERS } from './members';
-import { guildIdsByMember, unreversedDelta } from './points';
+import { guildIdsByMember, guildMembersWhere, unreversedDelta } from './points';
 import { walletSerial } from '../lib/serial';
 import { checkMealPaused, checkMealPerRequest, isCustomItem, isCustomOnMenu, mealItemLabels, mealManualPrices, mealMenuRestriction, returnMealStock, takeMealStock } from './mealMenu';
 
@@ -336,23 +336,11 @@ export function requireDeliver(member: Pick<Member, 'isAdmin' | 'canRegear' | 'c
 export async function listMealTickets(filters: { status?: string; q?: string; guild?: string; mine?: boolean }, page: number, pageSize: number, viewerId: string) {
   const statuses = (filters.status ?? 'pending').split(',').filter(s => (MEAL_TICKET_STATUSES as readonly string[]).includes(s));
   const selectedGuilds = (filters.guild ?? '').split(',').map(s => s.trim()).filter(Boolean);
-  const byGuild = selectedGuilds.length ? await guildIdsByMember() : null;
   const pendingOnly = statuses.length === 1 && statuses[0] === 'pending';
 
   const andParts: Prisma.MealTicketWhereInput[] = [];
   if (pendingOnly) andParts.push(filters.mine ? { assigneeId: viewerId } : poolWhere(viewerId));
-  if (byGuild) {
-    const includeNone = selectedGuilds.includes('-');
-    const specific = selectedGuilds.filter(g => g !== '-');
-    const specificMemberIds = specific.length ? [...byGuild].filter(([, ids]) => specific.some(g => ids.has(g))).map(([id]) => id) : [];
-    if (includeNone && specific.length > 0) {
-      andParts.push({ OR: [{ memberId: { notIn: [...byGuild.keys()] } }, { memberId: { in: specificMemberIds } }] });
-    } else if (includeNone) {
-      andParts.push({ memberId: { notIn: [...byGuild.keys()] } });
-    } else {
-      andParts.push({ memberId: { in: specificMemberIds } });
-    }
-  }
+  if (selectedGuilds.length) andParts.push({ member: await guildMembersWhere(selectedGuilds) });
   if (statuses.length) andParts.push({ status: { in: statuses } });
   if (filters.q) {
     andParts.push({

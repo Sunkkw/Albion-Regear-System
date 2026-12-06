@@ -259,8 +259,8 @@ test('饭票列表多选公会筛选：支持逗号分隔多个公会与不在�
   const m2 = await prisma.member.create({ data: { displayName: 'MealG2' } });
   const mNone = await prisma.member.create({ data: { displayName: 'MealNone' } });
 
-  await prisma.character.create({ data: { id: 'mg1', name: 'MealG1', memberId: m1.id, inGuild: true } });
-  await prisma.character.create({ data: { id: 'mg2', name: 'MealG2', memberId: m2.id, inGuild: true } });
+  await prisma.character.create({ data: { id: 'mg1', name: 'MealG1', memberId: m1.id, inGuild: true, guildId: g1 } });
+  await prisma.character.create({ data: { id: 'mg2', name: 'MealG2', memberId: m2.id, inGuild: true, guildId: g2 } });
   await prisma.guildRoster.create({ data: { playerId: 'mg1', name: 'MealG1', guildId: g1, inGuild: true } });
   await prisma.guildRoster.create({ data: { playerId: 'mg2', name: 'MealG2', guildId: g2, inGuild: true } });
 
@@ -275,4 +275,32 @@ test('饭票列表多选公会筛选：支持逗号分隔多个公会与不在�
   assert.ok(g2AndNone.tickets.some(t => t.memberId === m2.id));
   assert.ok(g2AndNone.tickets.some(t => t.memberId === mNone.id));
   assert.ok(!g2AndNone.tickets.some(t => t.memberId === m1.id));
+});
+
+test('公会筛选按角色 guildId 走关联：上千个成员也不超 SQLite 参数上限；流水按公会 / 不在会筛', async () => {
+  const { default: prisma } = await import('../src/db');
+  const { getSettings, ourGuilds } = await import('../src/services/settings');
+  const { listMealTickets } = await import('../src/services/mealTickets');
+  const { guildMemberFilter } = await import('../src/services/points');
+  const g1 = ourGuilds(await getSettings())[0].id;
+
+  // 1200 个在会成员（以前 notIn 会带 1200 个参数直接报错）
+  const N = 1200;
+  await prisma.member.createMany({ data: Array.from({ length: N }, (_, i) => ({ id: `bulk-m-${i}`, displayName: `Bulk${i}` })) });
+  await prisma.character.createMany({ data: Array.from({ length: N }, (_, i) => ({ id: `bulk-c-${i}`, name: `BulkC${i}`, memberId: `bulk-m-${i}`, inGuild: true, guildId: g1 })) });
+  const outsider = await prisma.member.create({ data: { displayName: 'BulkOutsider' } });
+  await prisma.character.create({ data: { id: 'bulk-left', name: 'BulkLeft', memberId: outsider.id, inGuild: false, guildId: g1 } });
+  await prisma.mealTicket.create({ data: { memberId: 'bulk-m-0', request: 'in', status: 'pending' } });
+  await prisma.mealTicket.create({ data: { memberId: outsider.id, request: 'out', status: 'pending' } });
+
+  const none = await listMealTickets({ status: 'pending', guild: '-' }, 1, 50, 'admin');
+  assert.ok(none.tickets.some(t => t.memberId === outsider.id));
+  assert.ok(!none.tickets.some(t => t.memberId === 'bulk-m-0'));
+
+  await prisma.pointsLedger.create({ data: { memberId: 'bulk-m-1', delta: 5, kind: 'manual', note: 'in' } });
+  await prisma.pointsLedger.create({ data: { memberId: outsider.id, delta: 7, kind: 'manual', note: 'out' } });
+  const inGuild = await prisma.pointsLedger.findMany({ where: { ...(await guildMemberFilter(g1)) }, orderBy: { createdAt: 'desc' }, take: 50 });
+  assert.ok(inGuild.some(r => r.memberId === 'bulk-m-1') && !inGuild.some(r => r.memberId === outsider.id));
+  const out = await prisma.pointsLedger.findMany({ where: { ...(await guildMemberFilter('-')) }, orderBy: { createdAt: 'desc' }, take: 50 });
+  assert.ok(out.some(r => r.memberId === outsider.id) && !out.some(r => r.memberId === 'bulk-m-1'));
 });

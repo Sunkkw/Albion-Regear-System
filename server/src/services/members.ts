@@ -165,8 +165,8 @@ export async function bindCharacter(member: Member, rawName: string) {
 
   const character = await prisma.character.upsert({
     where: { id: player.Id },
-    update: { name: player.Name, inGuild: true, leftAt: null, lastCheckedAt: new Date() },
-    create: { id: player.Id, name: player.Name, memberId: member.id },
+    update: { name: player.Name, inGuild: true, guildId: player.GuildId, leftAt: null, lastCheckedAt: new Date() },
+    create: { id: player.Id, name: player.Name, memberId: member.id, guildId: player.GuildId },
   });
   await audit({ id: member.id, name: member.displayName }, 'character.bind', player.Id, { name: player.Name });
   // 绑定后马上拉一次最近的死亡，成员刷新页面就能看到

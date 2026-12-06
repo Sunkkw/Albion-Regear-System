@@ -28,12 +28,23 @@ export async function guildIdsByMember(memberIds?: string[]) {
   return out;
 }
 
+/**
+ * 「在这些自家公会里的成员」（'-' = 不在任何自家公会）的筛选条件，按角色上的 guildId 走关联表。
+ * 不把成员 ID 列表塞进 in / notIn：人一多就超过 SQLite 一条语句的参数上限（否定条件和分页时 Prisma 都没法拆）。
+ */
+export async function guildMembersWhere(guilds: string[]): Promise<Prisma.MemberWhereInput> {
+  const ours = ourGuilds(await getSettings()).map(g => g.id);
+  const specific = guilds.filter(g => g !== '-');
+  const parts: Prisma.MemberWhereInput[] = [];
+  if (specific.length) parts.push({ characters: { some: { inGuild: true, guildId: { in: specific } } } });
+  if (guilds.includes('-')) parts.push({ characters: { none: { inGuild: true, guildId: { in: ours } } } });
+  return parts.length === 1 ? parts[0] : { OR: parts };
+}
+
 /** 按公会筛流水 / 钱包：guildId，或 '-' = 不在任何自家公会 */
 export async function guildMemberFilter(guild: string | undefined): Promise<Prisma.PointsLedgerWhereInput> {
   if (!guild) return {};
-  const byMember = await guildIdsByMember();
-  if (guild === '-') return { memberId: { notIn: [...byMember.keys()] } };
-  return { memberId: { in: [...byMember].filter(([, ids]) => ids.has(guild)).map(([id]) => id) } };
+  return { member: await guildMembersWhere([guild]) };
 }
 
 export async function balances() {

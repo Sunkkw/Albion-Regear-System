@@ -64,6 +64,13 @@ function inventoryJson(event: AlbionKillEvent): string | null {
   return inventory ? JSON.stringify(inventory) : null;
 }
 
+/** SQLite 一条语句的参数有上限：大列表分批 */
+function chunks<T>(list: T[], size = 500): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
 async function markJob(name: string, ok: boolean, error?: unknown, cursor?: string) {
   const now = new Date();
   await prisma.jobState.upsert({
@@ -165,7 +172,8 @@ export async function syncRoster(): Promise<{ members: number; left: number; ros
     // 已经标了离会的也要查，之前被漏掉误标的才能改回来
     const guildIds = ourGuildIds(settings);
     const listed = new Set(members.map(m => m.Id));
-    const missing = await prisma.character.findMany({ where: { id: { notIn: [...listed] } }, select: { id: true } });
+    // 不用 notIn：名单一大（多个公会合起来上千人）就超过 SQLite 参数上限，Prisma 又没法拆分否定条件
+    const missing = (await prisma.character.findMany({ select: { id: true } })).filter(c => !listed.has(c.id));
     for (const { id } of missing) {
       const player = await fetchPlayer(REGION, id).catch(() => null);
       if (player?.GuildId && guildIds.has(player.GuildId)) members.push({ ...player, guildId: player.GuildId });
@@ -203,10 +211,19 @@ export async function syncRoster(): Promise<{ members: number; left: number; ros
         create: { playerId: m.Id, name: m.Name, guildId: m.guildId, killFame: Math.round(m.KillFame ?? 0), deathFame: Math.round(m.DeathFame ?? 0) },
       });
     }
-    const gone = await prisma.guildRoster.updateMany({ where: { inGuild: true, playerId: { notIn: [...ids] } }, data: { inGuild: false, leftAt: now } });
+    // 否定条件 notIn 在名单大时会超过 SQLite 参数上限（Prisma 拆不了），先查出要改的再分批按 id 改
+    const goneIds = (await prisma.guildRoster.findMany({ where: { inGuild: true }, select: { playerId: true } })).map(r => r.playerId).filter(id => !ids.has(id));
+    let goneCount = 0;
+    for (const part of chunks(goneIds)) goneCount += (await prisma.guildRoster.updateMany({ where: { playerId: { in: part } }, data: { inGuild: false, leftAt: now } })).count;
 
-    await prisma.character.updateMany({ where: { id: { in: [...ids] } }, data: { inGuild: true, leftAt: null, lastCheckedAt: now } });
-    const left = await prisma.character.updateMany({ where: { inGuild: true, id: { notIn: [...ids] } }, data: { inGuild: false, leftAt: now, lastCheckedAt: now } });
+    const idsByGuild = new Map<string, string[]>();
+    for (const m of members) idsByGuild.set(m.guildId, [...(idsByGuild.get(m.guildId) ?? []), m.Id]);
+    for (const [guildId, guildIds] of idsByGuild) {
+      for (const part of chunks(guildIds)) await prisma.character.updateMany({ where: { id: { in: part } }, data: { inGuild: true, guildId, leftAt: null, lastCheckedAt: now } });
+    }
+    const leftIds = (await prisma.character.findMany({ where: { inGuild: true }, select: { id: true } })).map(c => c.id).filter(id => !ids.has(id));
+    let leftCount = 0;
+    for (const part of chunks(leftIds)) leftCount += (await prisma.character.updateMany({ where: { id: { in: part } }, data: { inGuild: false, leftAt: now, lastCheckedAt: now } })).count;
     // 角色改名：跟着名单更新显示名
     for (const m of members) {
       if (manualOnly.has(m.Id)) continue;
@@ -214,7 +231,7 @@ export async function syncRoster(): Promise<{ members: number; left: number; ros
     }
 
     await markJob('roster', true);
-    return { members: members.length, left: left.count, rosterLeft: gone.count };
+    return { members: members.length, left: leftCount, rosterLeft: goneCount };
   } catch (error) {
     await markJob('roster', false, error);
     throw error;
@@ -259,7 +276,7 @@ export async function setManualGuild(actor: Actor, characterId: string, guildId:
   if (guildId) {
     const guild = ourGuilds(await getSettings()).find(g => g.id === guildId);
     if (!guild) throw badRequest('不是自家公会');
-    await prisma.character.update({ where: { id: characterId }, data: { manualGuildId: guildId, manualAt: now, manualBy: actor.name, inGuild: true, leftAt: null } });
+    await prisma.character.update({ where: { id: characterId }, data: { manualGuildId: guildId, manualAt: now, manualBy: actor.name, inGuild: true, guildId, leftAt: null } });
     const before = await prisma.guildRoster.findUnique({ where: { playerId: characterId } });
     await prisma.guildRoster.upsert({
       where: { playerId: characterId },
