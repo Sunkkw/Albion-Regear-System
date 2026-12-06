@@ -206,7 +206,9 @@ export async function pasteChestLog(actor: Actor, date: string, text: unknown) {
     return day;
   });
   await audit(actor, 'loot.chest', date, { rows: rows.length, skipped });
-  await syncDues(day.id);
+  // 新贴的记录要是也在别的日期出现过，那些日期的「共用记录」变了，要一起重算（从最早的开始往后）
+  const { days: sharing } = await daysSharingRows(day.id, rows);
+  await syncDays([day.id, ...sharing.map(d => d.id)]);
   return { rows: rows.length, skipped };
 }
 
@@ -318,18 +320,22 @@ interface Computed {
   result: ReconcileResult;
   dues: LootDue[];
   /** 和这一天贴了同一批箱子记录的、更晚的日期：这一天变了它们也要重算 */
-  laterShared: string[];
+  laterShared: Array<{ id: string; date: string }>;
 }
 
-/**
- * 同一条箱子记录贴在了多天（同一段日志贴了两次、或者第二天的日志里交的是第一天的东西）：
- * 只能算一次。按日期先后，早的日期先用，返回更早日期已经用掉的（chestRowKey → 件数）。
- */
-async function sharedDeposits(day: LootDay, deposits: Array<{ at: Date; player: string; rawName: string; enchant: number; quality: number; amount: number }>, memo: Map<string, Promise<Computed>>) {
+function storedSharedUse(day: LootDay): Map<string, number> | null {
+  if (day.sharedUseJson == null) return null;
+  try {
+    return new Map(JSON.parse(day.sharedUseJson) as Array<[string, number]>);
+  } catch {
+    return null;
+  }
+}
+
+/** 和这一天的箱子记录有重叠的别的日期（按日期先后） */
+async function daysSharingRows(dayId: string, deposits: Array<{ at: Date; player: string; rawName: string; enchant: number; quality: number; amount: number }>) {
   const keys = new Set(deposits.map(chestRowKey));
-  const shared = new Set<string>();
-  const claimed = new Map<string, number>();
-  if (!deposits.length) return { shared, claimed, laterShared: [] as string[] };
+  if (!deposits.length) return { keys, shared: new Set<string>(), days: [] as LootDay[] };
   let min = Infinity;
   let max = -Infinity;
   for (const d of deposits) {
@@ -338,9 +344,10 @@ async function sharedDeposits(day: LootDay, deposits: Array<{ at: Date; player: 
     if (t > max) max = t;
   }
   const others = await prisma.lootDeposit.findMany({
-    where: { dayId: { not: day.id }, at: { gte: new Date(min), lte: new Date(max) }, player: { in: [...new Set(deposits.map(d => d.player))] } },
+    where: { dayId: { not: dayId }, at: { gte: new Date(min), lte: new Date(max) }, player: { in: [...new Set(deposits.map(d => d.player))] } },
     select: { dayId: true, at: true, player: true, rawName: true, enchant: true, quality: true, amount: true },
   });
+  const shared = new Set<string>();
   const dayIds = new Set<string>();
   for (const o of others) {
     const k = chestRowKey(o);
@@ -348,14 +355,27 @@ async function sharedDeposits(day: LootDay, deposits: Array<{ at: Date; player: 
     shared.add(k);
     dayIds.add(o.dayId);
   }
-  if (!dayIds.size) return { shared, claimed, laterShared: [] as string[] };
-  const days = await prisma.lootDay.findMany({ where: { id: { in: [...dayIds] } }, orderBy: { date: 'asc' } });
-  const earlier = days.filter(d => d.date < day.date || (d.date === day.date && d.id < day.id));
+  const days = dayIds.size ? await prisma.lootDay.findMany({ where: { id: { in: [...dayIds] } }, orderBy: [{ date: 'asc' }, { id: 'asc' }] }) : [];
+  return { keys, shared, days };
+}
+
+const isEarlier = (a: { date: string; id: string }, b: { date: string; id: string }) => a.date < b.date || (a.date === b.date && a.id < b.id);
+
+/**
+ * 同一条箱子记录贴在了多天（同一段日志贴了两次、或者第二天的日志里交的是第一天的东西）：
+ * 只能算一次。按日期先后，早的日期先用，返回更早日期已经用掉的（chestRowKey → 件数）。
+ * 更早日期用掉多少：这次一起重算的读计算结果，其余读它上次对账存下的（它变了会往后联动重算，存的就是新的）；
+ * 都没有才现算——否则箱子日志里带着一个月前记录的日期，每次打开都要把前面所有日期全算一遍。
+ */
+async function sharedDeposits(day: LootDay, deposits: Array<{ at: Date; player: string; rawName: string; enchant: number; quality: number; amount: number }>, memo: Map<string, Promise<Computed>>) {
+  const { keys, shared, days } = await daysSharingRows(day.id, deposits);
+  const claimed = new Map<string, number>();
+  const earlier = days.filter(d => isEarlier(d, day));
   for (const e of earlier) {
-    const { result } = await computeDay(e, memo);
-    for (const [k, n] of result.sharedUse) if (keys.has(k)) claimed.set(k, (claimed.get(k) ?? 0) + n);
+    const use = memo.has(e.id) ? (await memo.get(e.id)!).result.sharedUse : storedSharedUse(e) ?? (await computeDay(e, memo)).result.sharedUse;
+    for (const [k, n] of use) if (keys.has(k)) claimed.set(k, (claimed.get(k) ?? 0) + n);
   }
-  return { shared, claimed, laterShared: days.filter(d => !earlier.includes(d)).map(d => d.id) };
+  return { shared, claimed, laterShared: days.filter(d => !earlier.includes(d)).map(d => ({ id: d.id, date: d.date })) };
 }
 
 /** 对账只用这些行（和以前只存这些时一样）：我们公会拾取的 + 别人从我们的人身上舔的 */
@@ -437,35 +457,36 @@ export async function syncDues(dayId: string): Promise<Computed> {
 
 /**
  * 重算这些日期，再把和它们共用箱子记录的更晚日期也重算（只往后传）。
- * 整次共用一份计算缓存、每天只算一次——否则每个更晚的日期都要把前面所有日期再算一遍。
+ * 按日期从早到晚算（后面的日期要读前面日期这次的结果），整次共用一份计算缓存、每天只算一次。
  */
 async function syncDays(dayIds: string[]): Promise<Computed[]> {
   const memo = new Map<string, Promise<Computed>>();
-  const seen = new Set<string>();
-  const first: Computed[] = [];
-  for (const id of dayIds) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    first.push(await syncDuesOnce(id, memo));
-  }
-  const queue = first.flatMap(c => c.laterShared);
-  while (queue.length) {
-    const id = queue.shift()!;
-    if (seen.has(id)) continue;
-    seen.add(id);
+  const pending = new Map<string, { id: string; date: string }>();
+  for (const d of await prisma.lootDay.findMany({ where: { id: { in: [...new Set(dayIds)] } }, select: { id: true, date: true } })) pending.set(d.id, d);
+  const done = new Map<string, Computed>();
+  while (pending.size) {
+    let next: { id: string; date: string } | null = null;
+    for (const d of pending.values()) if (!next || isEarlier(d, next)) next = d;
+    pending.delete(next!.id);
+    const requested = dayIds.includes(next!.id);
     try {
-      queue.push(...(await syncDuesOnce(id, memo)).laterShared);
+      const computed = await syncDuesOnce(next!.id, memo);
+      done.set(next!.id, computed);
+      for (const l of computed.laterShared) if (!done.has(l.id)) pending.set(l.id, l);
     } catch (error) {
+      if (requested) throw error;
       console.warn('[loot] 联动对账失败:', (error as Error).message);
     }
   }
-  return first;
+  return dayIds.map(id => done.get(id)!);
 }
 
 async function syncDuesOnce(dayId: string, memo: Map<string, Promise<Computed>>): Promise<Computed> {
   return serialBy(`loot-sync:${dayId}`, async () => {
     const day = await prisma.lootDay.findUniqueOrThrow({ where: { id: dayId } });
     const computed = await computeDay(day, memo);
+    const useJson = JSON.stringify([...computed.result.sharedUse]);
+    if (useJson !== day.sharedUseJson) await prisma.lootDay.update({ where: { id: day.id }, data: { sharedUseJson: useJson } });
     const byPlayer = new Map(computed.dues.map(d => [d.player, d]));
     const players = computed.result.players.filter(p => p.missingCount > 0 || byPlayer.has(p.key));
     const characters = players.length ? await prisma.character.findMany({ where: { name: { in: players.map(p => p.name) } }, select: { name: true, memberId: true } }) : [];
