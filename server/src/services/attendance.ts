@@ -15,7 +15,15 @@ function rangeWhere(range: Range, field = 'startTime') {
   return range.from || range.to ? { [field]: { ...(range.from ? { gte: range.from } : {}), ...(range.to ? { lte: range.to } : {}) } } : {};
 }
 
-const pct = (n: number, total: number) => (total ? Math.round((n / total) * 1000) / 10 : 0);
+/** 长 ID 列表分批查询的批大小（SQLite 参数上限 999，留出其它条件的余量） */
+const ID_BATCH = 500;
+function chunk<T>(list: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+const pct =(n: number, total: number) => (total ? Math.round((n / total) * 1000) / 10 : 0);
 
 /** 已结束、计入出勤率的 CTA 场次 + 谁在里面占了位置。characterIds / memberId 给了就只看这些人 */
 export async function ctaAttendance(range: Range, options: { characterIds?: string[]; memberId?: string } = {}) {
@@ -24,18 +32,23 @@ export async function ctaAttendance(range: Range, options: { characterIds?: stri
     orderBy: { startTime: 'asc' },
     select: { id: true, title: true, startTime: true },
   });
-  const signups = events.length
-    ? await prisma.ctaSignup.findMany({
-        where: {
-          eventId: { in: events.map(e => e.id) },
-          slotId: { not: null },
-          OR: [{ awardMark: null }, { awardMark: { not: 'absent' } }],
-          ...(options.characterIds ? { characterId: { in: options.characterIds } } : {}),
-          ...(options.memberId ? { memberId: options.memberId } : {}),
-        },
-        select: { eventId: true, memberId: true, characterId: true, characterName: true },
-      })
-    : [];
+  const query = (characterIds?: string[]) =>
+    prisma.ctaSignup.findMany({
+      where: {
+        eventId: { in: events.map(e => e.id) },
+        slotId: { not: null },
+        OR: [{ awardMark: null }, { awardMark: { not: 'absent' } }],
+        ...(characterIds ? { characterId: { in: characterIds } } : {}),
+        ...(options.memberId ? { memberId: options.memberId } : {}),
+      },
+      select: { eventId: true, memberId: true, characterId: true, characterName: true },
+    });
+  // 带 not 条件时 Prisma 不会自动拆分长 in 列表（上千个角色会超 SQLite 参数上限），自己分批
+  const signups = !events.length
+    ? []
+    : options.characterIds
+      ? (await Promise.all(chunk(options.characterIds, ID_BATCH).map(query))).flat()
+      : await query();
   return { events, signups };
 }
 

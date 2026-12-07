@@ -304,3 +304,18 @@ test('公会筛选按角色 guildId 走关联：上千个成员也不超 SQLite 
   const out = await prisma.pointsLedger.findMany({ where: { ...(await guildMemberFilter('-')) }, orderBy: { createdAt: 'desc' }, take: 50 });
   assert.ok(out.some(r => r.memberId === outsider.id) && !out.some(r => r.memberId === 'bulk-m-1'));
 });
+
+test('成员统计 / 出勤矩阵：名单上千人也不超 SQLite 参数上限', async () => {
+  const { default: prisma } = await import('../src/db');
+  const { memberTable } = await import('../src/services/stats');
+  const { attendanceMatrix } = await import('../src/services/attendance');
+  const N = 1500;
+  await prisma.guildRoster.createMany({ data: Array.from({ length: N }, (_, i) => ({ playerId: `bulk-r-${i}`, name: `BulkR${i}`, inGuild: true })) });
+  await prisma.ctaEvent.create({ data: { code: 'bulkcta1', title: 'Bulk CTA', startTime: new Date(Date.now() - 86400e3), status: 'ended', countsForRate: true, createdBy: 'test' } });
+  const range = { from: new Date(Date.now() - 30 * 86400e3), to: new Date() };
+  const table = await memberTable(range, { scope: 'all' });
+  assert.ok(table.rows.length >= N);
+  assert.ok(table.rows.some(r => r.name === 'BulkR1499'));
+  const matrix = await attendanceMatrix(range);
+  assert.ok(matrix.rows.length >= N);
+});
