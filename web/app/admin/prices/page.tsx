@@ -289,8 +289,9 @@ function PriceDetailModal({ base, onClose, onChanged }: { base: BaseRow; onClose
 
   const after = async (fn: () => Promise<unknown>, okText: string) => {
     try {
-      const result = (await fn()) as { repriced?: number } | undefined;
-      toast.ok(result?.repriced ? `${okText} · ${tr('已同步 {0} 条待审核申请', result.repriced)}` : okText);
+      const result = (await fn()) as { repriced?: number; mealRepriced?: number } | undefined;
+      const synced = [result?.repriced ? tr('已同步 {0} 条待审核申请', result.repriced) : '', result?.mealRepriced ? tr('已同步 {0} 张没发放的饭票', result.mealRepriced) : ''].filter(Boolean);
+      toast.ok([okText, ...synced].join(' · '));
       await reload();
       onChanged();
     } catch (e) {

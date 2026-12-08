@@ -6,7 +6,7 @@ import { splitItemId } from '../lib/itemNames';
 import { resolveUnitPrice } from '../lib/regearPricing';
 import { assertNotSelfCredit, audit, type Actor } from './audit';
 import { itemMatchSql, itemSearchIds, slotOfItem } from './catalog';
-import { getRegearPriceIndex } from './prices';
+import { baseOf, getRegearPriceIndex } from './prices';
 import { assignMissingLockers, getLockerLayout, lockerSortKey } from './lockers';
 import { inBackground, noticeMealAssigned, noticeMealDelivered, noticeMealOnSite, noticeMealOnSiteVoided, noticeMealRejected, noticeMealReturned } from './notify';
 import { getSettings, ourGuilds } from './settings';
@@ -116,6 +116,31 @@ async function priceItems(items: Array<{ itemId: string; quality: number; count:
       ...(item.given !== undefined ? { given: item.given } : {}),
     };
   });
+}
+
+/**
+ * 价格库 / 饭票菜单改价后，把还没发放的饭票（待审批 + 待发放）按最新价格重新估价。
+ * 钱是发放时才扣的（发放人填总价，按各张估价分摊），所以这里只改单价和 estValue，不碰钱包。
+ * 缺货 / 实发数量保留。only = 只重估这些装备（base ID，见 prices.baseOf）；不传 = 全部重估。
+ */
+export async function repriceOpenMealTickets(actor: Actor, only?: Set<string>) {
+  const tickets = await prisma.mealTicket.findMany({ where: { status: { in: ['pending', 'approved'] } }, select: { id: true, status: true, itemsJson: true } });
+  let changed = 0;
+  for (const ticket of tickets) {
+    const items = parseMealItems(ticket.itemsJson);
+    if (!items.some(item => !only || only.has(baseOf(item.itemId)))) continue;
+    const priced = await priceItems(items);
+    const next = items.map((item, i) => (!only || only.has(baseOf(item.itemId)) ? priced[i] : item));
+    const after = JSON.stringify(next);
+    if (after === ticket.itemsJson) continue;
+    const { count } = await prisma.mealTicket.updateMany({
+      where: { id: ticket.id, status: ticket.status, itemsJson: ticket.itemsJson },
+      data: { itemsJson: after, estValue: mealValue(next) },
+    });
+    changed += count;
+  }
+  if (changed) await audit(actor, 'meal.reprice', null, { changed, bases: only ? [...only] : 'all' });
+  return { checked: tickets.length, changed };
 }
 
 /** 申请页预估价：物品 → 单价（品质 1；没报价 = null）；tags = 同阶共价 / 管理员定价 */

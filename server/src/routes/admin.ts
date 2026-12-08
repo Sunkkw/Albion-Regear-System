@@ -36,6 +36,7 @@ import {
   onSiteMemberSearch,
   recentOnSiteExchanges,
   voidOnSiteExchange,
+  repriceOpenMealTickets,
 } from '../services/mealTickets';
 import { addCustomMealItem, addMealMenuItems, getMealMenu, MEAL_MENU_UPLOAD_DIR, removeMealMenuItems, reorderMealMenu, setCustomMealItemImage, setMealMenuOnly, setMealMenuPaused, updateMealMenuItem } from '../services/mealMenu';
 import {
@@ -440,13 +441,18 @@ router.get(
   })
 );
 router.get('/prices/:baseId', route(req => priceBaseDetail(req.params.baseId, Number(req.query.quality) || 1)));
+// 改价 / 刷新行情之后，待审核 regear 申请和没发放的饭票都按新价格重估
+async function repriceOpen(actor: ReturnType<typeof actorOf>, bases: Set<string>) {
+  const [claims, meals] = [await repriceOpenClaims(actor, bases), await repriceOpenMealTickets(actor, bases)];
+  return { repriced: claims.changed, mealRepriced: meals.changed };
+}
 // 改价 / 刷新行情之后，待审核申请里用到这件装备的自动按新价格重估（返回 repriced = 改了几条）
 router.put(
   '/prices/item',
   route(async req => {
     const itemId = str(req.body?.itemId, 'itemId', { max: 120 });
     await setItemPrice(actorOf(req), itemId, priceOrNull(req.body?.unitPrice));
-    return { ok: true, repriced: (await repriceOpenClaims(actorOf(req), new Set([baseOf(itemId)]))).changed };
+    return { ok: true, ...(await repriceOpen(actorOf(req), new Set([baseOf(itemId)]))) };
   })
 );
 router.put(
@@ -454,7 +460,7 @@ router.put(
   route(async req => {
     const baseId = str(req.body?.baseId, 'baseId', { max: 120 });
     await setGroupPrice(actorOf(req), baseId, int(req.body?.level, '等效阶', { min: 1, max: 20 }), priceOrNull(req.body?.unitPrice));
-    return { ok: true, repriced: (await repriceOpenClaims(actorOf(req), new Set([baseId]))).changed };
+    return { ok: true, ...(await repriceOpen(actorOf(req), new Set([baseId]))) };
   })
 );
 router.post(
@@ -462,7 +468,7 @@ router.post(
   route(async req => {
     const baseIds = strArray(req.body?.baseIds, 'baseIds', 2000);
     const result = await setGrouped(actorOf(req), baseIds, req.body?.enabled === true);
-    return { ...result, repriced: (await repriceOpenClaims(actorOf(req), new Set(baseIds))).changed };
+    return { ...result, ...(await repriceOpen(actorOf(req), new Set(baseIds))) };
   })
 );
 router.post(
@@ -470,7 +476,7 @@ router.post(
   route(async req => {
     const result = await refreshBase(req.params.baseId);
     await audit(actorOf(req), 'price.refresh', req.params.baseId);
-    return { ...result, repriced: (await repriceOpenClaims(actorOf(req), new Set([req.params.baseId]))).changed };
+    return { ...result, ...(await repriceOpen(actorOf(req), new Set([req.params.baseId]))) };
   })
 );
 // 审核页「按最新价格重估」：全部待审核申请（全量刷新行情之后用）
@@ -663,7 +669,13 @@ router.put('/meal-menu/:id/paused', route(async req => (await setMealMenuPaused(
 router.post('/meal-menu/remove', route(req => removeMealMenuItems(actorOf(req), strArray(req.body?.ids, 'ids', 500))));
 router.patch(
   '/meal-menu/:id',
-  route(async req => (await updateMealMenuItem(actorOf(req), req.params.id, { group: req.body?.group, stock: req.body?.stock, maxPerRequest: req.body?.maxPerRequest, price: req.body?.price, name: req.body?.name }), { ok: true }))
+  route(async req => {
+    const actor = actorOf(req);
+    const result = await updateMealMenuItem(actor, req.params.id, { group: req.body?.group, stock: req.body?.stock, maxPerRequest: req.body?.maxPerRequest, price: req.body?.price, name: req.body?.name });
+    // 菜单改价：没发放的饭票跟着按新价重估
+    const mealRepriced = result.priceChanged ? (await repriceOpenMealTickets(actor, new Set([baseOf(result.itemId)]))).changed : 0;
+    return { ok: true, mealRepriced };
+  })
 );
 // 自定义物品（multipart：name / group / price / stock + 图片 image，图片可以不传）
 router.post(

@@ -560,6 +560,7 @@ export const EN: Record<string, string> = {
   "冲正前一条流水": "Reverses an earlier entry",
   "BA币钱包": "BA Coins Wallets",
   "已同步 {0} 条待审核申请": "updated {0} pending claims",
+  "已同步 {0} 张没发放的饭票": "updated {0} undelivered meal tickets",
   "已按最新价格重估 {0} 条（共 {1} 条待审核）": "Repriced {0} of {1} pending claims",
   "价格都是最新的，没有需要更新的申请": "Prices are up to date — nothing to update",
   "把待审核申请里的装备按价格库最新价格重新估价（审核里改过的价、「不补」保留）": "Reprice pending claims with the latest price library (review overrides and 'not covered' marks are kept)",

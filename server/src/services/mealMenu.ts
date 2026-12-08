@@ -202,6 +202,7 @@ export async function updateMealMenuItem(actor: Actor, id: string, input: { grou
   const action = data.stock !== undefined ? 'mealmenu.stock' : data.maxPerRequest !== undefined ? 'mealmenu.max' : data.price !== undefined ? 'mealmenu.price' : 'mealmenu.update';
   const before = data.stock !== undefined ? row.stock : data.maxPerRequest !== undefined ? row.maxPerRequest : data.price !== undefined ? row.price : undefined;
   await audit(actor, action, null, { itemId: row.itemId, name: row.name ?? undefined, ...data, before });
+  return { itemId: row.itemId, priceChanged: data.price !== undefined && data.price !== row.price };
 }
 
 /** 成员提交申请时：每样东西不能超过单次上限（同一样东西分几行写的合起来算） */
