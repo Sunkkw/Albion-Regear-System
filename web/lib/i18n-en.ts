@@ -3139,6 +3139,8 @@ export const EN: Record<string, string> = {
   "每一场所有上传文件里的拾取（我们和对面公会的都有），多份文件记到的同一次拾取只留一条。": "Every pickup from all uploaded files for each session (ours and enemy guilds). The same pickup recorded in several files is kept once.",
   "下载未交表": "Download missing-loot sheet",
   "下载 Excel": "Download Excel",
+  "显示已截止 ({0})": "Show closed ({0})",
+  "隐藏已截止": "Hide closed",
   "最近 7 场": "Last 7 sessions",
   "有未交的": "With missing",
   "还没有 loot 记录": "No loot records yet",

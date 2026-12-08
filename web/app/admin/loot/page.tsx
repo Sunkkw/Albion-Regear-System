@@ -2,7 +2,7 @@
 
 import { tr } from '@/lib/i18n';
 import clsx from 'clsx';
-import { Bell, ClipboardPaste, Coins, Download, FileSpreadsheet, Lock, PackageSearch, Settings2, SlidersHorizontal, Trash2, Unlock, Upload } from 'lucide-react';
+import { Bell, ClipboardPaste, Coins, Download, Eye, EyeOff, FileSpreadsheet, Lock, PackageSearch, Settings2, SlidersHorizontal, Trash2, Unlock, Upload } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, del, post, put, useApi } from '@/lib/api';
 import { silver, silverShort, utc } from '@/lib/format';
@@ -131,6 +131,8 @@ interface LootSettings {
 }
 
 const todayUtc = () => new Date().toISOString().slice(0, 10);
+/** 日期条上是否收起已截止的日期（存在这台设备上，默认收起） */
+const HIDE_CLOSED_KEY = 'loot.hideClosedDays';
 const lines = (text: string) => [...new Set(text.split(/\r?\n|,/).map(s => s.trim()).filter(Boolean))];
 
 export default function AdminLootPage() {
@@ -149,11 +151,27 @@ export default function AdminLootPage() {
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState<null | 'paste' | 'rules' | 'settings' | 'deduct' | 'notify' | 'close' | 'waive' | 'export' | 'missing' | 'discord'>(null);
   const isAdmin = useMe().member.isAdmin;
-
-  // 打开时默认最近一天
+  const [hideClosed, setHideClosed] = useState(true);
   useEffect(() => {
-    if (date === null && days.data) setDate(dayList[0]?.date ?? todayUtc());
-  }, [days.data, date, dayList]);
+    try {
+      if (localStorage.getItem(HIDE_CLOSED_KEY) === '0') setHideClosed(false);
+    } catch {}
+  }, []);
+  const toggleHideClosed = () => {
+    const next = !hideClosed;
+    setHideClosed(next);
+    try {
+      localStorage.setItem(HIDE_CLOSED_KEY, next ? '1' : '0');
+    } catch {}
+  };
+  const closedCount = dayList.filter(d => d.status === 'closed').length;
+  // 收起已截止的日期，但当前选中的那天总是留着
+  const shownDays = hideClosed ? dayList.filter(d => d.status !== 'closed' || d.date === date) : dayList;
+
+  // 打开时默认最近一天（收起已截止时取最近一个没截止的）
+  useEffect(() => {
+    if (date === null && days.data) setDate((hideClosed ? dayList.find(d => d.status !== 'closed') : undefined)?.date ?? dayList[0]?.date ?? todayUtc());
+  }, [days.data, date, dayList, hideClosed]);
 
   const loadView = async (d = date) => {
     if (!d) return;
@@ -245,7 +263,7 @@ export default function AdminLootPage() {
 
       {dayList.length > 0 && (
         <div className="mb-5 flex gap-2 overflow-x-auto pb-1">
-          {dayList.map(d => (
+          {shownDays.map(d => (
             <button key={d.date} type="button" className={clsx('seg shrink-0', d.date === date && 'seg-on')} onClick={() => setDate(d.date)}>
               <span className="font-mono">{d.date.slice(5)}</span>
               {d.status === 'closed' && <Lock className="h-3 w-3" />}
@@ -253,6 +271,12 @@ export default function AdminLootPage() {
               {(d.unreadMessages ?? 0) > 0 && <span className="h-2 w-2 rounded-full bg-rose-400" title={tr('{0} 人有新留言', d.unreadMessages ?? 0)} />}
             </button>
           ))}
+          {closedCount > 0 && (
+            <button type="button" className="seg shrink-0 text-slate-400" onClick={toggleHideClosed}>
+              {hideClosed ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+              {hideClosed ? tr('显示已截止 ({0})', closedCount) : tr('隐藏已截止')}
+            </button>
+          )}
         </div>
       )}
 
