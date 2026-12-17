@@ -4,7 +4,8 @@ import { badRequest, forbidden, notFound } from '../http';
 import { walletSerial, serialBy } from '../lib/serial';
 import { audit, type Actor } from './audit';
 import { getSettings, ourGuilds, bsTag, type Settings } from './settings';
-import { inBackground, notifyMember } from './notify';
+import { lootDueCard, lootDueKookCard } from './lootCard';
+import { inBackground, notifyMember, siteUrl } from './notify';
 import { lootExemptSet } from './lootExempt';
 import { LOOT_MEMBER_SHOWN, messagesByDue } from './lootMessages';
 import { uploadUrl } from '../lib/uploads';
@@ -20,8 +21,7 @@ import {
   parseLootCsv,
   reconcileLoot,
   resolveChestItemId,
-  resolveLooterConflicts,
-  uploadClockOffsets,
+  cleanPickups,
   type DeathInput,
   type LootRules,
   type ReconcileResult,
@@ -647,6 +647,7 @@ export async function lootDayView(date: string) {
         waivedAll: due?.waivedAll ?? false,
         waiveNote: due?.waiveNote ?? null,
         memberDoneAt: due?.memberDoneAt ?? null,
+        outsideZone: due?.outsideZone ?? null,
         disputeNote: due?.disputeNote ?? null,
         disputeImages: imagesOf(due?.disputeImages ?? null).map(uploadUrl),
         disputedAt: due?.disputedAt ?? null,
@@ -689,7 +690,7 @@ export async function lootDayRows(date: string) {
 
 /**
  * 导出拾取日志：选的日期范围里每一场（一天一场）的全部拾取（我们和对面公会的），
- * 多份文件之间的重复去掉（先按多数文件纠正记错的拾取人，再去重，和对账同一套），
+ * 多份文件之间的重复去掉（先去掉日志重播、按多数文件纠正记错的拾取人，再去重，和对账同一套），
  * 隐藏豁免名单里的人（拾取人或被舔的人）整行不出。
  */
 export const LOOT_EXPORT_MAX_DAYS = 62;
@@ -705,8 +706,8 @@ export async function lootPickupExportRows(fromInput: unknown, toInput: unknown)
   const rows: Array<Array<string | number>> = [];
   for (const day of days) {
     const pickups = await prisma.lootPickup.findMany({ where: { dayId: day.id } });
-    const offsets = uploadClockOffsets(pickups);
-    const { kept } = dedupePickups(resolveLooterConflicts(pickups, offsets).kept, offsets);
+    const clean = cleanPickups(pickups);
+    const { kept } = dedupePickups(clean.kept, clean.offsets);
     kept
       .filter(p => !exempt.has(lower(p.looter)) && !exempt.has(lower(p.fromName)))
       .sort((a, b) => a.at.getTime() - b.at.getTime())
@@ -847,11 +848,14 @@ export async function notifyLootDue(actor: Actor, date: string, players?: unknow
     const more = lines.length - shown.length;
     const value = p.missingValue.toLocaleString('en-US');
     const list = (lang: 'zh' | 'en' | 'ko') => shown.map(i => itemLineText(i.itemId, i.missing, names, lang)).join('\n');
+    const card = { dueId: due.id, date, player: p.name, guild: p.guild, missingCount: p.missingCount, missingValue: p.missingValue, items: lines, names, url: siteUrl('/loot') };
     inBackground(() =>
       notifyMember(due.memberId!, {
         kind: 'loot',
         href: '/loot',
         actions: lootDueActions(due.id),
+        discordCard: lang => lootDueCard(card, lang),
+        kookCard: lang => lootDueKookCard(card, lang),
         zh: `📦 查 loot（${date}）：${p.name} 还有 ${p.missingCount} 件 loot 没交到公会箱子（估值约 ${value} 银）\n${list('zh')}${more > 0 ? `\n…等 ${more} 种` : ''}\n交了之后在网站「我的 loot」点「我已交」；有问题可以在那里申诉。`,
         en: `📦 Loot check (${date}): ${p.name} still has ${p.missingCount} loot item(s) not deposited to the guild chest (est. ${value} silver)\n${list('en')}${more > 0 ? `\n…and ${more} more` : ''}\nAfter depositing, click "I've deposited" under "My loot" on the site; you can also dispute there.`,
         ko: `📦 루트 확인 (${date}): ${p.name} 님이 길드 상자에 넣지 않은 루트가 ${p.missingCount}개 있습니다 (추정 ${value} 실버)\n${list('ko')}${more > 0 ? `\n…외 ${more}종` : ''}\n넣은 후 사이트의 "내 루트"에서 "넣었어요"를 눌러 주세요. 이의가 있으면 거기서 신청할 수 있습니다.`,
@@ -865,7 +869,7 @@ export async function notifyLootDue(actor: Actor, date: string, players?: unknow
   return { sent: targets.length, unbound: skippedUnbound };
 }
 
-/** 催交私信上的按钮（DC）：我已交（只是给管理的提示）/ 留言申诉（弹表单） */
+/** 卡片发不出去、退回文字私信时带的按钮（DC）：我已交（只是给管理的提示）/ 留言申诉（弹表单） */
 export function lootDueActions(dueId: string) {
   return [
     { value: `ld:done:${dueId}`, zh: '✅ 我已交到箱子', en: "✅ I've deposited", ko: '✅ 상자에 넣었어요', style: 3 as const },
@@ -1001,7 +1005,7 @@ async function ownDue(member: Member, dueId: string) {
 
 export async function markLootDone(member: Member, dueId: string) {
   const due = await ownDue(member, dueId);
-  await prisma.lootDue.update({ where: { id: due.id }, data: { memberDoneAt: new Date() } });
+  await prisma.lootDue.update({ where: { id: due.id }, data: { memberDoneAt: new Date(), outsideZone: null, outsideAt: null } });
   return { ok: true };
 }
 

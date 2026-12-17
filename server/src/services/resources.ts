@@ -3,6 +3,8 @@ import type { Member } from '@prisma/client';
 import prisma from '../db';
 import { badRequest, forbidden, notFound } from '../http';
 import { blackZones, matchZone } from '../lib/blackZones';
+import type { Lang } from '../lib/lang';
+import { uploadUrl } from '../lib/uploads';
 import { audit } from './audit';
 import { attendanceCharacterIds, floorMinute, roleMultiplier } from './attendanceClaims';
 import { cancelAttendanceGroup, createAttendanceGroup, ownCharacter, type CreateGroupInput } from './attendanceGroups';
@@ -58,10 +60,41 @@ export function kindSignature(text: string): { thing: '球' | '风' | '84' | nul
   return { thing, colors: new Set(COLORS.filter(([, re]) => re.test(t)).map(([c]) => c)) };
 }
 
+/** 8.4 是哪种资源（可以不选） */
+export const MATERIALS = ['fiber', 'wood', 'ore', 'hide'] as const;
+export type Material = (typeof MATERIALS)[number];
+export const MATERIAL_LABELS: Record<Material, Record<Lang, string>> = {
+  fiber: { zh: '棉花', en: 'Fiber', ko: '섬유' },
+  wood: { zh: '木头', en: 'Wood', ko: '나무' },
+  ore: { zh: '矿', en: 'Ore', ko: '광석' },
+  hide: { zh: '皮', en: 'Hide', ko: '가죽' },
+};
+const MATERIAL_WORDS: Array<[Material, RegExp]> = [
+  ['fiber', /^(棉花?|布|fib(er|re)|cotton|섬유)$/i],
+  ['wood', /^(木头?|木材|wood|log|나무|목재)$/i],
+  ['ore', /^(矿石?|铁矿?|ore|광석)$/i],
+  ['hide', /^(皮革?|兽皮|hide|leather|가죽)$/i],
+];
+/** 「棉花」「wood」→ 资源种类；不认识 → null */
+export function matchMaterial(raw: unknown): Material | null {
+  const text = String(raw ?? '').trim();
+  return MATERIAL_WORDS.find(([, re]) => re.test(text))?.[0] ?? null;
+}
+/** 这个类型要不要选资源种类（只有 8.4） */
+export const hasMaterial = (kind: string) => kindSignature(kind).thing === '84';
+/** 「8.4 棉花」 */
+export const kindWithMaterial = (kind: string, material: string | null | undefined, lang: Lang) => (material && material in MATERIAL_LABELS ? `${kind} ${MATERIAL_LABELS[material as Material][lang]}` : kind);
+
+/** 申报有出勤分奖励的类型：8.4 和金风（审核见 resourceRewards.ts） */
+export const rewardableKind = (kind: string) => {
+  const { thing, colors } = kindSignature(kind);
+  return thing === '84' || (thing === '风' && colors.has('金'));
+};
+
 /** 能申报的类型：出勤类型里名字是球 / 风 / 8.4 的；勾了「可填数量」的开组，其余只进表格 */
 export function resourceKinds(settings: Settings) {
-  const kinds = settings.attendanceTypes.filter(t => kindSignature(t.name).thing).map(t => ({ name: t.name, grouped: typeCountable(t) }));
-  if (!kinds.some(k => kindSignature(k.name).thing === '84')) kinds.push({ name: FALLBACK_NODE_KIND, grouped: false });
+  const kinds = settings.attendanceTypes.filter(t => kindSignature(t.name).thing).map(t => ({ name: t.name, grouped: typeCountable(t), materials: hasMaterial(t.name), reward: rewardableKind(t.name) }));
+  if (!kinds.some(k => kindSignature(k.name).thing === '84')) kinds.push({ name: FALLBACK_NODE_KIND, grouped: false, materials: true, reward: true });
   return kinds;
 }
 
@@ -109,14 +142,20 @@ export async function expireResources() {
 
 export interface ReportInput {
   kind: unknown;
+  /** 8.4 是什么资源（可空；别的类型忽略） */
+  material?: unknown;
   zone: unknown;
   spawnTime: unknown;
   note?: unknown;
   source?: 'web' | 'kook' | 'discord';
 }
 
-/** 同地图同类型 ±30 分钟内还有效的申报（只提示） */
-export async function nearbyReports(kind: string, zone: string, spawnTime: Date, excludeId?: string) {
+/** 可以审核奖励的：刷新过了 30 分钟、没取消 */
+export const reviewableReports = () => ({ status: { not: 'cancelled' }, spawnTime: { lt: new Date(Date.now() - RESOURCE_LIVE_MS) } });
+export const pendingRewardCount = () => prisma.resourceReport.count({ where: { ...reviewableReports(), rewardStatus: 'pending' } });
+
+/** 同地图同类型 ±30 分钟内还有效的申报（只提示）；8.4 两边都写了资源种类、而且不一样 → 不是同一个 */
+export async function nearbyReports(kind: string, zone: string, spawnTime: Date, excludeId?: string, material: string | null = null) {
   return prisma.resourceReport.findMany({
     where: {
       kind,
@@ -124,6 +163,7 @@ export async function nearbyReports(kind: string, zone: string, spawnTime: Date,
       status: { in: ['active', 'grouped'] },
       spawnTime: { gte: new Date(spawnTime.getTime() - DUPLICATE_WINDOW_MS), lte: new Date(spawnTime.getTime() + DUPLICATE_WINDOW_MS) },
       ...(excludeId ? { id: { not: excludeId } } : {}),
+      ...(material ? { OR: [{ material: null }, { material }] } : {}),
     },
     include: { reporter: true },
     orderBy: { spawnTime: 'asc' },
@@ -134,36 +174,39 @@ async function normalizeInput(input: ReportInput) {
   const settings = await getSettings();
   const kind = matchKind(settings, String(input.kind ?? ''));
   if (!kind) throw badRequest('请选择资源类型');
+  const rawMaterial = String(input.material ?? '').trim();
+  const material = hasMaterial(kind) && rawMaterial ? matchMaterial(rawMaterial) : null;
+  if (hasMaterial(kind) && rawMaterial && !material) throw badRequest('资源种类只能是：棉花 / 木头 / 矿 / 皮');
   const zoneMatch = matchZone(String(input.zone ?? ''));
   if (!('zone' in zoneMatch)) throw badRequest(zoneMatch.candidates.length ? `地图名不对，是不是：${zoneMatch.candidates.join(' / ')}` : '请填写黑区地图名');
   const spawnTime = parseSpawnTime(input.spawnTime);
   if (Date.now() - spawnTime.getTime() > RESOURCE_LIVE_MS) throw badRequest('刷新时间已经过了 30 分钟，不用再报了');
   const note = typeof input.note === 'string' ? input.note.trim().slice(0, NOTE_MAX) || null : null;
-  return { settings, kind, zone: zoneMatch.zone, spawnTime, note };
+  return { settings, kind, material, zone: zoneMatch.zone, spawnTime, note };
 }
 
 /** 申报前查重（网页先问一下再提交） */
 export async function checkResourceReport(input: ReportInput) {
-  const { kind, zone, spawnTime } = await normalizeInput(input);
-  const near = await nearbyReports(kind, zone, spawnTime);
-  return { kind, zone, spawnTime, duplicates: near.map(r => brief(r)) };
+  const { kind, material, zone, spawnTime } = await normalizeInput(input);
+  const near = await nearbyReports(kind, zone, spawnTime, undefined, material);
+  return { kind, material, zone, spawnTime, duplicates: near.map(r => brief(r)) };
 }
 
 export async function createResourceReport(member: Member, input: ReportInput) {
-  const { kind, zone, spawnTime, note } = await normalizeInput(input);
-  const near = await nearbyReports(kind, zone, spawnTime);
+  const { kind, material, zone, spawnTime, note } = await normalizeInput(input);
+  const near = await nearbyReports(kind, zone, spawnTime, undefined, material);
   const report = await prisma.resourceReport.create({
-    data: { code: await uniqueCode(), kind, zone, spawnTime, note, reporterId: member.id, source: input.source ?? 'web' },
+    data: { code: await uniqueCode(), kind, material, zone, spawnTime, note, reporterId: member.id, source: input.source ?? 'web', rewardStatus: rewardableKind(kind) ? 'pending' : null },
     include: { reporter: true },
   });
-  await audit({ id: member.id, name: member.displayName }, 'resource.report', report.id, { code: report.code, kind, zone, spawnTime, source: report.source });
+  await audit({ id: member.id, name: member.displayName }, 'resource.report', report.id, { code: report.code, kind, material: material ?? undefined, zone, spawnTime, source: report.source });
   return { report: brief(report), duplicates: near.map(r => brief(r)) };
 }
 
 type ReportRow = Awaited<ReturnType<typeof nearbyReports>>[number];
 
 function brief(r: ReportRow) {
-  return { code: r.code, kind: r.kind, zone: r.zone, spawnTime: r.spawnTime, status: r.status, reporterName: r.reporter?.displayName ?? '?' };
+  return { code: r.code, kind: r.kind, material: r.material, zone: r.zone, spawnTime: r.spawnTime, status: r.status, reporterName: r.reporter?.displayName ?? '?' };
 }
 
 async function reportByCode(code: string) {
@@ -268,11 +311,15 @@ export async function listResources(viewer: Member) {
   return {
     kinds,
     claimWindowHours: settings.claimWindowHours,
+    canReview: canManage,
+    rewardScore: settings.resourceReward.score,
+    reviewPending: canManage ? await pendingRewardCount() : 0,
     reports: rows.map(r => {
       const g = r.groupId ? groups.get(r.groupId) : null;
       return {
         code: r.code,
         kind: r.kind,
+        material: r.material,
         grouped: kinds.some(k => k.name === r.kind && k.grouped),
         zone: r.zone,
         spawnTime: r.spawnTime,
@@ -281,6 +328,8 @@ export async function listResources(viewer: Member) {
         source: r.source,
         reporterName: r.reporter.displayName,
         mine: r.reporterId === viewer.id,
+        // 只给申报人自己看：截图和奖励结果
+        reward: r.reporterId === viewer.id && r.rewardStatus && r.status !== 'cancelled' ? { status: r.rewardStatus, score: r.rewardScore, reason: r.rewardReason, evidenceUrl: uploadUrl(r.evidencePath) } : null,
         canCancel: r.status === 'active' && (r.reporterId === viewer.id || canManage),
         createdAt: r.createdAt,
         signups: r.signups.map(s => ({ memberId: s.memberId, characterId: s.characterId, characterName: s.characterName, role: s.role, mine: s.memberId === viewer.id })),

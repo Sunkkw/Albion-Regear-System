@@ -43,6 +43,12 @@ const ERRORS: ErrorTable = {
   "没配 DC 主服务器": "No main Discord server configured",
   "机器人没开": "The bot is not running",
   // ---- 资源申报 ----
+  "资源种类只能是：棉花 / 木头 / 矿 / 皮": "Resource must be one of: Fiber / Wood / Ore / Hide",
+  "只有申报人能传截图": "Only the reporter can add a screenshot",
+  "这条申报不用传截图，或者已经审核过了": "This report needs no screenshot, or it was already reviewed",
+  "请选择要批准的申报": "Choose reports to approve",
+  "分数必须大于 0、不超过 {0}": "Score must be above 0 and at most {0}",
+  "这是资源申报奖励，请到「资源表 → 审核」里撤销或改分": "This is a resource report reward; undo or change it under Resources → Review",
   "请选择资源类型": "Choose a resource type",
   "地图名不对，是不是：{0}": "Unknown zone name. Did you mean: {0}",
   "请填写黑区地图名": "Enter the black zone name",

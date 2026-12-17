@@ -52,6 +52,11 @@ export async function kookSend(channelId: string, type: KookMessageType, content
   return data.msg_id;
 }
 
+/** 私信（对方要和 Bot 在同一个服务器，而且没关私信） */
+export async function kookSendDirect(userId: string, type: KookMessageType, content: string) {
+  await kookApi('POST', '/direct-message/create', { type, target_id: userId, content });
+}
+
 /** 只能改 KMarkdown / 卡片消息 */
 export async function kookEdit(msgId: string, content: string) {
   await kookApi('POST', '/message/update', { msg_id: msgId, content });

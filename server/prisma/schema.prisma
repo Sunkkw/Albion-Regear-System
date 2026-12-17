@@ -510,22 +510,31 @@ model AttendanceGroupEntry {
 // 资源申报（球 / 风 / 84）：谁在哪张黑区地图看到了什么、什么时候刷。
 // 球 / 风会带一个「预约组」：大家先报名（ResourceSignup），打完后有人传球 / 风截图转成正式组队（groupId），报名的人自动进组。
 model ResourceReport {
-  id         String           @id @default(cuid())
-  code       String           @unique // 链接短码
-  kind       String // 资源类型（出勤类型名，如 金球；或 84）
-  zone       String // 地图名（游戏里的英文名）
-  spawnTime  DateTime // 刷新时间（UTC，精确到分钟）
-  note       String?
-  reporterId String
-  source     String           @default("web") // web | kook | discord
-  status     String           @default("active") // active | grouped 已转组队 | cancelled 取消 | expired 过期没人开
-  groupId    String?          @unique // 转成的正式组队
-  createdAt  DateTime         @default(now())
-  updatedAt  DateTime         @updatedAt
-  reporter   Member           @relation(fields: [reporterId], references: [id])
-  signups    ResourceSignup[]
+  id            String           @id @default(cuid())
+  code          String           @unique // 链接短码
+  kind          String // 资源类型（出勤类型名，如 金球；或 84）
+  material      String? // 8.4 是什么资源：fiber 棉花 | wood 木头 | ore 矿 | hide 皮；空 = 没选 / 不是 8.4
+  zone          String // 地图名（游戏里的英文名）
+  spawnTime     DateTime // 刷新时间（UTC，精确到分钟）
+  note          String?
+  reporterId    String
+  source        String           @default("web") // web | kook | discord
+  status        String           @default("active") // active | grouped 已转组队 | cancelled 取消 | expired 过期没人开
+  groupId       String?          @unique // 转成的正式组队
+  evidencePath  String? // 截图（地图 + 倒计时），审核奖励用
+  rewardStatus  String? // 申报奖励（8.4 / 金风）：pending | approved | rejected；空 = 不参与
+  rewardScore   Float? // 批准时给的出勤分
+  rewardReason  String? // 驳回原因
+  rewardBy      String? // 审核人名字
+  rewardAt      DateTime?
+  rewardClaimId String? // 批准时写的那条出勤（撤销时按它删）
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  reporter      Member           @relation(fields: [reporterId], references: [id])
+  signups       ResourceSignup[]
 
   @@index([status, spawnTime])
+  @@index([rewardStatus, spawnTime])
   @@index([zone, kind, spawnTime])
 }
 
@@ -1220,6 +1229,8 @@ model LootDue {
   waivedItems    String? // JSON：豁免的 item_id 列表
   waiveNote      String?
   memberDoneAt   DateTime? // 成员点了「我已交」
+  outsideZone    String? // 成员在催交私信上点了「还在外面」选的地图（只是给管理看的提示）
+  outsideAt      DateTime?
   disputeNote    String? // 成员申诉
   disputeImages  String? // JSON：申诉截图（uploads 相对路径）
   disputedAt     DateTime?

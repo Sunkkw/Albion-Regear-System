@@ -157,7 +157,10 @@ test('KOOK 事件翻译：按钮点击 / 文字消息 / Bot 消息被过滤', as
 
   assert.equal(translateKookEvent({ channel_type: 'GROUP', type: 1, target_id: 'c', author_id: '9', content: 'x', msg_id: 'z', extra: { author: { id: '9', bot: true } } }, 'self'), null);
   assert.equal(translateKookEvent({ channel_type: 'GROUP', type: 1, target_id: 'c', author_id: 'self', content: 'x', msg_id: 'z', extra: { author: { id: 'self' } } }, 'self'), null);
-  assert.equal(translateKookEvent({ channel_type: 'PERSON', type: 1, target_id: 'c', author_id: '9', content: 'x', msg_id: 'z', extra: { author: { id: '9' } } }, 'self'), null);
+  // 直接私信 Bot：单独一类（只给催交回复用），不会当成频道消息去互通 / 认命令
+  const direct = translateKookEvent({ channel_type: 'PERSON', type: 1, target_id: 'c', author_id: '9', content: 'x', msg_id: 'z', extra: { author: { id: '9' } } }, 'self') as any;
+  assert.deepEqual([direct.kind, direct.channelId, direct.authorId, direct.text], ['direct', '', '9', 'x']);
+  assert.equal(translateKookEvent({ channel_type: 'PERSON', type: 1, target_id: 'c', author_id: 'self', content: 'x', msg_id: 'z', extra: { author: { id: 'self' } } }, 'self'), null);
 
   // 卡片消息（图片 + 文字 / 指令）：文字和图片都要拿到
   const card = JSON.stringify([{ type: 'card', theme: 'invisible', modules: [

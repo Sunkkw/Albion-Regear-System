@@ -1,6 +1,6 @@
 import WebSocket from 'ws';
 import { config } from '../config';
-import { kookApi, kookReplyCard, kookSend } from './kookRest';
+import { kookApi, kookReplyCard, kookSend, kookSendDirect } from './kookRest';
 import { botStatus, dispatchButton, dispatchMessage, type BotHandlers, type ChatAttachment } from './events';
 
 /**
@@ -124,10 +124,13 @@ export function translateKookEvent(event: KookEvent, ownId: string | null) {
       guildId: body.guild_id ?? null,
       channelId: String(body.target_id ?? ''),
       messageId: String(body.msg_id ?? ''),
+      // 私信里的卡片：没有服务器，回复也要发私信
+      direct: body.channel_type ? body.channel_type === 'PERSON' : !body.guild_id,
     };
   }
 
-  if (event.channel_type !== 'GROUP') return null;
+  const direct = event.channel_type === 'PERSON';
+  if (!direct && event.channel_type !== 'GROUP') return null;
   if (![1, 2, 4, 9, 10].includes(event.type)) return null;
   const author = event.extra?.author;
   if (!author || author.bot || event.author_id === ownId || event.author_id === '1') return null;
@@ -143,9 +146,9 @@ export function translateKookEvent(event: KookEvent, ownId: string | null) {
     if (url) attachments.push({ url, name: a?.name || (event.type === 2 ? 'image.png' : 'file'), contentType: event.type === 2 ? 'image/*' : (a?.file_type ?? null), size: a?.size ?? null });
   }
   return {
-    kind: 'message' as const,
-    guildId: event.extra?.guild_id ?? null,
-    channelId: event.target_id,
+    kind: direct ? ('direct' as const) : ('message' as const),
+    guildId: direct ? null : (event.extra?.guild_id ?? null),
+    channelId: direct ? '' : event.target_id,
     messageId: event.msg_id,
     authorId: event.author_id,
     authorName: author.nickname || author.username || event.author_id,
@@ -217,20 +220,21 @@ async function connect(handlers: BotHandlers) {
           return;
         }
         if (translated.kind === 'button') {
-          const { kind: _kind, ...click } = translated;
+          const { kind: _kind, direct, ...click } = translated;
           void dispatchButton(handlers, {
             platform: 'kook',
             ...click,
             roleIds: [],
             reply: async (text, buttons) => {
+              if (direct) return kookSendDirect(click.userId, buttons?.length ? 10 : 9, buttons?.length ? kookReplyCard(text, buttons) : text);
               // 只给点击者看的临时消息；有按钮就发卡片（每组最多 4 个按钮）
               if (!buttons?.length) return void (await kookSend(click.channelId, 9, text, { tempTargetId: click.userId }));
               await kookSend(click.channelId, 10, kookReplyCard(text, buttons), { tempTargetId: click.userId });
             },
           });
         } else {
-          const { kind: _kind, ...message } = translated;
-          void dispatchMessage(handlers, { platform: 'kook', ...message });
+          const { kind, ...message } = translated;
+          void dispatchMessage(handlers, { platform: 'kook', ...message }, kind === 'direct');
         }
         return;
       }

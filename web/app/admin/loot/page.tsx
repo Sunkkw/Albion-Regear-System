@@ -66,6 +66,8 @@ interface Player {
   waivedAll: boolean;
   waiveNote: string | null;
   memberDoneAt: string | null;
+  /** 他在催交私信上说 loot 还在这张图 */
+  outsideZone: string | null;
   disputeNote: string | null;
   disputeImages: string[];
   proof: LootProof | null;
@@ -419,6 +421,7 @@ export default function AdminLootPage() {
                           {p.proof && <span className="chip bg-sky-500/15 text-sky-300">{tr('截图')}</span>}
                           {p.stashes.length > 0 && <span className="chip bg-amber-500/15 text-amber-300">{tr('滞留在外')}</span>}
                           {(p.deaths.length > 0 || p.corpseLooted.length > 0) && <span className="chip bg-ink-700 text-slate-300">{tr('带着死了')}</span>}
+                          {p.outsideZone && p.status === 'missing' && <span className="chip bg-amber-500/15 text-amber-300">{tr('还在外面 · {0}', p.outsideZone)}</span>}
                           {p.memberDoneAt && p.status === 'missing' && <span className="chip bg-ink-700 text-slate-300">{tr('说已交')}</span>}
                         </div>
                         <div className="truncate text-xs text-slate-500">

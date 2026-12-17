@@ -187,12 +187,15 @@ export function sourceOf(row: Pick<PickupRow, 'fromName' | 'fromGuild' | 'fromAl
 
 /**
  * 多个人同时开着记录，同一次拾取会出现在好几份文件里。
- * 拾取人 + item_id + 数量 + 被舔的人都一样、（校正时钟差后）时间差 ≤ 3 秒、而且来自**不同的文件** = 同一次拾取。
- * 同一份文件里的不去重（一个人 1 秒里舔两件一样的是真的两件）；每条保留的记录从每份别的文件最多吸收一条。
+ * 拾取人 + item_id + 数量 + 被舔的人都一样、（校正时钟差后）挨着的算同一批，这一批的件数 = 各份文件里记了几件的最大值
+ * （两份文件都记了 2 件 = 真的拿了 2 件一样的，不是 4 件）。
+ * 同一份文件里的重复默认是真的；只有别的记录人对不上时才当成日志重播去掉，见 dropReplayedPickups()。
  */
 type DedupeRow = { at: Date; looter: string; itemId: string; quantity: number; fromName: string; uploadId: string };
 /** 校正时钟后，相差这么多以内算同一次拾取 */
 const DEDUPE_TOLERANCE_MS = 3000;
+/** 同一批：相邻两条不超过这么久。记录人卡顿时，一份文件内部的延迟会在 0 ~ 二十几秒之间变，固定的时钟差校正不掉 */
+const BATCH_GAP_MS = 30_000;
 const dedupeKey = (row: DedupeRow) => `${row.looter.toLowerCase()}|${row.itemId}|${row.quantity}|${row.fromName.toLowerCase()}`;
 
 /**
@@ -215,6 +218,13 @@ export function uploadClockOffsets(rows: DedupeRow[]): Map<string, number> {
     byUpload.set(row.uploadId, byKey);
     sizes.set(row.uploadId, (sizes.get(row.uploadId) ?? 0) + 1);
   }
+  // 同一份文件里紧挨着的重复只留第一条：重播的日志会把中位数带偏
+  for (const byKey of byUpload.values())
+    for (const [key, times] of byKey) {
+      if (times.length < 2) continue;
+      times.sort((x, y) => x - y);
+      byKey.set(key, times.filter((t, i) => i === 0 || t - times[i - 1] > BATCH_GAP_MS));
+    }
   const uploads = [...byUpload.keys()].sort((a, b) => sizes.get(b)! - sizes.get(a)! || a.localeCompare(b));
 
   /** b 的时钟比 a 快多少毫秒（b.at - a.at）；对不上 = null */
@@ -323,27 +333,146 @@ export function resolveLooterConflicts<T extends DedupeRow>(
   };
 }
 
+/** 同 key 的行按校正后的时间分批：相邻超过 BATCH_GAP_MS 就是另一批。批内按时间排 */
+function pickupBatches<T extends DedupeRow>(rows: T[], offsets: Map<string, number>): T[][] {
+  const time = (row: T) => row.at.getTime() - (offsets.get(row.uploadId) ?? 0);
+  const byKey = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = dedupeKey(row);
+    const list = byKey.get(key);
+    if (list) list.push(row);
+    else byKey.set(key, [row]);
+  }
+  const out: T[][] = [];
+  for (const list of byKey.values()) {
+    list.sort((a, b) => time(a) - time(b));
+    let batch: T[] = [];
+    for (const row of list) {
+      if (batch.length && time(row) - time(batch[batch.length - 1]) > BATCH_GAP_MS) {
+        out.push(batch);
+        batch = [];
+      }
+      batch.push(row);
+    }
+    out.push(batch);
+  }
+  return out;
+}
+
+const byUploadOf = <T extends DedupeRow>(batch: T[]) => {
+  const out = new Map<string, T[]>();
+  for (const row of batch) {
+    const list = out.get(row.uploadId);
+    if (list) list.push(row);
+    else out.set(row.uploadId, [row]);
+  }
+  return out;
+};
+
+/**
+ * 哪些文件是同一个人记的（中途导出一次、最后又导出一次，后一份包含前一份）：时间（毫秒）、拾取人、物品全一样的行
+ * 有 5 条以上。它们不能互相作证：重播的内容两份里都有。返回 文件 → 记录人代号。
+ */
+const SAME_RECORDER_ROWS = 5;
+function recorderOf(rows: DedupeRow[]): Map<string, string> {
+  const parent = new Map<string, string>();
+  const find = (u: string): string => (parent.get(u) === u ? u : find(parent.get(u)!));
+  const exact = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (!parent.has(row.uploadId)) parent.set(row.uploadId, row.uploadId);
+    const key = `${row.at.getTime()}|${dedupeKey(row)}`;
+    exact.set(key, (exact.get(key) ?? new Set()).add(row.uploadId));
+  }
+  const shared = new Map<string, number>();
+  for (const uploads of exact.values()) {
+    if (uploads.size < 2) continue;
+    const list = [...uploads].sort();
+    for (let i = 0; i < list.length; i++)
+      for (let j = i + 1; j < list.length; j++) {
+        const pair = `${list[i]}|${list[j]}`;
+        shared.set(pair, (shared.get(pair) ?? 0) + 1);
+      }
+  }
+  for (const [pair, n] of shared) {
+    if (n < SAME_RECORDER_ROWS) continue;
+    const [a, b] = pair.split('|');
+    parent.set(find(a), find(b));
+  }
+  return new Map([...parent.keys()].map(u => [u, find(u)]));
+}
+
+/** 怪物 / 宝箱：名字都一样，短时间里连着拿好几份一样的很正常 */
+const fromMob = (name: string) => MOB_NAMES.has(name.toLowerCase()) || name.startsWith('@') || /^TREASURE_/i.test(name);
+
+/**
+ * 日志重播：记录人卡顿 / 重连时，StatisticsAnalysis 会把同一次拾取重复写好几遍（实测 2026-12-13 有一份文件
+ * 把一整具尸体写了 7 遍）。真的一次拿两件一样的，别的记录人也会记两件，所以用别的记录人对证：
+ * - 普通文件：至少 2 个别的记录人记了这一批、而且都比它少 → 多出来的去掉。
+ * - 重播的文件（对不上的批数 ≥ 5，并且超过对得上的 2 倍）：1 个别的记录人就算数；没有别人记到的，按 1 件算。
+ */
+const REPLAY_MIN_CONFLICTS = 5;
+export function dropReplayedPickups<T extends DedupeRow>(rows: T[], offsets: Map<string, number> = uploadClockOffsets(rows)): { kept: T[]; replayed: number; replayUploads: Set<string> } {
+  const recorder = recorderOf(rows);
+  const batches = pickupBatches(rows, offsets)
+    .map(byUploadOf)
+    .filter(b => [...b.values()].some(list => list.length > 1));
+  /** 别的记录人各记了几件（同一个人的几份文件取最大）；skip = 不采信的文件 */
+  const witnesses = (batch: Map<string, T[]>, uploadId: string, skip: Set<string>) => {
+    const counts = new Map<string, number>();
+    for (const [other, list] of batch) {
+      const who = recorder.get(other)!;
+      if (who === recorder.get(uploadId) || skip.has(other)) continue;
+      counts.set(who, Math.max(counts.get(who) ?? 0, list.length));
+    }
+    return [...counts.values()];
+  };
+
+  const score = new Map<string, { conflict: number; agree: number }>();
+  for (const batch of batches)
+    for (const [uploadId, list] of batch) {
+      if (list.length < 2) continue;
+      const others = witnesses(batch, uploadId, new Set());
+      if (!others.length) continue;
+      const s = score.get(uploadId) ?? { conflict: 0, agree: 0 };
+      if (Math.max(...others) < list.length) s.conflict++;
+      else s.agree++;
+      score.set(uploadId, s);
+    }
+  const replayUploads = new Set([...score].filter(([, s]) => s.conflict >= REPLAY_MIN_CONFLICTS && s.conflict > s.agree * 2).map(([u]) => u));
+
+  const dropped = new Set<T>();
+  for (const batch of batches)
+    for (const [uploadId, list] of batch) {
+      if (list.length < 2) continue;
+      const others = witnesses(batch, uploadId, replayUploads);
+      let limit = list.length;
+      if (replayUploads.has(uploadId)) {
+        if (others.length) limit = Math.max(...others);
+        else if (!fromMob(list[0].fromName)) limit = 1;
+      } else if (others.length >= 2) limit = Math.max(...others);
+      for (const row of list.slice(limit)) dropped.add(row);
+    }
+  return { kept: dropped.size ? rows.filter(r => !dropped.has(r)) : rows, replayed: dropped.size, replayUploads };
+}
+
 export function dedupePickups<T extends DedupeRow>(rows: T[], precomputedOffsets?: Map<string, number>): { kept: T[]; duplicates: number } {
   const offsets = precomputedOffsets ?? uploadClockOffsets(rows);
-  const time = (row: T) => row.at.getTime() - (offsets.get(row.uploadId) ?? 0);
-  const sorted = [...rows].sort((a, b) => time(a) - time(b));
-  const byKey = new Map<string, Array<{ row: T; absorbed: Set<string> }>>();
-  const kept: T[] = [];
-  let duplicates = 0;
-  for (const row of sorted) {
-    const key = dedupeKey(row);
-    const list = byKey.get(key) ?? [];
-    const match = list.find(k => k.row.uploadId !== row.uploadId && !k.absorbed.has(row.uploadId) && Math.abs(time(k.row) - time(row)) <= DEDUPE_TOLERANCE_MS);
-    if (match) {
-      match.absorbed.add(row.uploadId);
-      duplicates++;
-      continue;
-    }
-    list.push({ row, absorbed: new Set() });
-    byKey.set(key, list);
-    kept.push(row);
+  const keep = new Set<T>();
+  for (const batch of pickupBatches(rows, offsets)) {
+    // 记得最全的那份文件为准；一样多取最早记到的
+    let best: T[] = [];
+    for (const list of byUploadOf(batch).values()) if (list.length > best.length) best = list;
+    for (const row of best) keep.add(row);
   }
-  return { kept, duplicates };
+  const time = (row: T) => row.at.getTime() - (offsets.get(row.uploadId) ?? 0);
+  return { kept: rows.filter(r => keep.has(r)).sort((a, b) => time(a) - time(b)), duplicates: rows.length - keep.size };
+}
+
+/** 多份文件 → 真正的拾取：估时钟差 → 去掉日志重播 → 纠正记错的拾取人。对账和导出共用，之后再 dedupePickups */
+export function cleanPickups<T extends DedupeRow>(rows: T[]) {
+  const offsets = uploadClockOffsets(rows);
+  const { kept, replayed, replayUploads } = dropReplayedPickups(rows, offsets);
+  return { offsets, replayed, replayUploads, ...resolveLooterConflicts(kept, offsets) };
 }
 
 /**
@@ -568,8 +697,8 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
   /** 别人从我们的人尸体上舔的（死亡掉落的证据） */
   const isCorpse = (p: PickupRow) => isOurs(p.fromGuild) && !input.exempt.has(p.fromName.toLowerCase()) && p.fromName.toLowerCase() !== p.looter.toLowerCase();
   // 时钟差用所有行估一次；先按多数文件纠正记错的拾取人（真正的拾取人可能是别的公会的，所以在过滤前做）
-  const offsets = uploadClockOffsets(input.pickups);
-  const resolved = resolveLooterConflicts(input.pickups, offsets);
+  const resolved = cleanPickups(input.pickups);
+  const { offsets } = resolved;
   const misattributed = resolved.misattributed
     .filter(m => isOurLoot(m.row))
     .map(m => ({ at: m.row.at, looter: m.row.looter, itemId: m.row.itemId, quantity: m.row.quantity, fromName: m.row.fromName, uploadId: m.row.uploadId, trustedLooter: m.trustedLooter, trustedUploads: m.trustedUploads }));
@@ -577,7 +706,7 @@ export function reconcileLoot(input: ReconcileInput): ReconcileResult {
   // 两种一起去重，再分开
   const keptAll = dedupePickups(resolved.kept.filter(p => isOurLoot(p) || isCorpse(p)), offsets).kept;
   const kept = keptAll.filter(isOurLoot);
-  const duplicates = pickupsAll.length - kept.length;
+  const duplicates = input.pickups.filter(isOurLoot).length - misattributed.length - kept.length;
   const ourAlliances = new Set(kept.map(p => p.looterAlliance.toLowerCase()).filter(Boolean));
 
   // 单价：同一件物品在这一天里的平均（有估值的行；用去重前的，重复记录里可能只有一份带估值）

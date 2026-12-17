@@ -409,11 +409,17 @@ export async function rejectAttendanceClaims(actor: Actor, ids: string[], reason
   return { updated: result.count };
 }
 
+/** 资源申报奖励和申报那条绑在一起，只能在审核页撤销 / 改分 */
+function assertNotReward(claim: Pick<AttendanceClaim, 'kind'>) {
+  if (claim.kind === RESOURCE_REPORT_KIND) throw badRequest('这是资源申报奖励，请到「资源表 → 审核」里撤销或改分');
+}
+
 /** 撤销批准 / 驳回：退回待批准 */
 export async function reopenAttendanceClaim(actor: Actor, id: string) {
   const claim = await prisma.attendanceClaim.findUnique({ where: { id } });
   if (!claim) throw notFound('没有这条申请');
   if (claim.status === 'pending') return;
+  assertNotReward(claim);
   await prisma.attendanceClaim.update({ where: { id }, data: { status: 'pending', reviewedBy: null, reviewedAt: null, rejectReason: null } });
   await audit(actor, 'attendanceClaim.reopen', id, { from: claim.status });
 }
@@ -425,6 +431,7 @@ export async function reopenAttendanceClaim(actor: Actor, id: string) {
 export async function updateAttendanceClaim(actor: Actor, id: string, patch: { kind?: string; role?: string; count?: unknown }) {
   const claim = await prisma.attendanceClaim.findUnique({ where: { id } });
   if (!claim) throw notFound('没有这条申请');
+  assertNotReward(claim);
   const settings = await getSettings();
 
   const type = patch.kind !== undefined ? await typeScore(patch.kind) : settings.attendanceTypes.find(t => t.name === claim.kind);
@@ -484,7 +491,7 @@ export async function playerScoreBreakdown(playerId: string, range: { from: Date
     name: claims[0]?.characterName ?? null,
     total: round(claims.reduce((sum, c) => sum + c.score, 0)),
     kinds: [...kinds.values()].map(k => ({ ...k, score: round(k.score) })).sort((a, b) => b.score - a.score),
-    claims: claims.map(c => ({ id: c.id, kind: c.kind, role: c.role, multiplier: c.multiplier, count: c.count, score: c.score, eventTime: c.eventTime, captainName: c.captainName, note: c.kind === MANUAL_SCORE_KIND ? c.note : null })),
+    claims: claims.map(c => ({ id: c.id, kind: c.kind, role: c.role, multiplier: c.multiplier, count: c.count, score: c.score, eventTime: c.eventTime, captainName: c.captainName, note: NON_PRESENCE_KINDS.includes(c.kind) ? c.note : null })),
   };
 }
 
@@ -492,6 +499,10 @@ export async function playerScoreBreakdown(playerId: string, range: { from: Date
 
 /** 手动加 / 减的分记成一条已批准的出勤申请，类型固定是这个（统计、分数构成里单独一类） */
 export const MANUAL_SCORE_KIND = '手动加分';
+/** 资源申报奖励（resourceRewards.ts 写的）：报点的分，不算到场 */
+export const RESOURCE_REPORT_KIND = '资源申报';
+/** 不代表本人到场的分：统计「出勤人数 / 活跃」时不算 */
+export const NON_PRESENCE_KINDS = [MANUAL_SCORE_KIND, RESOURCE_REPORT_KIND];
 /** 一次最多给多少人加分 */
 export const MANUAL_SCORE_MAX_PLAYERS = 500;
 

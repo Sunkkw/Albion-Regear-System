@@ -21,6 +21,7 @@ import { attendanceCharacterIds, ATTENDANCE_ROWS_MAX, createAttendanceClaim, cre
 import { battleReport } from '../services/battleReport';
 import { cancelAttendanceGroup, createAttendanceGroup, joinAttendanceGroup, leaveAttendanceGroup, memberGroup, memberGroups, setTeamEvidence, submitAttendanceGroup } from '../services/attendanceGroups';
 import { ocbUpload, saveUpload, upload, uploadMany } from '../lib/uploads';
+import { setResourceEvidence } from '../services/resourceRewards';
 import { cancelResource, checkResourceReport, createResourceReport, leaveResource, listResources, openGroupFromResource, signupResource, zoneList } from '../services/resources';
 import { OCB_VIDEO_MAX_BYTES, OCB_VIDEO_MAX_SECONDS } from '../lib/ocbClaim';
 import { transcodeClip } from '../lib/videoTranscode';
@@ -430,11 +431,27 @@ router.delete('/attendance-claims/:id', route(async req => (await withdrawAttend
 
 router.get('/resources', route(req => listResources(req.member!)));
 router.get('/resources/zones', route(() => zoneList()));
-router.post('/resources/check', route(req => checkResourceReport({ kind: req.body?.kind, zone: req.body?.zone, spawnTime: req.body?.spawnTime })));
-router.post('/resources', route(req => createResourceReport(req.member!, { kind: req.body?.kind, zone: req.body?.zone, spawnTime: req.body?.spawnTime, note: req.body?.note, source: 'web' })));
+router.post('/resources/check', route(req => checkResourceReport({ kind: req.body?.kind, material: req.body?.material, zone: req.body?.zone, spawnTime: req.body?.spawnTime })));
+router.post('/resources', route(req => createResourceReport(req.member!, { kind: req.body?.kind, material: req.body?.material, zone: req.body?.zone, spawnTime: req.body?.spawnTime, note: req.body?.note, source: 'web' })));
 router.put('/resources/:code/signup', route(req => signupResource(req.member!, req.params.code, { characterId: req.body?.characterId, role: req.body?.role })));
 router.delete('/resources/:code/signup', route(req => leaveResource(req.member!, req.params.code)));
 router.delete('/resources/:code', route(req => cancelResource(req.member!, req.params.code)));
+// 申报奖励（8.4 / 金风）：申报人传 / 换截图
+router.post(
+  '/resources/:code/evidence',
+  upload.single('evidence'),
+  route(async req => {
+    const saved = await saveUpload(req.file, 'resources');
+    try {
+      const { removed } = await setResourceEvidence(req.member!, req.params.code, saved.name);
+      if (removed) await fs.promises.unlink(path.join(config.uploadsDir, removed)).catch(() => undefined);
+      return { ok: true };
+    } catch (error) {
+      await fs.promises.unlink(saved.abs).catch(() => undefined);
+      throw error;
+    }
+  })
+);
 // 打完了：传球 / 风截图转成正式组队
 router.post(
   '/resources/:code/group',

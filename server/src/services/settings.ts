@@ -95,6 +95,12 @@ export interface AlbionGuildRef {
   name: string;
 }
 
+export interface ResourceRewardSettings {
+  score: number;
+  dailyCap: number;
+  minLeadMinutes: number;
+}
+
 export interface Settings {
   /** 主公会 */
   albionGuildId: string;
@@ -151,6 +157,8 @@ export interface Settings {
   seasons: Season[];
   /** 查 loot（在「查 loot」页面里改，Regear 权限） */
   loot: LootSettings;
+  /** 资源申报奖励（8.4 / 金风，在「资源表 → 审核」里改）：默认分数、每人每天最多几条（0 = 不限）、最少提前几分钟报 */
+  resourceReward: ResourceRewardSettings;
   /** 管理端常用驳回理由快捷模板 */
   rejectPresets: RejectPresets;
   /** 异常财务风控阈值与开关 */
@@ -343,6 +351,7 @@ export const DEFAULT_SETTINGS: Settings = {
   bridge: { pairs: [] },
   seasons: [],
   loot: { guilds: [], uploaderGroup: 'Looter', staffNames: [], coinRate: 1, blocksRegear: false, rules: DEFAULT_LOOT_RULES },
+  resourceReward: { score: 1, dailyCap: 5, minLeadMinutes: 15 },
   rejectPresets: {
     regear: ['非 CTA / 规定活动死亡', '配装不符合模板', '未达到最低 IP 要求', '超出申请时限', '录像/证据不清晰'],
     attendance: ['截图不清晰 / 缺少时间或小地图', '重复提交', '未在有效时间内', '队长或活动类型不对'],
@@ -644,6 +653,23 @@ export async function updateSettings(patch: Record<string, unknown>, actorId: st
     }
     if (types.length === 0 || types.length > 30) throw badRequest('出勤类型数量必须是 1-30 个');
     next.attendanceTypes = types;
+  }
+
+  if ('resourceReward' in patch) {
+    const raw = (patch.resourceReward && typeof patch.resourceReward === 'object' ? patch.resourceReward : {}) as Record<string, unknown>;
+    const reward = { ...current.resourceReward };
+    if ('score' in raw) {
+      const score = Math.round(Number(raw.score) * 100) / 100;
+      if (!Number.isFinite(score) || score <= 0 || score > 100) throw badRequest('分数必须大于 0、不超过 100');
+      reward.score = score;
+    }
+    for (const [key, max, label] of [['dailyCap', 100, '每日上限'], ['minLeadMinutes', 24 * 60, '最少提前分钟']] as const) {
+      if (!(key in raw)) continue;
+      const n = Number(raw[key]);
+      if (!Number.isInteger(n) || n < 0 || n > max) throw badRequest(`${label}必须是 0-${max} 的整数`);
+      reward[key] = n;
+    }
+    next.resourceReward = reward;
   }
 
   if ('loot' in patch) next.loot = lootSettings(patch.loot, current.loot);

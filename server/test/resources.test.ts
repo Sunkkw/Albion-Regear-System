@@ -204,3 +204,90 @@ test('84 不开组；刷新过了 30 分钟就结束，转成的组队自动提�
   // 再跑一次不会出错
   await r.expireResources();
 });
+
+test('8.4 可以选是什么资源：申报、查重（种类不一样不算同一个）、机器人文字命令', async () => {
+  const r = await import('../src/services/resources');
+  const { parseResourceCommand } = await import('../src/services/resourceBot');
+  const { getSettings } = await import('../src/services/settings');
+  const me = await player('Fiber Fan');
+  const at = new Date(Date.now() + 3600_000).toISOString();
+  const base = { kind: '84', zone: 'Timbertop Wood', spawnTime: at };
+  const first = await r.createResourceReport(me, { ...base, material: 'fiber' });
+  assert.equal(first.report.material, 'fiber');
+  assert.equal((await r.checkResourceReport({ ...base, material: '木头' })).duplicates.length, 0, '木头和棉花不是同一个');
+  assert.equal((await r.checkResourceReport({ ...base, material: 'fiber' })).duplicates.length, 1);
+  assert.equal((await r.checkResourceReport(base)).duplicates.length, 1, '没写种类的照样提示');
+  await assert.rejects(r.createResourceReport(me, { ...base, material: 'gold' }), /资源种类只能是/);
+  // 别的类型不带种类
+  assert.equal((await r.createResourceReport(me, { ...base, kind: '金球', material: 'ore' })).report.material, null);
+  assert.equal((await r.listResources(me)).reports.find(x => x.code === first.report.code)!.material, 'fiber');
+
+  const settings = await getSettings();
+  const kindOf = (raw: string) => r.matchKind(settings, raw);
+  const now = new Date('2026-11-26T10:00:00Z');
+  assert.deepEqual(parseResourceCommand('/res 84 棉花 Timbertop Wood 20m', kindOf, now), { kind: '84', material: 'fiber', zone: 'Timbertop Wood', spawnTime: new Date('2026-11-26T10:20:00Z') });
+  assert.deepEqual(parseResourceCommand('/res 84 Timbertop Wood', kindOf, now), { kind: '84', zone: 'Timbertop Wood', spawnTime: now }, '地图名里的 Wood 不算种类');
+});
+
+test('申报奖励：8.4 / 金风进审核 → 默认 1 分可单条改 → 写出勤；驳回、撤销；提醒标记；别的类型不参与', async () => {
+  const { default: prisma } = await import('../src/db');
+  const r = await import('../src/services/resources');
+  const w = await import('../src/services/resourceRewards');
+  const { reopenAttendanceClaim, updateAttendanceClaim } = await import('../src/services/attendanceClaims');
+  const actor = { id: 'admin', name: 'Admin' };
+  const a = await player('RewardA');
+  const b = await player('RewardB');
+  const stranger = await prisma.member.create({ data: { displayName: 'NoChar', discordId: 'dev-nochar', isMember: true } });
+  const soon = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
+  const zone = 'Timbertop Wood';
+  const first = (await r.createResourceReport(a, { kind: '84', material: 'ore', zone, spawnTime: soon(60) })).report;
+  const second = (await r.createResourceReport(b, { kind: '84', material: 'ore', zone, spawnTime: soon(65) })).report;
+  const late = (await r.createResourceReport(b, { kind: '84', zone: 'Northstrand Dunes', spawnTime: soon(5) })).report;
+  const gold = (await r.createResourceReport(stranger, { kind: '金风', zone, spawnTime: soon(60) })).report;
+  const orb = (await r.createResourceReport(a, { kind: '金球', zone, spawnTime: soon(60) })).report;
+  assert.equal((await prisma.resourceReport.findUniqueOrThrow({ where: { code: orb.code } })).rewardStatus, null, '金球没有奖励');
+
+  await w.setResourceEvidence(a, first.code, 'resources/x.png');
+  await assert.rejects(w.setResourceEvidence(b, first.code, 'y.png'), /只有申报人/);
+  await assert.rejects(w.setResourceEvidence(a, orb.code, 'y.png'), /不用传截图/);
+
+  const codes = [first, second, late, gold].map(x => x.code);
+  const mine = async (status = 'pending') => (await w.listResourceReviews(status)).reports.filter(x => codes.includes(x.code));
+  assert.equal((await mine()).length, 0, '没到时间不进审核');
+  // 让时间过去 3 小时
+  for (const x of await prisma.resourceReport.findMany({ where: { code: { in: codes } } }))
+    await prisma.resourceReport.update({ where: { id: x.id }, data: { spawnTime: new Date(x.spawnTime.getTime() - 3 * 3600_000), createdAt: new Date(x.createdAt.getTime() - 3 * 3600_000) } });
+  await prisma.attendanceClaim.create({ data: { memberId: b.id, characterId: 'char-RewardB', characterName: 'RewardB', kind: '84', score: 3.5, eventTime: new Date(Date.now() - 2 * 3600_000), status: 'pending' } });
+  const rows = new Map((await mine()).map(x => [x.code, x]));
+  assert.equal(rows.size, 4);
+  assert.deepEqual(rows.get(first.code)!.flags, []);
+  assert.equal(rows.get(first.code)!.attended, 1);
+  assert.equal(rows.get(second.code)!.attended, 0, '申报人自己不算');
+  assert.deepEqual(rows.get(second.code)!.flags, ['noEvidence', 'duplicate']);
+  assert.equal(rows.get(second.code)!.duplicateOf!.reporterName, 'RewardA');
+  assert.deepEqual(rows.get(late.code)!.flags, ['noEvidence', 'noMaterial', 'late']);
+
+  await assert.rejects(w.approveResourceReviews(actor, [{ code: first.code, score: 0 }]), /分数必须大于 0/);
+  const result = await w.approveResourceReviews(actor, [{ code: first.code }, { code: second.code, score: 2.5 }, { code: gold.code }]);
+  assert.deepEqual(result, { approved: 2, skipped: ['NoChar'] });
+  assert.deepEqual(await w.approveResourceReviews(actor, [{ code: first.code }]), { approved: 0, skipped: [] }, '不会发两次');
+  const claims = await prisma.attendanceClaim.findMany({ where: { kind: '资源申报' }, orderBy: { score: 'asc' } });
+  assert.deepEqual(claims.map(c => [c.characterName, c.score, c.status, c.note]), [['RewardA', 1, 'approved', '84 矿 · Timbertop Wood'], ['RewardB', 2.5, 'approved', '84 矿 · Timbertop Wood']]);
+  assert.equal((await r.listResources(a)).reports.find(x => x.code === first.code)!.reward!.score, 1);
+  assert.equal((await r.listResources(b)).reports.find(x => x.code === first.code)!.reward, null, '别人看不到');
+  // 出勤页不能单独撤销 / 改
+  await assert.rejects(reopenAttendanceClaim(actor, claims[0].id), /资源申报奖励/);
+  await assert.rejects(updateAttendanceClaim(actor, claims[0].id, { kind: 'ZVZ' }), /资源申报奖励/);
+
+  await w.reopenResourceReview(actor, first.code);
+  assert.equal(await prisma.attendanceClaim.count({ where: { kind: '资源申报' } }), 1);
+  await assert.rejects(w.rejectResourceReviews(actor, [first.code], ''), /驳回原因/);
+  assert.deepEqual(await w.rejectResourceReviews(actor, [first.code, second.code], '时间报错'), { rejected: 1 }, '已批准的不动');
+  assert.equal((await mine('rejected'))[0].reason, '时间报错');
+
+  // 默认分数能改
+  assert.equal((await w.updateRewardRule(actor, { score: 0.5 })).rule.score, 0.5);
+  await assert.rejects(w.updateRewardRule(actor, { score: -1 }), /分数必须大于 0/);
+  await w.approveResourceReviews(actor, [{ code: late.code }]);
+  assert.equal((await mine('approved')).find(x => x.code === late.code)!.score, 0.5);
+});

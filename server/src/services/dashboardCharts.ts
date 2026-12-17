@@ -1,7 +1,7 @@
 import { Prisma, type Member } from '@prisma/client';
 import prisma from '../db';
 import { hasPermission } from '../auth/session';
-import { attendanceCharacterIds, MANUAL_SCORE_KIND } from './attendanceClaims';
+import { attendanceCharacterIds, NON_PRESENCE_KINDS } from './attendanceClaims';
 import { itemLabels, parseItems } from './claims';
 import { mealStats } from './mealTickets';
 import { gameName } from './members';
@@ -231,7 +231,7 @@ async function activityCharts(axis: Axis) {
   const mainId = ourGuilds(settings)[0].id;
   const since = Date.now() - INACTIVE_DAYS * DAY;
   // 算出勤的：已批准、加分的（CTA 没来的负分不算）、不是管理员手动加的
-  const counted = Prisma.sql`status = 'approved' AND score > 0 AND kind != ${MANUAL_SCORE_KIND}`;
+  const counted = Prisma.sql`status = 'approved' AND score > 0 AND kind NOT IN (${Prisma.join(NON_PRESENCE_KINDS)})`;
 
   const thisWeek = Math.floor((Date.now() + MONDAY) / WEEK) * WEEK - MONDAY;
   const [roster, perBucket, last, weekly] = await Promise.all([

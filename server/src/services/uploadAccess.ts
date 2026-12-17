@@ -15,6 +15,7 @@ export async function canViewUpload(member: Viewer, rel: string): Promise<boolea
   const owns =
     (await prisma.claim.findFirst({ where: { OR: [{ evidencePath: rel }, { videoPath: rel }], memberId: member.id }, select: { id: true } })) ??
     (await prisma.attendanceClaim.findFirst({ where: { evidencePath: rel, memberId: member.id }, select: { id: true } })) ??
+    (await prisma.resourceReport.findFirst({ where: { evidencePath: rel, reporterId: member.id }, select: { id: true } })) ??
     (await prisma.pointsLedger.findFirst({ where: { evidencePath: rel, memberId: member.id }, select: { id: true } })) ??
     (await prisma.mealTicket.findFirst({ where: { evidencePath: rel, memberId: member.id }, select: { id: true } })) ??
     // 反馈的图片存在 imagesJson（JSON 数组）里

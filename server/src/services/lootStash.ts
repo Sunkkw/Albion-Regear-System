@@ -58,7 +58,7 @@ export function parseSilver(raw: unknown): number | null {
 /** 黑区地图列表里没有的城市（东西也可能留在这些城的银行里） */
 export const STASH_CITIES = ['Caerleon', 'Brecilien', 'Bridgewatch', 'Fort Sterling', 'Lymhurst', 'Martlock', 'Thetford'];
 
-function cleanZone(raw: unknown): string {
+export function cleanZone(raw: unknown): string {
   const text = String(raw ?? '').trim();
   if (!text) throw badRequest('请选地图');
   const city = STASH_CITIES.find(c => c.toLowerCase() === text.toLowerCase());

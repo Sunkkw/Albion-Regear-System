@@ -64,6 +64,10 @@ const TONES: Record<string, string> = {
 };
 
 const ACTIONS: Record<string, string> = {
+  'resource.reward.approve': tr('批准资源申报奖励'),
+  'resource.reward.reject': tr('驳回资源申报奖励'),
+  'resource.reward.reopen': tr('撤销资源申报奖励'),
+  'resource.reward.settings': tr('改资源申报奖励规则'),
   'attendanceClaim.manual': tr('手动加减出勤分'),
   'auction.create': tr('发起拍卖'),
   'auction.bid': tr('拍卖出价'),

@@ -22,6 +22,13 @@ export function utc(value: string | Date | null | undefined): string {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}, ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
 }
 
+/** 这台设备的本地时间，和 utc() 同样的写法 */
+export function localTime(value: string | Date | null | undefined): string {
+  if (!value) return '—';
+  const d = new Date(value);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function utcDate(value: string | Date | null | undefined): string {
   if (!value) return '—';
   const d = new Date(value);

@@ -1,7 +1,8 @@
 import prisma from '../db';
 import { config } from '../config';
 import { kookSendDirectMessage } from '../auth/platforms';
-import { discordApi, discordButtons } from '../bot/discordRest';
+import { discordApi, discordButtons, type DiscordFile } from '../bot/discordRest';
+import { kookSendDirect } from '../bot/kookRest';
 import { getSettings } from './settings';
 import { LANGS, currentLang, withLang, type Lang } from '../lib/lang';
 import { mealItemLabels } from './mealMenu';
@@ -29,6 +30,15 @@ export interface Notice {
   href?: string;
   /** DC 私信上的快捷按钮（按钮值 = "<功能前缀>:<动作>:<参数>"，由 Bot 分发）；KOOK 私信不带 */
   actions?: NoticeAction[];
+  /** DC 私信用卡片代替文字 + 按钮（Components V2）；做不出来 / 发不出去就退回上面的文字 */
+  discordCard?: (lang: Lang) => Promise<DiscordCard>;
+  /** KOOK 私信用的卡片（type 10 的 content）；同样会退回文字 */
+  kookCard?: (lang: Lang) => Promise<string>;
+}
+
+export interface DiscordCard {
+  components: unknown[];
+  files: DiscordFile[];
 }
 
 export interface NoticeAction {
@@ -113,9 +123,33 @@ export async function markAllNotificationsRead(memberId: string) {
   await prisma.notification.updateMany({ where: { memberId, readAt: null }, data: { readAt: new Date() } });
 }
 
-async function discordDm(userId: string, content: string, components: unknown[] = []) {
+/** Components V2 消息标记：整条消息由 components 组成，不能再带 content */
+const COMPONENTS_V2 = 1 << 15;
+
+async function discordDm(userId: string, content: string, components: unknown[] = [], card?: () => Promise<DiscordCard>) {
   const channel = await discordApi<{ id: string }>('POST', '/users/@me/channels', { recipient_id: userId });
+  if (card) {
+    try {
+      const { components: body, files } = await card();
+      await discordApi('POST', `/channels/${channel.id}/messages`, { flags: COMPONENTS_V2, components: body, allowed_mentions: { parse: [] } }, { files });
+      return;
+    } catch (error) {
+      console.warn('[notify] 卡片私信没发出去，改发文字:', (error as Error).message);
+    }
+  }
   await discordApi('POST', `/channels/${channel.id}/messages`, { content, components, allowed_mentions: { parse: [] } });
+}
+
+async function kookDm(userId: string, text: string, card?: () => Promise<string>) {
+  if (card) {
+    try {
+      await kookSendDirect(userId, 10, await card());
+      return;
+    } catch (error) {
+      console.warn('[notify] KOOK 卡片私信没发出去，改发文字:', (error as Error).message);
+    }
+  }
+  await kookSendDirectMessage(userId, text);
 }
 
 /** DC 私信：正文 + 「打开网站」链接按钮（直达具体页面）+ 快捷按钮 */
@@ -144,9 +178,9 @@ async function send(memberId: string, notice: Notice) {
     try {
       if (platform === 'discord') {
         const payload = discordNoticePayload(notice, lang);
-        await discordDm(member.discordId!, payload.content, payload.components);
+        await discordDm(member.discordId!, payload.content, payload.components, notice.discordCard && (() => notice.discordCard!(lang)));
       }
-      else await kookSendDirectMessage(member.kookId!, text);
+      else await kookDm(member.kookId!, text, notice.kookCard && (() => notice.kookCard!(lang)));
       logNotify({ memberId, platform, text });
       // 发成功也记一行（第一行就是消息类型），查「为什么没收到」时能看到发去了哪边
       console.log(`[notify] 私信 ${member.displayName} → ${platform}${errors.length ? `（先试的失败：${errors.join('；')}）` : ''}: ${text.split('\n')[0]}`);

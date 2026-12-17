@@ -109,6 +109,8 @@ export interface BotHandlers {
   /** 按按钮值的前缀分发，如 "gw" → 抽奖（下拉菜单、表单弹窗也按 customId 前缀分发到这里） */
   buttons: Record<string, (click: ButtonClick) => Promise<void>>;
   messages: Array<(message: ChatMessage) => Promise<void>>;
+  /** 有人直接私信 Bot（只有 KOOK；channelId 是空的，回复要发私信给 authorId） */
+  directMessages?: Array<(message: ChatMessage) => Promise<void>>;
   /** Discord 斜杠命令，按命令名 */
   slash?: Record<string, SlashCommand>;
   /** DC 成员身份组变了 / 进服 / 退服（需要 Server Members 特权 Intent） */
@@ -131,8 +133,8 @@ export async function dispatchButton(handlers: BotHandlers, click: ButtonClick):
   return true;
 }
 
-export async function dispatchMessage(handlers: BotHandlers, message: ChatMessage): Promise<void> {
-  for (const handler of handlers.messages) {
+export async function dispatchMessage(handlers: BotHandlers, message: ChatMessage, direct = false): Promise<void> {
+  for (const handler of (direct ? handlers.directMessages : handlers.messages) ?? []) {
     await handler(message).catch(error => console.error(`[bot:${message.platform}] 处理消息出错:`, (error as Error).message));
   }
 }

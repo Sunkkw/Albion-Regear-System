@@ -59,6 +59,17 @@ export function matchZone(input: string): { zone: string } | { candidates: strin
   return { candidates: (contains.length ? contains : byWords).slice(0, 5).map(z => z.name) };
 }
 
+/** 搜地图（机器人的候选列表）：名字开头 → 每个词开头 → 名字里包含；城市不算 */
+export function searchZones(query: string, limit = 25): BlackZone[] {
+  const v = query.trim().toLowerCase();
+  const key = squash(v);
+  const zones = blackZones().filter(z => z.type !== 'CITY');
+  const starts = zones.filter(z => squash(z.name).startsWith(key));
+  const words = zones.filter(z => !starts.includes(z) && v.split(/\s+/).every((w, i) => z.name.toLowerCase().split(/[\s-]+/)[i]?.startsWith(w)));
+  const contains = zones.filter(z => !starts.includes(z) && !words.includes(z) && squash(z.name).includes(key));
+  return [...starts, ...words, ...contains].slice(0, limit);
+}
+
 /** 测试用 */
 export function setBlackZonesForTest(list: BlackZone[] | null) {
   cache = list;

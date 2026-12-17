@@ -9,17 +9,32 @@ import { PlatformError } from '../auth/platforms';
 
 const base = () => (process.env.DISCORD_API_BASE?.trim() || 'https://discord.com/api/v10').replace(/\/+$/, '');
 
-export async function discordApi<T = unknown>(method: string, path: string, body?: unknown, options: { auth?: boolean; reason?: string } = {}): Promise<T> {
+/** 随消息一起传的附件；消息里用 attachment://<name> 引用 */
+export interface DiscordFile {
+  name: string;
+  data: Buffer;
+  contentType: string;
+}
+
+/** 带附件：JSON 放 payload_json，文件放 files[n] */
+function multipart(body: unknown, files: DiscordFile[]) {
+  const form = new FormData();
+  form.set('payload_json', JSON.stringify(body ?? {}));
+  files.forEach((f, i) => form.set(`files[${i}]`, new Blob([new Uint8Array(f.data)], { type: f.contentType }), f.name));
+  return form;
+}
+
+export async function discordApi<T = unknown>(method: string, path: string, body?: unknown, options: { auth?: boolean; reason?: string; files?: DiscordFile[] } = {}): Promise<T> {
   if (options.auth !== false && !config.discord.botToken) throw new PlatformError('没有配置 DISCORD_BOT_TOKEN');
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const response = await fetch(`${base()}${path}`, {
       method,
       headers: {
         ...(options.auth !== false ? { Authorization: `Bot ${config.discord.botToken}` } : {}),
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(body !== undefined && !options.files?.length ? { 'Content-Type': 'application/json' } : {}),
         ...(options.reason ? { 'X-Audit-Log-Reason': encodeURIComponent(options.reason) } : {}),
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: options.files?.length ? multipart(body, options.files) : body !== undefined ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(15_000),
     }).catch(error => {
       throw new PlatformError(`Discord 请求失败：${(error as Error).message}`);

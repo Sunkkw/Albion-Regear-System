@@ -48,6 +48,11 @@ export async function mergeMembers(fromId: string, intoId: string): Promise<Memb
     await tx.auction.updateMany({ where: { sellerId: fromId }, data: { sellerId: intoId } });
     await tx.auction.updateMany({ where: { winnerId: fromId }, data: { winnerId: intoId } });
     await tx.attendanceGroup.updateMany({ where: { creatorId: fromId }, data: { creatorId: intoId } });
+    // 资源申报和预约报名（同一条申报两边都报了名：留 into 的）
+    await tx.resourceReport.updateMany({ where: { reporterId: fromId }, data: { reporterId: intoId } });
+    const intoSignups = (await tx.resourceSignup.findMany({ where: { memberId: intoId }, select: { reportId: true } })).map(s => s.reportId);
+    await tx.resourceSignup.deleteMany({ where: { memberId: fromId, reportId: { in: intoSignups } } });
+    await tx.resourceSignup.updateMany(move);
     await tx.auditLog.updateMany({ where: { actorId: fromId }, data: { actorId: intoId } });
     // 操作人（存的是 memberId）：换成 into，不然流水 / 记录上的操作人名字查不到
     const byFrom = { where: { createdBy: fromId }, data: { createdBy: intoId } };

@@ -62,6 +62,7 @@ import {
   reopenAttendanceClaim,
   updateAttendanceClaim,
 } from '../services/attendanceClaims';
+import { approveResourceReviews, listResourceReviews, rejectResourceReviews, reopenResourceReview, updateRewardRule } from '../services/resourceRewards';
 import { memberDetail, memberTable, overview } from '../services/stats';
 import { setManualGuild } from '../services/sync';
 import { deleteBuild, saveBuild, templateMismatches } from '../services/builds';
@@ -552,6 +553,13 @@ router.post(
 
 router.get('/attendance/player/:playerId', route(req => playerScoreBreakdown(req.params.playerId, parseRange(req.query as Record<string, unknown>))));
 router.get('/attendance/matrix', route(req => attendanceMatrix(parseRange(req.query as Record<string, unknown>))));
+/** 资源申报奖励（8.4 / 金风）：资源表 → 审核 */
+router.get('/resource-reviews', route(req => listResourceReviews(req.query.status)));
+router.post('/resource-reviews/approve', route(req => approveResourceReviews(actorOf(req), req.body?.items)));
+router.post('/resource-reviews/reject', route(req => rejectResourceReviews(actorOf(req), strArray(req.body?.codes, 'codes', 300), req.body?.reason)));
+router.put('/resource-reviews/rule', route(req => updateRewardRule(actorOf(req), req.body)));
+router.post('/resource-reviews/:code/reopen', route(req => reopenResourceReview(actorOf(req), req.params.code)));
+
 /** 出勤分数页：手动加分（可以一次给多人加，负数 = 扣分） */
 router.post(
   '/attendance/manual-scores',

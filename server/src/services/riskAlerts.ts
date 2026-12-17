@@ -1,5 +1,5 @@
 import prisma from '../db';
-import { MANUAL_SCORE_KIND } from './attendanceClaims';
+import { NON_PRESENCE_KINDS } from './attendanceClaims';
 import { gameName } from './members';
 import { attendanceGuildIds, getSettings } from './settings';
 
@@ -32,7 +32,7 @@ export async function financialRiskAlerts(daysOverride?: number) {
       : Promise.resolve([]),
     cfg.regearEnabled
       ? prisma.attendanceClaim.findMany({
-          where: { status: 'approved', score: { gt: 0 }, kind: { not: MANUAL_SCORE_KIND }, eventTime: { gte: since }, memberId: { not: null } },
+          where: { status: 'approved', score: { gt: 0 }, kind: { notIn: NON_PRESENCE_KINDS }, eventTime: { gte: since }, memberId: { not: null } },
           select: { memberId: true, score: true },
         })
       : Promise.resolve([]),

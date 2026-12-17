@@ -6,6 +6,7 @@ import { execSync } from 'node:child_process';
 import {
   DEFAULT_LOOT_RULES,
   dedupePickups,
+  cleanPickups,
   resolveLooterConflicts,
   uploadClockOffsets,
   excludeReason,
@@ -161,6 +162,38 @@ test('拾取人记错：多数文件记的是别人，那一份文件里多出�
   assert.equal(result.players.find(p => p.name === 'P')!.dueCount, 1);
   assert.equal(result.players.find(p => p.name === 'Q')!.dueCount, 1);
   assert.equal(result.misattributed.length, 1);
+});
+
+test('日志重播：一份文件把同一具尸体写了好几遍、还忽快忽慢 → 按别的记录人的件数算；真拿两件的留两件', () => {
+  type R = { at: Date; looter: string; itemId: string; quantity: number; fromName: string; uploadId: string };
+  const rows: R[] = [];
+  const add = (ms: number, uploadId: string, looter: string, itemId: string, fromName: string) => rows.push({ at: new Date(ms), looter, itemId, quantity: 1, fromName, uploadId });
+  const gear = ['T6_OFF_SHIELD_AVALON@3', 'T6_MAIN_MACE@2', 'T6_SHOES_PLATE_FEY@2', 'T5_MOUNT_COUGAR_KEEPER@1', 'T4_CAPEITEM_SMUGGLER@3'];
+  for (let i = 0; i < 8; i++) {
+    // 正常的时候：a、b、坏文件 z 都记到一次（z 的时钟慢 2 秒）
+    for (const [u, skew] of [['a', 0], ['b', 1500], ['z', 2000]] as const) add(i * 60_000 + skew, u, `p${i}`, 'T6_MAIN_SWORD', `e${i}`);
+  }
+  gear.forEach((id, n) => {
+    add(1_000_000 + n * 400, 'a', 'Alan', id, 'victim');
+    // 卡顿：晚了十几秒，而且写了 5 遍
+    for (let k = 0; k < 5; k++) add(1_012_000 + n * 60 + k * 900, 'z', 'Alan', id, 'victim');
+    // 只有 z 记到的：别人没法对证，也按 1 件
+    for (let k = 0; k < 3; k++) add(1_200_000 + n * 60 + k * 900, 'z', 'Solo', id, 'other');
+  });
+  // 真的一次拿了两件一样的：a、b 都记了两次（z 只记到一次）
+  for (const [u, skew] of [['a', 0], ['b', 1500]] as const) for (const t of [0, 700]) add(2_000_000 + skew + t, u, 'Twin', 'T4_CAPEITEM_SMUGGLER@3', 'rich');
+  add(2_002_000, 'z', 'Twin', 'T4_CAPEITEM_SMUGGLER@3', 'rich');
+  // z 中途导出过一份（z0，内容完全一样）：不能拿来互相作证
+  rows.push(...rows.filter(r => r.uploadId === 'z').map(r => ({ ...r, uploadId: 'z0' })));
+
+  const clean = cleanPickups(rows);
+  assert.deepEqual([...clean.replayUploads].sort(), ['z', 'z0']);
+  const { kept } = dedupePickups(clean.kept, clean.offsets);
+  const count = (looter: string) => kept.filter(r => r.looter === looter).length;
+  assert.equal(count('Alan'), gear.length);
+  assert.equal(count('Solo'), gear.length);
+  assert.equal(count('Twin'), 2);
+  assert.equal(kept.length, 8 + gear.length * 2 + 2);
 });
 
 test('对账：去重后留下的那条没估值，用别的文件里的估值判断是否够价', () => {

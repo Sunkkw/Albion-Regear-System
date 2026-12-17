@@ -230,7 +230,7 @@ export function hasPermission(member: Pick<Member, 'isAdmin' | 'canRegear' | 'ca
  *   其余（价格库、系统设置、后台任务、配装模板、虹吸、抽奖、Ticket、消息互通、审计）只有管理员
  */
 const REGEAR_SEGMENTS = new Set(['claims-reprice', 'meal-onsite', 'meal-tickets', 'meal-tickets-pending', 'meal-stats', 'claims', 'cutoffs', 'cutoff-ready', 'points', 'death-points', 'points-ledger', 'points-export', 'points-ledger-export', 'members', 'lockers', 'characters', 'loot']);
-const ATTENDANCE_SEGMENTS = new Set(['attendance', 'attendance-claims', 'attendance-claims-by-kind', 'attendance-claims-export', 'attendance-groups', 'battles', 'stats', 'cta']);
+const ATTENDANCE_SEGMENTS = new Set(['attendance', 'attendance-claims', 'attendance-claims-by-kind', 'attendance-claims-export', 'attendance-groups', 'battles', 'stats', 'cta', 'resource-reviews']);
 /** 有其中任意一种权限就能进 */
 const SHARED_SEGMENTS: Record<string, Permission[]> = {
   'meal-deliver': ['regear', 'mealDispatch', 'mealPack'],

@@ -8,8 +8,8 @@ import { translateError } from '../lib/i18nErrors';
 import prisma from '../db';
 import { channelLang } from './botLang';
 import { getSettings } from './settings';
-import { createResourceReport, matchKind, resourceKinds } from './resources';
-import { blackZones, matchZone } from '../lib/blackZones';
+import { createResourceReport, hasMaterial, kindWithMaterial, MATERIAL_LABELS, MATERIALS, matchKind, matchMaterial, resourceKinds, rewardableKind } from './resources';
+import { matchZone, searchZones } from '../lib/blackZones';
 import { formatAt } from './timeCalc';
 
 /**
@@ -17,6 +17,7 @@ import { formatAt } from './timeCalc';
  *   /res 金球 Northstrand Dunes 20m      → 20 分钟后刷
  *   /资源 紫风 northstrand 18:40          → UTC 18:40 刷（游戏右下角的时间）
  *   /res 84 Timbertop Wood               → 不写时间 = 现在
+ *   /res 84 棉花 Timbertop Wood 20m      → 8.4 可以写是什么资源（棉花 / 木头 / 矿 / 皮，紧跟在类型后面）
  * 地图名可以只写开头（唯一就行），大小写、空格随便。
  * 回复申报结果 + 资源页链接（报名 / 开组队在网页上）；同地图同类型 ±30 分钟已有人报：提示但照样申报。
  *
@@ -31,9 +32,9 @@ const COMMAND = /^[\/!！.。](res|resource|资源|报资源|자원)(?=\s|$)\s*(
 
 const T = {
   usage: {
-    zh: '用法：`/res 类型 地图名 时间`\n例：`/res 金球 Northstrand Dunes 20m`（20 分钟后刷）、`/res 紫风 northstrand 18:40`（UTC 时间）、`/res 84 Timbertop Wood`（现在）\n类型：{0}',
-    en: 'Usage: `/res type zone time`\nE.g. `/res 金球 Northstrand Dunes 20m` (spawns in 20 min), `/res purple vortex northstrand 18:40` (UTC), `/res 84 Timbertop Wood` (now)\nTypes: {0}',
-    ko: '사용법: `/res 종류 지역 시간`\n예: `/res 金球 Northstrand Dunes 20m` (20분 후), `/res 紫风 northstrand 18:40` (UTC), `/res 84 Timbertop Wood` (지금)\n종류: {0}',
+    zh: '用法：`/res 类型 地图名 时间`\n例：`/res 金球 Northstrand Dunes 20m`（20 分钟后刷）、`/res 紫风 northstrand 18:40`（UTC 时间）、`/res 84 棉花 Timbertop Wood`（现在；8.4 后面可以写 棉花 / 木头 / 矿 / 皮）\n类型：{0}',
+    en: 'Usage: `/res type zone time`\nE.g. `/res 金球 Northstrand Dunes 20m` (spawns in 20 min), `/res purple vortex northstrand 18:40` (UTC), `/res 84 fiber Timbertop Wood` (now; fiber / wood / ore / hide is optional)\nTypes: {0}',
+    ko: '사용법: `/res 종류 지역 시간`\n예: `/res 金球 Northstrand Dunes 20m` (20분 후), `/res 紫风 northstrand 18:40` (UTC), `/res 84 섬유 Timbertop Wood` (지금; 섬유 / 나무 / 광석 / 가죽은 선택)\n종류: {0}',
   },
   notBound: {
     zh: '❌ 你还没在网站绑定这个账号，先登录 {0} 绑定后再申报',
@@ -48,12 +49,18 @@ const T = {
     en: 'A signup group is open, sign up on the site: {0}',
     ko: '예약 그룹이 열렸습니다. 사이트에서 신청하세요: {0}',
   },
+  reward: {
+    zh: '🎁 想拿申报奖励分：在网页上自己那条点「补截图」（看得到地图和倒计时）',
+    en: '🎁 For the report reward, tap "Add screenshot" on your entry on the site (zone and timer visible)',
+    ko: '🎁 신고 보상을 받으려면 사이트의 내 항목에서 "스크린샷 추가"를 누르세요 (지역과 타이머가 보여야 함)',
+  },
   plain: { zh: '查看资源表：{0}', en: 'Resource board: {0}', ko: '자원 표 보기: {0}' },
   card: {
     zh: '📍 **申报资源**：先点**类型**，再在这个频道直接回复「**地图名 小时 分钟**」，顺序随便。\n例：`northstrand du 1 20`（1 小时 20 分钟后刷）· `northstrand du 20`（20 分钟后）· `northstrand du 0`（现在）· `northstrand du 18:40`（UTC 时间）\n地图名英文写开头就行。5 分钟内有效，回复「取消」放弃。',
     en: '📍 **Report a resource**: tap the **type**, then reply in this channel with "**zone hours minutes**" — any order.\nE.g. `northstrand du 1 20` (spawns in 1h 20m) · `northstrand du 20` (in 20 min) · `northstrand du 0` (now) · `northstrand du 18:40` (UTC)\nThe start of the English zone name is enough. Valid for 5 minutes; reply "cancel" to give up.',
     ko: '📍 **자원 신고**: **종류**를 누르고, 이 채널에 「**지역 시간 분**」을 답장하세요. 순서는 상관없습니다.\n예: `northstrand du 1 20` (1시간 20분 후) · `northstrand du 20` (20분 후) · `northstrand du 0` (지금) · `northstrand du 18:40` (UTC)\n지역 이름은 영어 앞부분만. 5분 안에 유효, 「취소」라고 하면 취소됩니다.',
   },
+  rowMaterial: { zh: '**8.4 是什么资源**（知道就直接点这一排）', en: '**8.4 — which resource** (tap here if you know)', ko: '**8.4 자원 종류** (알면 여기서 선택)' },
   rowKind: { zh: '**类型**', en: '**Type**', ko: '**종류**' },
   rowTime: { zh: '**多久后刷**（UTC 时间请用文字命令 `/res 类型 地图 18:40`）', en: '**Spawns in** (for a UTC time use `/res type zone 18:40`)', ko: '**생성까지** (UTC 시간은 `/res 종류 지역 18:40`)' },
   status: { zh: '已选：{0} · {1} · {2}', en: 'Selected: {0} · {1} · {2}', ko: '선택: {0} · {1} · {2}' },
@@ -122,6 +129,9 @@ export function parseResourceCommand(text: string, kindOf: (raw: string) => stri
     rest = tokens.slice(2);
   }
   if (!kind) return { badKind: tokens[0] };
+  // 8.4 后面可以跟资源种类（「84 棉花 Timbertop Wood」）；只看紧跟着的那个词，而且后面还得有地图名
+  const material = hasMaterial(kind) && rest.length > 1 ? matchMaterial(rest[0]) : null;
+  if (material) rest = rest.slice(1);
   let spawnTime = now;
   if (rest.length > 1 || (rest.length === 1 && parseSpawnToken(rest[0], now))) {
     const parsed = parseSpawnToken(rest[rest.length - 1], now);
@@ -130,7 +140,7 @@ export function parseResourceCommand(text: string, kindOf: (raw: string) => stri
       rest = rest.slice(0, -1);
     }
   }
-  return { kind, zone: rest.join(' '), spawnTime };
+  return { kind, ...(material ? { material } : {}), zone: rest.join(' '), spawnTime };
 }
 
 async function reply(message: ChatMessage, text: string) {
@@ -157,17 +167,18 @@ async function langOf(platform: 'kook' | 'discord', userId: string, guildId: str
  * 机器人申报（文字命令 / 斜杠命令 / KOOK 按钮流程共用）：查绑定和成员身份 → 申报 → 回复的文字。
  * ok = false 的是错误（斜杠命令只给本人看）。
  */
-export async function botReport(platform: 'kook' | 'discord', userId: string, guildId: string | null, input: { kind: string; zone: string; spawnTime: Date; note?: string | null }) {
+export async function botReport(platform: 'kook' | 'discord', userId: string, guildId: string | null, input: { kind: string; material?: string | null; zone: string; spawnTime: Date; note?: string | null }) {
   const settings = await getSettings();
   const member = await memberOf(platform, userId);
   const lang: Lang = isLang(member?.language) ? member.language : await channelLang(platform, guildId);
   if (!member) return { ok: false, text: fill(T.notBound[lang], config.publicUrl), lang };
   if (!member.isMember && !member.isAdmin) return { ok: false, text: T.notMember[lang], lang };
   try {
-    const { report, duplicates } = await createResourceReport(member, { kind: input.kind, zone: input.zone, spawnTime: input.spawnTime, note: input.note ?? undefined, source: platform });
+    const { report, duplicates } = await createResourceReport(member, { kind: input.kind, material: input.material, zone: input.zone, spawnTime: input.spawnTime, note: input.note ?? undefined, source: platform });
     const link = `${config.publicUrl}/resources?r=${report.code}`;
     const grouped = resourceKinds(settings).some(k => k.name === report.kind && k.grouped);
-    const lines = [fill(T.ok[lang], report.kind, report.zone, formatAt(new Date(report.spawnTime), 0, lang)), fill(grouped ? T.group[lang] : T.plain[lang], link)];
+    const lines = [fill(T.ok[lang], kindWithMaterial(report.kind, report.material, lang), report.zone, formatAt(new Date(report.spawnTime), 0, lang)), fill(grouped ? T.group[lang] : T.plain[lang], link)];
+    if (rewardableKind(report.kind)) lines.push(T.reward[lang]);
     if (duplicates.length) lines.push(fill(T.dup[lang], duplicates.map(d => `${d.reporterName} ${formatAt(new Date(d.spawnTime), 0, lang).slice(-5)}`).join('、')));
     return { ok: true, text: lines.join('\n'), lang };
   } catch (error) {
@@ -182,6 +193,7 @@ export async function botReport(platform: 'kook' | 'discord', userId: string, gu
  */
 interface Pending {
   kind?: string;
+  material?: string;
   spawnTime?: Date;
   zone?: string;
   /** 地图名对上好几个时给的候选（按钮 rs:z:<序号>） */
@@ -228,12 +240,16 @@ export function reportCard(kinds: string[], lang: Lang) {
       });
     return out;
   };
+  const node = kinds.findIndex(hasMaterial);
   return kookCard(
     [
       { type: 'section', text: { type: 'kmarkdown', content: T.card[lang] } },
       { type: 'divider' },
       { type: 'section', text: { type: 'kmarkdown', content: T.rowKind[lang] } },
       ...group(kinds.map((name, i) => ({ value: `rs:k:${i}`, label: kindLabel(name, lang) }))),
+      ...(node >= 0
+        ? [{ type: 'section', text: { type: 'kmarkdown', content: T.rowMaterial[lang] } }, ...group(MATERIALS.map(m => ({ value: `rs:k:${node}:${m}`, label: MATERIAL_LABELS[m][lang] })))]
+        : []),
       { type: 'divider' },
       ...group([
         { value: 'rs:x', label: T.cancelBtn[lang], theme: 'danger' },
@@ -247,7 +263,7 @@ export function reportCard(kinds: string[], lang: Lang) {
 function statusLine(p: Pending, lang: Lang) {
   return fill(
     T.status[lang],
-    p.kind ? `**${kindLabel(p.kind, lang)}**` : T.noKind[lang],
+    p.kind ? `**${kindWithMaterial(kindLabel(p.kind, lang), p.material, lang)}**` : T.noKind[lang],
     p.spawnTime ? fill(T.spawnAt[lang], `\`${formatAt(p.spawnTime, 0, lang).slice(-5)}\``) : T.noTime[lang],
     p.zone ? `**${p.zone}**` : T.noZone[lang]
   );
@@ -268,16 +284,16 @@ async function advance(platform: 'kook' | 'discord', channelId: string, userId: 
     return tell(statusLine(p, lang));
   }
   pending.delete(key);
-  const result = await botReport(platform, userId, guildId, { kind: p.kind, zone: p.zone, spawnTime: p.spawnTime });
+  const result = await botReport(platform, userId, guildId, { kind: p.kind, material: p.material, zone: p.zone, spawnTime: p.spawnTime });
   if (!result.ok) return tell(result.text);
   if (quote) await reply(quote, result.text);
   else await announce(platform, channelId, result.text);
 }
 
-/** 按钮：rs:k:<类型序号> 选类型；rs:z:<序号> 选候选地图；rs:x 取消 */
+/** 按钮：rs:k:<类型序号>[:<资源种类>] 选类型；rs:z:<序号> 选候选地图；rs:x 取消 */
 export async function handleResourceButton(click: ButtonClick) {
   const lang = await langOf(click.platform, click.userId, click.guildId);
-  const [, action, a] = click.value.split(':');
+  const [, action, a, b] = click.value.split(':');
   const key = pendingKey(click.platform, click.channelId, click.userId);
   if (action === 'x') {
     pending.delete(key);
@@ -289,7 +305,7 @@ export async function handleResourceButton(click: ButtonClick) {
   if (action === 'k') {
     const kind = resourceKinds(await getSettings()).map(k => k.name)[Number(a)];
     if (!kind) return click.reply(T.stale[lang]);
-    return advance(click.platform, click.channelId, click.userId, click.guildId, key, { ...p, kind }, tell);
+    return advance(click.platform, click.channelId, click.userId, click.guildId, key, { ...p, kind, material: hasMaterial(kind) ? matchMaterial(b) ?? undefined : undefined }, tell);
   }
   if (action === 'z') {
     const zone = p.candidates?.[Number(a)];
@@ -378,7 +394,7 @@ export async function handleResourceMessage(message: ChatMessage) {
     return reply(message, `${T.slashHint[lang]}\n${fill(T.usage[lang], kinds)}`);
   }
   if ('badKind' in parsed) return reply(message, fill(T.badKind[lang], parsed.badKind ?? '', kinds));
-  const result = await botReport(message.platform, message.authorId, message.guildId, { kind: parsed.kind, zone: parsed.zone, spawnTime: parsed.spawnTime });
+  const result = await botReport(message.platform, message.authorId, message.guildId, { kind: parsed.kind, material: 'material' in parsed ? parsed.material : null, zone: parsed.zone, spawnTime: parsed.spawnTime });
   await reply(message, result.text);
 }
 
@@ -397,6 +413,15 @@ export const resourceSlashCommand: SlashCommand = {
       { type: 3, name: 'zone', name_localizations: L('地图', '지역'), description: 'Black zone name (type to search)', description_localizations: L('黑区地图名（打字搜索）', '블랙존 지역 이름 (입력해서 검색)'), required: true, autocomplete: true },
       { type: 4, name: 'minutes', name_localizations: L('分钟', '분'), description: 'Spawns in how many minutes (0 = now)', description_localizations: L('还有几分钟刷（0 = 现在）', '몇 분 후 생성 (0 = 지금)'), required: true, min_value: 0, max_value: 59 },
       { type: 4, name: 'hours', name_localizations: L('小时', '시간'), description: 'Plus hours (optional)', description_localizations: L('再加几小时（可不填）', '추가 시간 (선택)'), required: false, min_value: 0, max_value: 24 },
+      {
+        type: 3,
+        name: 'material',
+        name_localizations: L('资源', '자원'),
+        description: '8.4 only: which resource (optional)',
+        description_localizations: L('8.4 是什么资源（可不填）', '8.4 자원 종류 (선택)'),
+        required: false,
+        choices: MATERIALS.map(m => ({ name: MATERIAL_LABELS[m].en, name_localizations: L(MATERIAL_LABELS[m].zh, MATERIAL_LABELS[m].ko), value: m })),
+      },
       { type: 3, name: 'note', name_localizations: L('备注', '메모'), description: 'Note (optional)', description_localizations: L('备注（可不填）', '메모 (선택)'), required: false, max_length: 200 },
     ],
   },
@@ -407,13 +432,7 @@ export const resourceSlashCommand: SlashCommand = {
       return kinds.filter(k => !v || k.toLowerCase().includes(v)).map(k => ({ name: k, value: k }));
     }
     if (option === 'zone') {
-      const squash = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
-      const key = squash(v);
-      const zones = blackZones().filter(z => z.type !== 'CITY');
-      const starts = zones.filter(z => squash(z.name).startsWith(key));
-      const words = zones.filter(z => !starts.includes(z) && v.split(/\s+/).every((w, i) => z.name.toLowerCase().split(/[\s-]+/)[i]?.startsWith(w)));
-      const contains = zones.filter(z => !starts.includes(z) && !words.includes(z) && squash(z.name).includes(key));
-      return [...starts, ...words, ...contains].slice(0, 25).map(z => ({ name: z.tier ? `${z.name} (T${z.tier})` : z.name, value: z.name }));
+      return searchZones(value).map(z => ({ name: z.tier ? `${z.name} (T${z.tier})` : z.name, value: z.name }));
     }
     return [];
   },
@@ -424,7 +443,7 @@ export const resourceSlashCommand: SlashCommand = {
     if (!kind) return inv.reply(fill(T.badKind[lang], String(inv.options.type ?? ''), resourceKinds(settings).map(k => k.name).join(' / ')));
     const minutes = Number(inv.options.minutes ?? 0) + Number(inv.options.hours ?? 0) * 60;
     const spawnTime = new Date(Date.now() + minutes * 60_000);
-    const result = await botReport('discord', inv.userId, inv.guildId, { kind, zone: String(inv.options.zone ?? ''), spawnTime, note: typeof inv.options.note === 'string' ? inv.options.note : null });
+    const result = await botReport('discord', inv.userId, inv.guildId, { kind, material: typeof inv.options.material === 'string' ? inv.options.material : null, zone: String(inv.options.zone ?? ''), spawnTime, note: typeof inv.options.note === 'string' ? inv.options.note : null });
     await inv.reply(result.text, result.ok);
   },
 };

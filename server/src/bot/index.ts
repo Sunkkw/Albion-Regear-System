@@ -7,7 +7,7 @@ import { handleTimeMessage } from '../services/timeCalc';
 import { handleResourceButton, handleResourceMessage, resourceSlashCommand } from '../services/resourceBot';
 import { handlePollButton } from '../services/polls';
 import { handleOpsButton } from '../services/discordOps';
-import { handleLootDmButton, handleLootUploadButton, handleLootUploadMessage } from '../services/lootBot';
+import { handleLootDirectMessage, handleLootDmButton, handleLootUploadButton, handleLootUploadMessage } from '../services/lootBot';
 import { meSlashCommand } from '../services/meCommand';
 import { onDiscordMemberChanged } from '../services/discordRoles';
 import { closeOpenVoiceSessions, recordVoiceState } from '../services/voice';
@@ -39,6 +39,7 @@ export const handlers: BotHandlers = {
     lu: handleLootUploadButton,
   },
   messages: [handleBridgeMessage, handleTimeMessage, handleResourceMessage, handleLootUploadMessage],
+  directMessages: [handleLootDirectMessage],
   slash: { res: resourceSlashCommand, me: meSlashCommand },
   memberChanged: onDiscordMemberChanged,
   voiceState: recordVoiceState,
