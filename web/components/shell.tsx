@@ -213,8 +213,14 @@ export function AppShell({ children, admin, bare }: { children: ReactNode; admin
         )
         .catch(() => undefined);
     void load();
-    const timer = setInterval(load, 60_000);
-    return () => clearInterval(timer);
+    // 每分钟一次；页面在后台不拉，切回来马上拉一次
+    const timer = setInterval(() => !document.hidden && void load(), 60_000);
+    const onVisible = () => !document.hidden && void load();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [me, pathname]);
 
   // 管理后台 Cmd/Ctrl+K 快速搜索（hook 必须在下面的提前 return 之前）

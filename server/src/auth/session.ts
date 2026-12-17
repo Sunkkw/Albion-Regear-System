@@ -15,6 +15,8 @@ const REMEMBER_DAYS = 90;
 const SHORT_MS = 24 * 3600_000;
 /** 多久重新核对一次身份组（离开服务器 / 被撤身份组后最迟这么久失效） */
 const REVERIFY_MS = 6 * 60 * 60 * 1000;
+/** 正在后台复查身份组的会话 */
+const reverifying = new Set<string>();
 
 declare module 'express-serve-static-core' {
   interface Request {
@@ -388,17 +390,17 @@ export async function loadSession(req: Request, res: Response, next: NextFunctio
       if (session.remember && !bearer) setSessionCookie(res, id, true);
     }
 
-    let member = session.member;
-    if (Date.now() - session.verifiedAt.getTime() > REVERIFY_MS) {
-      try {
-        member = await refreshAccess(member);
-        await prisma.session.update({ where: { id }, data: { verifiedAt: new Date() } });
-      } catch (error) {
-        console.warn('[auth] 复查身份组失败（沿用上次结果）:', (error as Error).message);
-      }
+    // 每 6 小时去 Discord / KOOK 复查一次身份组：放到后台做，这次请求先用上次的结果，
+    // 不让这一下（要 1–10 秒）卡住页面；复查完下一次请求就是新的。同一个会话同时只复查一次。
+    if (Date.now() - session.verifiedAt.getTime() > REVERIFY_MS && !reverifying.has(id)) {
+      reverifying.add(id);
+      void refreshAccess(session.member)
+        .then(() => prisma.session.update({ where: { id }, data: { verifiedAt: new Date() } }))
+        .catch(error => console.warn('[auth] 复查身份组失败（沿用上次结果）:', (error as Error).message))
+        .finally(() => reverifying.delete(id));
     }
 
-    req.member = member;
+    req.member = session.member;
     req.sessionId = id;
     next();
   } catch (error) {

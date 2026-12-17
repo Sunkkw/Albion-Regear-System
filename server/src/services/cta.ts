@@ -995,33 +995,42 @@ export interface BoardOptions {
   bsLink?: { group: string; code: string; allowed: boolean };
 }
 
+/**
+ * 整张表里人人都一样的部分（位置、配装、物品名）：按「场次 + 版本号 + 语言」缓存。
+ * 有人报名 → 版本号 +1 → 所有打开页面的人同时来拉，只有第一个真去查库算，其余人等同一个结果。
+ * 配装模板 / 物品名改了不涨版本号，靠 30 秒过期兜底。管理视图不走缓存（要最新的标记、BS、固定出勤）。
+ */
+type BoardCore = Awaited<ReturnType<typeof computeBoardCore>>;
+const BOARD_CORE_TTL_MS = 30_000;
+const BOARD_CORE_MAX = 64;
+const boardCoreCache = new Map<string, { at: number; value: Promise<BoardCore> }>();
+
+async function cachedBoardCore(event: CtaEvent): Promise<BoardCore> {
+  // 版本号现查一次（主键查询，很快）：调用方手里的 event 可能是早些时候读的，不能拿它的版本号当缓存键
+  const current = await prisma.ctaEvent.findUnique({ where: { id: event.id }, select: { version: true } });
+  const key = `${event.id}|${current?.version ?? event.version}|${currentLang()}`;
+  const hit = boardCoreCache.get(key);
+  if (hit && Date.now() - hit.at < BOARD_CORE_TTL_MS) return hit.value;
+  const value = computeBoardCore(event);
+  boardCoreCache.set(key, { at: Date.now(), value });
+  value.catch(() => {
+    if (boardCoreCache.get(key)?.value === value) boardCoreCache.delete(key);
+  });
+  // 旧版本 / 过期的清掉，最多留 BOARD_CORE_MAX 条
+  const now = Date.now();
+  for (const [k, v] of boardCoreCache) if (now - v.at >= BOARD_CORE_TTL_MS || (k.startsWith(`${event.id}|`) && k !== key)) boardCoreCache.delete(k);
+  while (boardCoreCache.size > BOARD_CORE_MAX) boardCoreCache.delete(boardCoreCache.keys().next().value!);
+  return value;
+}
+
+/** 测试用：清空整张表缓存 */
+export function clearBoardCache() {
+  boardCoreCache.clear();
+}
+
 export async function getBoard(event: CtaEvent, options: BoardOptions = {}) {
-  const [slots, unslotted] = await Promise.all([
-    prisma.ctaSlot.findMany({ where: { eventId: event.id }, orderBy: { position: 'asc' }, include: { signup: true } }),
-    prisma.ctaSignup.findMany({ where: { eventId: event.id, slotId: null }, orderBy: { updatedAt: 'asc' } }),
-  ]);
-  const alts = slots.map(s => parseAlts(s.altWeaponsJson));
-  const allWeapons = slots.flatMap((s, i) => [s.weaponId, ...alts[i]]);
-  const refIds = [...new Set(slots.map(s => s.buildRef).filter((r): r is string => Boolean(r && r !== 'none')))];
-  const [names, defaults, picked] = await Promise.all([
-    weaponNames(allWeapons),
-    defaultBuildsForWeapons(allWeapons),
-    refIds.length ? prisma.buildTemplate.findMany({ where: { id: { in: refIds } } }) : Promise.resolve([]),
-  ]);
-  const pickedById = new Map(picked.map(b => [b.id, { name: b.name, slots: parseSlots(b.slotsJson) }]));
-  const clean = (raw: BuildSlots | undefined) => {
-    const out: BuildSlots = {};
-    for (const part of BUILD_SLOTS) if (raw?.[part]?.length) out[part] = raw[part];
-    return Object.keys(out).length ? out : null;
-  };
-  // 配装：选了模板用模板（只对第一把武器），none = 不显示，否则跟武器默认；备选武器一律跟它自己的默认
-  const builds = slots.map(s =>
-    s.buildRef === 'none' ? null : s.buildRef && pickedById.has(s.buildRef) ? clean(pickedById.get(s.buildRef)!.slots) : clean(s.weaponId ? defaults.get(s.weaponId) : undefined)
-  );
-  const altBuilds = slots.map((s, i) => (s.buildRef === 'none' ? {} : Object.fromEntries(alts[i].map(id => [id, clean(defaults.get(id))]))));
-  const itemNames = await itemLabels([...builds, ...altBuilds.flatMap(b => Object.values(b))].flatMap(b => (b ? Object.values(b).flat() : [])) as string[]);
+  const { slots, unslotted, alts, names, pickedById, builds, altBuilds, itemNames, teamCount } = options.admin ? await computeBoardCore(event) : await cachedBoardCore(event);
   const teamNames = parseTeamNames(event.teamsJson);
-  const teamCount = slots.reduce((max, s) => Math.max(max, s.team + 1), 0);
   // 管理视图：每个人是谁的 BS（不管坐在哪个位置）
   const bsOf = new Map<string, string[]>();
   let rateOf = new Map<string, number>();
@@ -1037,7 +1046,10 @@ export async function getBoard(event: CtaEvent, options: BoardOptions = {}) {
     weaponId: signup.weaponId,
     ...(options.admin ? { memberId: signup.memberId, at: signup.updatedAt, mark: signup.awardMark, bs: bsOf.get(signup.memberId) ?? [], fixedRate: rateOf.get(signup.memberId) ?? null } : {}),
   });
-  const mySignup = options.viewerId ? await prisma.ctaSignup.findUnique({ where: { eventId_memberId: { eventId: event.id, memberId: options.viewerId } } }) : null;
+  // 自己的报名：在位置上 → slot.signup；没位置 → unslotted（和按 eventId + memberId 查一条是同一行）
+  const mySignup = options.viewerId
+    ? slots.find(s => s.signup?.memberId === options.viewerId)?.signup ?? unslotted.find(s => s.memberId === options.viewerId) ?? null
+    : null;
   return {
     event: {
       id: event.id,
@@ -1089,6 +1101,35 @@ export async function getBoard(event: CtaEvent, options: BoardOptions = {}) {
     mine: mySignup ? { slotId: mySignup.slotId, tentative: mySignup.tentative, weaponId: mySignup.weaponId, characterId: mySignup.characterId, characterName: mySignup.characterName } : null,
     ...(options.bsLink ? { bsLink: { group: options.bsLink.group, allowed: options.bsLink.allowed } } : {}),
   };
+}
+
+async function computeBoardCore(event: CtaEvent) {
+  const [slots, unslotted] = await Promise.all([
+    prisma.ctaSlot.findMany({ where: { eventId: event.id }, orderBy: { position: 'asc' }, include: { signup: true } }),
+    prisma.ctaSignup.findMany({ where: { eventId: event.id, slotId: null }, orderBy: { updatedAt: 'asc' } }),
+  ]);
+  const alts = slots.map(s => parseAlts(s.altWeaponsJson));
+  const allWeapons = slots.flatMap((s, i) => [s.weaponId, ...alts[i]]);
+  const refIds = [...new Set(slots.map(s => s.buildRef).filter((r): r is string => Boolean(r && r !== 'none')))];
+  const [names, defaults, picked] = await Promise.all([
+    weaponNames(allWeapons),
+    defaultBuildsForWeapons(allWeapons),
+    refIds.length ? prisma.buildTemplate.findMany({ where: { id: { in: refIds } } }) : Promise.resolve([]),
+  ]);
+  const pickedById = new Map(picked.map(b => [b.id, { name: b.name, slots: parseSlots(b.slotsJson) }]));
+  const clean = (raw: BuildSlots | undefined) => {
+    const out: BuildSlots = {};
+    for (const part of BUILD_SLOTS) if (raw?.[part]?.length) out[part] = raw[part];
+    return Object.keys(out).length ? out : null;
+  };
+  // 配装：选了模板用模板（只对第一把武器），none = 不显示，否则跟武器默认；备选武器一律跟它自己的默认
+  const builds = slots.map(s =>
+    s.buildRef === 'none' ? null : s.buildRef && pickedById.has(s.buildRef) ? clean(pickedById.get(s.buildRef)!.slots) : clean(s.weaponId ? defaults.get(s.weaponId) : undefined)
+  );
+  const altBuilds = slots.map((s, i) => (s.buildRef === 'none' ? {} : Object.fromEntries(alts[i].map(id => [id, clean(defaults.get(id))]))));
+  const itemNames = await itemLabels([...builds, ...altBuilds.flatMap(b => Object.values(b))].flatMap(b => (b ? Object.values(b).flat() : [])) as string[]);
+  const teamCount = slots.reduce((max, s) => Math.max(max, s.team + 1), 0);
+  return { slots, unslotted, alts, names, pickedById, builds, altBuilds, itemNames, teamCount };
 }
 
 /** 同职责的空位里挑几个推荐（同武器优先，再按编号——一队、二队自然在前） */

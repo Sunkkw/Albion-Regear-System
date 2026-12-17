@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, post } from '@/lib/api';
 import { ago } from '@/lib/format';
+import { useVisiblePoll } from '@/lib/poll';
 import { tr } from '@/lib/i18n';
 import { useMe } from '@/components/shell';
 import { Spinner } from '@/components/ui';
@@ -56,10 +57,8 @@ export function NotificationBell() {
     }
   }, []);
 
-  useEffect(() => {
-    const timer = setInterval(() => void refreshCount(), 60_000);
-    return () => clearInterval(timer);
-  }, [refreshCount]);
+  // 未读数每分钟对一次；页面在后台时不拉
+  useVisiblePoll(refreshCount, 60_000);
 
   const loadList = useCallback(async () => {
     setLoading(true);

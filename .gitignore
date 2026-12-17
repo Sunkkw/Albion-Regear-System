@@ -17,3 +17,6 @@ PLAN*.md
 docs/
 scripts/
 .claude/
+# 构建时从 lib/i18n-en.ts / i18n-ko.ts 生成（web/build-i18n.mjs）
+web/public/i18n/
+web/lib/i18n-files.json

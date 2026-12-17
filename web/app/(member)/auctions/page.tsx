@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { Gavel, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { del, post, useApi } from '@/lib/api';
+import { useVisiblePoll } from '@/lib/poll';
 import { silver, utc } from '@/lib/format';
 import { Lightbox } from '@/components/attendance';
 import { ItemIcon, QUALITY_LABELS } from '@/components/items';
@@ -127,10 +128,7 @@ function AuctionBoard() {
   const now = useNow();
 
   // 进行中的现价会变：15 秒刷新一次
-  useEffect(() => {
-    const timer = setInterval(() => void reload(), 15_000);
-    return () => clearInterval(timer);
-  }, [reload]);
+  useVisiblePoll(reload, 15_000);
 
   const all = data?.auctions ?? [];
   const mine = (a: Auction) => a.seller.id === me.member.id || a.winner?.id === me.member.id || a.myBid !== null;
@@ -318,10 +316,7 @@ function DetailModal({ id, balance, antiSnipeMinutes, onClose, onChanged }: { id
   const wallet = data?.balance ?? balance;
   const isAdmin = useMe().member.isAdmin;
 
-  useEffect(() => {
-    const timer = setInterval(() => void reload(), 5_000);
-    return () => clearInterval(timer);
-  }, [reload]);
+  useVisiblePoll(reload, 5_000);
   // 公开加价：默认填「最低下一口」
   useEffect(() => {
     if (a?.minNextBid && !amount) setAmount(String(a.minNextBid));

@@ -1,11 +1,11 @@
-import { EN } from './i18n-en';
-import { KO } from './i18n-ko';
+import FILES from './i18n-files.json';
 
 /**
  * 界面语言：中文（默认）/ English / 한국어。
  *
  * 代码里照旧写中文，用 tr('中文', ...参数) 包起来；英文从 i18n-en.ts、韩文从 i18n-ko.ts 的表里查
  * （韩文查不到先退英文，再退中文）。
+ * 两张表不打进 JS 包：构建时拆成 public/i18n/*.json（build-i18n.mjs），用哪种语言才拉哪一份，中文用户不用下载。
  * 占位符 {0} {1} … 按顺序换成参数。
  *
  * 语言存在两个地方：成员资料（Member.language，换设备也跟着走）和 localStorage（打开页面时马上知道用哪种）。
@@ -84,12 +84,41 @@ function fill(template: string, args: unknown[]): string {
   });
 }
 
-/** 当前语言要查的表（按顺序，查到就用） */
-const TABLES: Record<Lang, Array<Record<string, string>>> = { zh: [], en: [EN], ko: [KO, EN] };
+/**
+ * 拉一种语言的词典。必须同步拉：模块顶层的常量在加载时就要 tr()，等不了异步。
+ * 只有英文 / 韩文用户会走到这里；文件名带哈希、长缓存，第二次打开直接读浏览器缓存。
+ * 拉不到（断网等）就当空表，界面显示中文，下次打开再试。
+ */
+const loaded: Partial<Record<Exclude<Lang, 'zh'>, Record<string, string>>> = {};
+function loadTable(lang: Exclude<Lang, 'zh'>): Record<string, string> {
+  const hit = loaded[lang];
+  if (hit) return hit;
+  if (typeof window === 'undefined') return {};
+  try {
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', FILES[lang], false);
+    xhr.send();
+    if (xhr.status === 200) return (loaded[lang] = JSON.parse(xhr.responseText) as Record<string, string>);
+  } catch {
+    /* 当空表 */
+  }
+  return {};
+}
+
+/** 当前语言要查的表（韩文表构建时已经合进英文，缺的退英文） */
+let tablesLang: Lang | null = null;
+let tablesCache: Array<Record<string, string>> = [];
+function currentTables(): Array<Record<string, string>> {
+  if (tablesLang !== current) {
+    tablesCache = current === 'zh' ? [] : [loadTable(current)];
+    tablesLang = current;
+  }
+  return tablesCache;
+}
 
 /** 翻译界面文字（key 是中文原文） */
 export function tr(zh: string, ...args: unknown[]): string {
-  for (const table of TABLES[current]) {
+  for (const table of currentTables()) {
     const text = table[zh];
     if (text !== undefined) return fill(text, args);
   }
@@ -143,7 +172,7 @@ function compiled(table: Record<string, string>): Pattern[] {
  */
 export function trText(text: string | null | undefined): string {
   if (!text) return text ?? '';
-  const tables = TABLES[current];
+  const tables = currentTables();
   for (const table of tables) {
     const exact = table[text];
     if (exact !== undefined) return exact;

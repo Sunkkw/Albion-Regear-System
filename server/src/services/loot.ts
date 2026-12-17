@@ -390,6 +390,41 @@ function computeDay(day: LootDay, memo = new Map<string, Promise<Computed>>()): 
   return computed;
 }
 
+/**
+ * 只读页面（我的 loot、滞留登记、私信里的未交清单）用的对账结果缓存：一天算一次，别每个成员打开都把全公会重算一遍。
+ * 管理的每个改动都会走 syncDues，那里算完直接把新结果放进来，所以不会旧；
+ * 新死亡记录、别名、设置这类不走 syncDues 的变化，靠过期兜底（没截止的 2 分钟、截止了的 30 分钟）。
+ * 截止状态 / 截止时间 / 本日规则变了 → 当成另一份，不用旧的。
+ */
+const DAY_CACHE_OPEN_MS = 2 * 60_000;
+const DAY_CACHE_CLOSED_MS = 30 * 60_000;
+const DAY_CACHE_MAX = 40;
+const dayCache = new Map<string, { at: number; stamp: string; value: Promise<Computed> }>();
+const dayStamp = (day: LootDay) => `${day.status}|${day.closedAt?.getTime() ?? ''}|${day.rulesJson ?? ''}`;
+
+function rememberDay(day: LootDay, value: Promise<Computed>) {
+  dayCache.delete(day.id);
+  dayCache.set(day.id, { at: Date.now(), stamp: dayStamp(day), value });
+  value.catch(() => {
+    if (dayCache.get(day.id)?.value === value) dayCache.delete(day.id);
+  });
+  while (dayCache.size > DAY_CACHE_MAX) dayCache.delete(dayCache.keys().next().value!);
+}
+
+function cachedComputeDay(day: LootDay, memo: Map<string, Promise<Computed>>): Promise<Computed> {
+  const hit = dayCache.get(day.id);
+  const ttl = day.status === 'closed' ? DAY_CACHE_CLOSED_MS : DAY_CACHE_OPEN_MS;
+  if (hit && hit.stamp === dayStamp(day) && Date.now() - hit.at < ttl) return hit.value;
+  const value = computeDay(day, memo);
+  rememberDay(day, value);
+  return value;
+}
+
+/** 测试用：清空对账结果缓存 */
+export function clearLootDayCache() {
+  dayCache.clear();
+}
+
 async function computeDayOnce(day: LootDay, memo: Map<string, Promise<Computed>>): Promise<Computed> {
   const settings = await getSettings();
   const ourSet = lootGuildSet(settings);
@@ -457,7 +492,7 @@ async function deathsAround(pickups: Array<{ at: Date }>): Promise<DeathInput[]>
 export async function lootMissingFor(date: string, players: string[], memo = new Map<string, Promise<Computed>>()) {
   const day = await prisma.lootDay.findUnique({ where: { date } });
   if (!day) return null;
-  const { result } = await computeDay(day, memo);
+  const { result } = await cachedComputeDay(day, memo);
   const wanted = new Set(players.map(lower));
   const items = new Map<string, { missing: number; unitValue: number }>();
   for (const p of result.players) {
@@ -544,7 +579,9 @@ async function syncDuesOnce(dayId: string, memo: Map<string, Promise<Computed>>)
       if (seen.has(due.player) || (due.missingCount === 0 && due.missingValue === 0)) continue;
       byPlayer.set(due.player, await prisma.lootDue.update({ where: { id: due.id }, data: { missingCount: 0, missingValue: 0 } }));
     }
-    return { ...computed, dues: [...byPlayer.values()] };
+    const fresh = { ...computed, dues: [...byPlayer.values()] };
+    rememberDay(computed.day, Promise.resolve(fresh));
+    return fresh;
   });
 }
 
@@ -970,7 +1007,7 @@ export async function myLoot(member: Member) {
   const itemIds = new Set<string>();
   const memo = new Map<string, Promise<Computed>>();
   for (const due of visible) {
-    const { result } = await computeDay(due.day, memo);
+    const { result } = await cachedComputeDay(due.day, memo);
     const p = result.players.find(x => x.key === due.player);
     const items = (p?.items ?? []).filter(i => i.missing > 0).map(i => ({ itemId: i.itemId, missing: i.missing, missingValue: i.missingValue }));
     items.forEach(i => itemIds.add(i.itemId));

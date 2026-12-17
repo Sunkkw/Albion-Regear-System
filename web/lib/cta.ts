@@ -200,7 +200,7 @@ export function activityText(a: CtaActivityPush, teamOf: (position: number) => s
 }
 
 /**
- * 整张表 + 实时更新：SSE 推版本号，版本变了就重拉（300ms 内合并）；SSE 连不上就每 5 秒拉一次。
+ * 整张表 + 实时更新：SSE 推版本号，版本变了就重拉（随机等 0.2–1 秒，合并连续变化）；SSE 连不上就每 5 秒拉一次，连上了就停。
  * flash = 刚变化的位置编号（闪一下）。
  */
 export function useCtaBoard(path: string | null, streamPath: string | null, onActivity?: (a: CtaActivityPush) => void) {
@@ -226,7 +226,8 @@ export function useCtaBoard(path: string | null, streamPath: string | null, onAc
 
   const reloadSoon = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => void load(), 300);
+    // 一有人报名，所有打开页面的人都会收到推送：随机错开 0.2–1 秒再拉，别同一瞬间一起打到服务器
+    timer.current = setTimeout(() => void load(), 200 + Math.random() * 800);
   }, [load]);
 
   useEffect(() => {
@@ -251,6 +252,11 @@ export function useCtaBoard(path: string | null, streamPath: string | null, onAc
       source = new EventSource(`/api${streamPath}`);
       source.onmessage = event => {
         failures = 0;
+        // SSE 恢复了：停掉断线时开的轮询（不然推送和轮询会一直同时跑）
+        if (poll) {
+          clearInterval(poll);
+          poll = null;
+        }
         const data = JSON.parse(event.data) as { version: number; activity?: CtaActivityPush };
         if (data.activity) {
           activityRef.current?.(data.activity);

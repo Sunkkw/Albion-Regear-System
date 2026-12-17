@@ -150,9 +150,9 @@ export function createApp() {
       express.static(webRoot, {
         extensions: ['html'],
         redirect: false,
-        // /_next/static/ 的文件名带内容哈希，可以一直缓存；页面本身每次都要重新验证
+        // /_next/static/ 和 /i18n/ 词典的文件名带内容哈希，可以一直缓存；页面本身每次都要重新验证
         setHeaders: (res, file) => {
-          if (file.includes(`${path.sep}_next${path.sep}static${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          if (file.includes(`${path.sep}_next${path.sep}static${path.sep}`) || file.includes(`${path.sep}i18n${path.sep}`)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           else if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
           // RSC 数据按 RSC 头区分缓存：浏览器当网页打开同一个 .txt 时不会直接拿预取的缓存显示，而是回到服务器被上面跳转
           else if (file.endsWith('.txt')) { res.setHeader('Cache-Control', 'no-cache'); res.setHeader('Vary', 'RSC'); }

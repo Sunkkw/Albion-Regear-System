@@ -35,7 +35,8 @@ export async function backupToCos(
 
     const archive = path.join(work, 'backup.tar.gz');
     const ticketsDir = path.join(dataDir, 'tickets');
-    await run('tar', ['-czf', archive, '-C', work, 'regear.db', ...(fs.existsSync(ticketsDir) ? ['-C', dataDir, 'tickets'] : [])]);
+    // 压缩 400MB+ 要占满一个核十几秒：最低优先级，别和网站抢 CPU
+    await run('nice', ['-n', '19', 'tar', '-czf', archive, '-C', work, 'regear.db', ...(fs.existsSync(ticketsDir) ? ['-C', dataDir, 'tickets'] : [])]);
 
     const key = backupKey(now);
     const body = await fs.promises.readFile(archive);
@@ -54,17 +55,31 @@ async function vacuumInto(file: string) {
   await prisma.$executeRawUnsafe(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
 }
 
-/** 快照坏了就不传（免得拿一份坏的覆盖掉「最近一份好的」的印象） */
+/**
+ * 快照坏了就不传（免得拿一份坏的覆盖掉「最近一份好的」的印象）。
+ * quick_check 是同步的、要把整个库读一遍（400MB+ 要十几秒）：放到 worker 线程里跑，
+ * 在主线程跑的话这十几秒里网站所有请求都卡住（以前每天备份时都会卡一下）。
+ */
 async function checkIntegrity(file: string) {
-  const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(file); // 临时副本，用完就删，不用只读
-  try {
-    const row = db.prepare('PRAGMA quick_check').get() as Record<string, unknown> | undefined;
-    const result = row ? String(Object.values(row)[0]) : 'no result';
-    if (result !== 'ok') throw new Error(`快照检查没通过：${result}`);
-  } finally {
-    db.close();
-  }
+  const { Worker } = await import('node:worker_threads');
+  const code = `
+    const { parentPort, workerData } = require('node:worker_threads');
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(workerData.file); // 临时副本，用完就删，不用只读
+    try {
+      const row = db.prepare('PRAGMA quick_check').get();
+      parentPort.postMessage(row ? String(Object.values(row)[0]) : 'no result');
+    } finally {
+      db.close();
+    }
+  `;
+  const result = await new Promise<string>((resolve, reject) => {
+    const worker = new Worker(code, { eval: true, workerData: { file } });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', exitCode => exitCode !== 0 && reject(new Error(`快照检查线程退出码 ${exitCode}`)));
+  });
+  if (result !== 'ok') throw new Error(`快照检查没通过：${result}`);
 }
 
 function run(cmd: string, args: string[]) {
